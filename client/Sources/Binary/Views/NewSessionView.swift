@@ -78,6 +78,7 @@ struct NewSessionView: View {
             header
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             composer
+                .keepsKeyboard(while: focused)
         }
         .fillAvailable()
         .background(theme.c.background)

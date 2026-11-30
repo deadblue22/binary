@@ -90,6 +90,7 @@ private struct SlashMenuModifier: ViewModifier {
                     .overlay(alignment: .bottom) {
                         if open && (!shown.isEmpty || s.loading) {
                             SlashMenu(commands: shown, selected: selected, loading: s.loading, pick: accept)
+                                .keepsKeyboard()
                                 .fixedSize(horizontal: false, vertical: true)
                                 .padding(.bottom, 6)
                                 .transition(.opacity)
