@@ -289,6 +289,8 @@ struct Theme: Equatable, Sendable {
     var cardRadius: CGFloat { isPrimary ? 8 : 12 }
     var controlRadius: CGFloat { 8 }
     var rowRadius: CGFloat { isPrimary ? 6 : 8 }
+    /// Status chips: a pill in Binary, Primary's squarer tag shape.
+    var chipRadius: CGFloat { isPrimary ? 4 : 999 }
     var bubbleRadius: CGFloat { isPrimary ? 10 : 16 }
     /// Primary's buttons and inputs have a raised bottom edge.
     var tactile: Bool { isPrimary }
@@ -429,6 +431,8 @@ struct Palette: Sendable {
     var tableRowAlt: Color
     var listMarker: Color
     var tag: Color
+    /// An open `[status]` chip on a sidebar row.
+    var statusChip: Color
 
     // Status
     var success: Color
@@ -475,6 +479,7 @@ extension Palette {
         tableRowAlt: .dyn(0xF8F9FB, 0x1E2127),
         listMarker: .dyn(0x8D94A3, 0x6C7383),
         tag: .dyn(0x5A5BE0, 0x9A9CFA),
+        statusChip: .dyn(0xD9781C, 0xF0A146),                       // as warning
         success: .dyn(0x1E9C6A, 0x3DC48B),
         warning: .dyn(0xD9781C, 0xF0A146),
         danger: .dyn(0xD8433F, 0xF06B65),
@@ -519,6 +524,7 @@ extension Palette {
         tableRowAlt: .hsl(35, 36, 96, dark: (30, 17, 14)),
         listMarker: .hsl(34, 29, 60, dark: (34, 24, 46)),
         tag: .hsl(200, 64, 37, dark: (197, 48, 49)),                 // blue-30
+        statusChip: .hsl(38, 62, 36, dark: (40, 62, 58)),            // ochre: warm and low in blue, unlike tag
         success: .hsl(149, 50, 39, dark: (152, 51, 54)),
         warning: .hsl(18, 69, 50, dark: (26, 85, 58)),
         danger: .hsl(4, 56, 48, dark: (4, 88, 61)),
