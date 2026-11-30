@@ -16,7 +16,7 @@
 # Side by side, the build only knows This Mac (found in ~/.binary/server.json).
 # To also see your other servers it needs a copy of servers.json, which holds
 # their tokens: it asks first (BINARY_TRY_COPY_SERVERS=1 says yes, =0 says no).
-# Its settings folder gets This Mac's token either way, so `clean` when done.
+# The build may still save This Mac's token in its settings folder, so `clean` when done.
 #
 # Environment:
 #   BINARY_TRY_DIR=<dir>            where builds live (default ~/Library/Caches/Binary-try)
@@ -36,14 +36,17 @@ INSTALLED=/Applications/Binary.app
 
 if [[ "${1:-}" == "list" ]]; then
   [[ -d "$TRY_DIR" ]] || { echo "nothing tried yet ($TRY_DIR)"; exit 0; }
+  found=0
   for d in "$TRY_DIR"/*/; do
     [[ -d "$d" ]] || continue
+    found=1
     name=$(basename "$d")
     rev=$(git -C "$d/src" log -1 --format='%h %s' 2>/dev/null || echo "not fetched")
     run=$(pgrep -f "$d""dist/Binary.app/Contents/MacOS/Binary" >/dev/null && echo "running" || echo "stopped")
     tokens=$([[ -f "$d/client/servers.json" ]] && echo ", settings hold tokens" || echo "")
     echo "$name  $run$tokens  $rev"
   done
+  [[ $found == 1 ]] || echo "nothing tried yet ($TRY_DIR)"
   exit 0
 fi
 
