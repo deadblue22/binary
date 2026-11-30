@@ -688,7 +688,7 @@ struct StatusChip: View {
             .padding(.horizontal, 5)
             .padding(.vertical, 1)
             .background(RoundedRectangle(cornerRadius: theme.chipRadius, style: .continuous)
-                .fill(lit ? theme.c.selectionText.opacity(0.18) : tint.opacity(status.isDone ? 0.10 : theme.isPrimary ? 0.13 : 0.16)))
+                .fill(lit ? theme.c.selectionText.opacity(0.18) : tint.opacity(status.isDone ? 0.10 : theme.isPrimary ? 0.15 : 0.16)))
             .fixedSize()
             .help(status.isDone ? tr("Status: \(status.status)") : tr("Open status: \(status.status). Show → Follow-up lists every session like this."))
     }

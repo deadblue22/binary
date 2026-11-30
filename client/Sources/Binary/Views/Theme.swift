@@ -524,7 +524,7 @@ extension Palette {
         tableRowAlt: .hsl(35, 36, 96, dark: (30, 17, 14)),
         listMarker: .hsl(34, 29, 60, dark: (34, 24, 46)),
         tag: .hsl(200, 64, 37, dark: (197, 48, 49)),                 // blue-30
-        statusChip: .hsl(200, 64, 37, dark: (197, 48, 49)),          // as tag: not the approval orange
+        statusChip: .hsl(38, 62, 36, dark: (40, 62, 58)),            // ochre: warm and low in blue, unlike tag
         success: .hsl(149, 50, 39, dark: (152, 51, 54)),
         warning: .hsl(18, 69, 50, dark: (26, 85, 58)),
         danger: .hsl(4, 56, 48, dark: (4, 88, 61)),
