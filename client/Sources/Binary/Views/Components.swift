@@ -679,7 +679,7 @@ struct StatusChip: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        let tint = status.isDone ? theme.c.textFaint : theme.c.warning
+        let tint = status.isDone ? theme.c.textFaint : theme.c.statusChip
         // Short enough that the subject still shows; the tooltip has it all.
         Text(status.status.count > 18 ? String(status.status.prefix(17)) + "…" : status.status)
             .font(theme.font(.small).weight(.medium))
@@ -687,7 +687,8 @@ struct StatusChip: View {
             .lineLimit(1)
             .padding(.horizontal, 5)
             .padding(.vertical, 1)
-            .background(Capsule().fill(lit ? theme.c.selectionText.opacity(0.18) : tint.opacity(status.isDone ? 0.10 : 0.16)))
+            .background(RoundedRectangle(cornerRadius: theme.chipRadius, style: .continuous)
+                .fill(lit ? theme.c.selectionText.opacity(0.18) : tint.opacity(status.isDone ? 0.10 : theme.isPrimary ? 0.13 : 0.16)))
             .fixedSize()
             .help(status.isDone ? tr("Status: \(status.status)") : tr("Open status: \(status.status). Show → Follow-up lists every session like this."))
     }
