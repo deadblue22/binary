@@ -97,7 +97,10 @@ struct SessionListRow: View {
 
     @ViewBuilder
     private func title(_ font: Font) -> some View {
-        Text(s.title)
+        if let status = TitleStatus(s.title) {
+            StatusChip(status: status)
+        }
+        Text(TitleStatus(s.title).map { $0.subject.isEmpty ? s.title : $0.subject } ?? s.title)
             .font(font.weight(pending > 0 ? .semibold : .regular))
             .foregroundStyle(theme.c.text)
             .lineLimit(1)

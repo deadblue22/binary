@@ -193,7 +193,9 @@ struct SessionListView: View {
         Section(isExpanded: Binding(get: { expanded }, set: { org.setServerCollapsed(conn.id, !$0) })) {
             if let flat = section.flat {
                 if flat.isEmpty {
-                    EmptyLine(text: searching ? tr("No matches") : tr("No archived sessions"))
+                    EmptyLine(text: searching ? tr("No matches")
+                              : org.filter == .followUp ? tr("Nothing to follow up: no title leads with an open [status]")
+                              : tr("No archived sessions"))
                 }
                 ForEach(flat) { n in tree(n, conn: conn) }
             } else {
@@ -206,8 +208,17 @@ struct SessionListView: View {
                 ForEach(section.projects) { p in projectRows(p, conn: conn) }
                 if !section.otherProjects.isEmpty { otherProjectRows(section, conn: conn) }
                 ForEach(section.ungrouped) { n in tree(n, conn: conn) }
-                if (merged ? section.ungrouped.isEmpty && section.projects.isEmpty && section.otherProjects.isEmpty : section.isEmpty), conn.status == .online {
+                if (merged ? section.ungrouped.isEmpty && section.projects.isEmpty && section.otherProjects.isEmpty : section.isEmpty), conn.status == .online,
+                   section.older == 0 || section.showingOlder {
                     EmptyLine(text: org.filter == .recent ? tr("No activity in the last 3 days") : tr("No sessions"))
+                }
+                if section.older > 0 {
+                    Button { org.setShowingOlder(conn.id, !section.showingOlder) } label: {
+                        Text(section.showingOlder ? tr("Including \(section.older) older · Show less") : tr("\(section.older) older hidden · Show more"))
+                            .font(theme.font(.caption))
+                            .foregroundStyle(theme.c.textFaint)
+                    }
+                    .compactRow()
                 }
             }
             if !hiddenMirrors.isEmpty {

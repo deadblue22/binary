@@ -514,5 +514,16 @@
  "Search servers…": "搜索服务器…",
  "No matching projects or folders.": "没有匹配的项目或目录。",
  "Choose another server": "换个服务器",
- "{0} projects": "{0} 个项目"
+ "{0} projects": "{0} 个项目",
+ "Follow-up": "待跟进",
+ "Nothing to follow up: no title leads with an open [status]": "没有待跟进的 session：没有标题以未完成的 [状态] 开头",
+ "Status: {0}": "状态：{0}",
+ "Open status: {0}. Show → Follow-up lists every session like this.": "未完成状态：{0}。显示 → 待跟进 会列出所有这样的 session。",
+ "Including {0} older": "含 {0} 个较早的",
+ "{0} older hidden": "已隐藏 {0} 个较早的",
+ "Show less": "收起",
+ "Show more": "显示更多",
+ "Sessions with no activity in the last 3 days. Ones whose title leads with an open [status] always stay listed.": "最近 3 天没有活动的 session。标题以未完成的 [状态] 开头的始终保留在列表中。",
+ "Including {0} older · Show less": "含 {0} 个较早的 · 收起",
+ "{0} older hidden · Show more": "已隐藏 {0} 个较早的 · 显示更多"
 }

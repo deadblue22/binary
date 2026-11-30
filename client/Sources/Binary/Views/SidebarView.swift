@@ -377,7 +377,9 @@ struct SidebarView: View {
             EmptyView()
         } else if let flat = section.flat {
             if flat.isEmpty {
-                emptyLine(query.isEmpty ? tr("No archived sessions") : tr("No matches"))
+                emptyLine(!query.isEmpty ? tr("No matches")
+                          : org.filter == .followUp ? tr("Nothing to follow up: no title leads with an open [status]")
+                          : tr("No archived sessions"))
             }
             ForEach(flat) { n in tree(n, conn: conn) }
         } else {
@@ -419,8 +421,14 @@ struct SidebarView: View {
             ForEach(section.projects) { p in projectView(p, conn: conn) }
             if !section.otherProjects.isEmpty { otherProjectsView(section, conn: conn) }
             ForEach(section.ungrouped) { n in tree(n, conn: conn) }
-            if (merged ? section.ungrouped.isEmpty && section.projects.isEmpty && section.otherProjects.isEmpty : section.isEmpty), conn.status == .online {
+            if (merged ? section.ungrouped.isEmpty && section.projects.isEmpty && section.otherProjects.isEmpty : section.isEmpty), conn.status == .online,
+               section.older == 0 || section.showingOlder {
                 emptyLine(org.filter == .recent ? tr("No activity in the last 3 days") : tr("No sessions"))
+            }
+            if section.older > 0 {
+                OlderSessionsLine(count: section.older, showing: section.showingOlder) {
+                    org.setShowingOlder(conn.id, !section.showingOlder)
+                }
             }
         }
         if !folded && !hiddenMirrors.isEmpty {
