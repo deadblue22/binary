@@ -208,6 +208,7 @@ client/iOS/
 - `ProjectPicker`, `ProjectEditor` and `DirectoryBrowser` have an iOS implementation with the same initializers, so the shared new-session view uses either.
 - iOS cuts network connections soon after an app leaves the screen. The app keeps them for the short background time iOS grants (notifications for approvals, finished turns and errors still fire then), and on returning to the foreground reopens the server and session streams, which resume from `since`/`gen` or the local cache.
 - The transcript stays pinned to its end while the keyboard or an approval card resizes it; on iOS 18 and later only the reader's own scrolling (the scroll phase) leaves the end.
+- A tap outside the text being edited puts the keyboard away (`Views/KeyboardDismiss.swift`): a tap recognizer on each app window that never takes the tap, active only while the on-screen keyboard is up. The message box, its controls and the slash command list mark themselves with `.keepsKeyboard(while:)`, so sending or picking a command leaves the keyboard up. Dragging the transcript down also dismisses it.
 
 ## 5. Known limitations
 

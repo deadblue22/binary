@@ -53,24 +53,41 @@ final class KeyboardDismisser: NSObject, UIGestureRecognizerDelegate {
     static let shared = KeyboardDismisser()
     /// Regions, in window coordinates, where a tap keeps the keyboard.
     var keep: [UUID: CGRect] = [:]
-    private var observer: NSObjectProtocol?
+    /// The on-screen keyboard is showing. Only then does a tap end editing:
+    /// otherwise it would also drop a selection in the transcript (whose
+    /// text view is first responder then) as its Copy menu is tapped, or
+    /// take focus back from a box a tap had just focused.
+    private var keyboardUp = false
+    private var observers: [NSObjectProtocol] = []
 
     /// Covers the windows there are now and any that become key later
     /// (another scene on iPad, a window created after launch).
     func start() {
-        guard observer == nil else { return }
-        observer = NotificationCenter.default.addObserver(forName: UIWindow.didBecomeKeyNotification, object: nil, queue: .main) { note in
-            MainActor.assumeIsolated {
-                if let w = note.object as? UIWindow { KeyboardDismisser.shared.attach(w) }
-            }
-        }
+        guard observers.isEmpty else { return }
+        let center = NotificationCenter.default
+        observers = [
+            center.addObserver(forName: UIWindow.didBecomeKeyNotification, object: nil, queue: .main) { note in
+                MainActor.assumeIsolated {
+                    if let w = note.object as? UIWindow { KeyboardDismisser.shared.attach(w) }
+                }
+            },
+            center.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { KeyboardDismisser.shared.keyboardUp = true }
+            },
+            center.addObserver(forName: UIResponder.keyboardWillHideNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { KeyboardDismisser.shared.keyboardUp = false }
+            },
+        ]
         for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
             scene.windows.forEach(attach)
         }
     }
 
     private func attach(_ window: UIWindow) {
-        guard !(window.gestureRecognizers ?? []).contains(where: { $0.delegate === self }) else { return }
+        // The app's own windows, not the ones the system adds above them
+        // for the keyboard and edit menus.
+        guard window.windowLevel == .normal,
+              !(window.gestureRecognizers ?? []).contains(where: { $0.delegate === self }) else { return }
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
         tap.cancelsTouchesInView = false
         tap.delaysTouchesBegan = false
@@ -86,7 +103,10 @@ final class KeyboardDismisser: NSObject, UIGestureRecognizerDelegate {
         window.endEditing(true)
     }
 
+    func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool { keyboardUp }
+
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard keyboardUp else { return false }
         var view = touch.view
         while let v = view {
             // On a text field or text view being edited: the tap moves the caret.
