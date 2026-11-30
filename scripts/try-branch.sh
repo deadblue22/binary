@@ -74,7 +74,6 @@ stop() {
     for _ in 1 2 3 4 5; do running || break; sleep 1; done
   fi
 }
-bundle_id() { /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1/Contents/Info.plist"; }
 
 build() {
   mkdir -p "$DIR"
@@ -88,9 +87,7 @@ build() {
     git worktree add -q --detach "$SRC" "$rev"
   fi
   git -C "$SRC" log -1 --format='at %h %s'
-  local flags=()
   if [[ "${SWIFTPM_DISABLE_SANDBOX:-0}" == "1" ]]; then
-    flags=(--disable-sandbox)
     # The branch's own build-app.sh may predate any such option, so hand it a
     # swift that adds the flag to SwiftPM's build and test commands.
     local shim="$DIR/shim" real
@@ -103,7 +100,7 @@ build() {
   fi
   if [[ "${BINARY_TRY_SKIP_TESTS:-0}" != "1" ]]; then
     echo "running client tests (log: $DIR/test.log)"
-    if ! (cd "$SRC/client" && swift test ${flags[@]+"${flags[@]}"} > "$DIR/test.log" 2>&1); then
+    if ! (cd "$SRC/client" && swift test > "$DIR/test.log" 2>&1); then
       grep -E "error:|failed" "$DIR/test.log" | head -20
       echo "client tests failed; not building"
       exit 1
@@ -111,7 +108,13 @@ build() {
     grep -E "Executed [0-9]+ tests" "$DIR/test.log" | tail -1
   fi
   stop
-  OUT="$DIR/dist" "$SRC/client/scripts/build-app.sh" | tail -1
+  echo "building (log: $DIR/build.log)"
+  if ! OUT="$DIR/dist" "$SRC/client/scripts/build-app.sh" > "$DIR/build.log" 2>&1; then
+    grep -E "error:" "$DIR/build.log" | head -20
+    echo "build failed"
+    exit 1
+  fi
+  tail -1 "$DIR/build.log"
   git -C "$SRC" rev-parse HEAD > "$DIR/built-rev"
 }
 
@@ -156,9 +159,12 @@ case "$CMD" in
     ;;
   replace)
     ensure_built
-    if [[ -d "$INSTALLED" ]]; then
-      osascript -e "quit app id \"$(bundle_id "$INSTALLED")\"" 2>/dev/null || true
-      sleep 2
+    stop
+    if pgrep -f "^$INSTALLED/Contents/MacOS/Binary" >/dev/null; then
+      # A normal quit, so it saves its caches and drafts first. By path: every
+      # build shares the bundle id, so the id could pick this one instead.
+      osascript -e "tell application \"$INSTALLED\" to quit" 2>/dev/null || true
+      for _ in $(seq 20); do pgrep -f "^$INSTALLED/Contents/MacOS/Binary" >/dev/null || break; sleep 0.5; done
     fi
     open -n "$APP"
     echo "$NAME running with your normal settings; \`$0 $TARGET back\` returns to the installed Binary"
