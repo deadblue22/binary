@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Builds dist/Binary.app from the Swift package (no Xcode project needed).
 #   UNIVERSAL=1 scripts/build-app.sh   # arm64 + x86_64
-#   SWIFTPM_DISABLE_SANDBOX=1 …        # pass --disable-sandbox (when already inside a sandbox)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$(cd .. && pwd)
@@ -11,9 +10,6 @@ APP="$OUT/Binary.app"
 # macOS ships bash 3.2, where an empty array under `set -u` is an error:
 # keep the always-present flags in the array instead of expanding an empty one.
 FLAGS=(-c release)
-if [[ "${SWIFTPM_DISABLE_SANDBOX:-0}" == "1" ]]; then
-  FLAGS+=(--disable-sandbox)
-fi
 if [[ "${UNIVERSAL:-0}" == "1" ]]; then
   FLAGS+=(--arch arm64 --arch x86_64)
 fi

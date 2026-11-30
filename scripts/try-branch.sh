@@ -22,8 +22,8 @@
 #   BINARY_TRY_DIR=<dir>            where builds live (default ~/Library/Caches/Binary-try)
 #   BINARY_TRY_REMOTE=<remote>      remote to fetch from (default origin)
 #   BINARY_TRY_SKIP_TESTS=1         skip `swift test`
-#   SWIFTPM_DISABLE_SANDBOX=1       pass --disable-sandbox to SwiftPM (for shells that
-#                                   already run inside a sandbox)
+#   SWIFTPM_DISABLE_SANDBOX=1       pass --disable-sandbox to SwiftPM, also in the branch's
+#                                   build script (for shells already inside a sandbox)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -86,7 +86,18 @@ build() {
   fi
   git -C "$SRC" log -1 --format='at %h %s'
   local flags=()
-  [[ "${SWIFTPM_DISABLE_SANDBOX:-0}" == "1" ]] && flags=(--disable-sandbox)
+  if [[ "${SWIFTPM_DISABLE_SANDBOX:-0}" == "1" ]]; then
+    flags=(--disable-sandbox)
+    # The branch's own build-app.sh may predate any such option, so hand it a
+    # swift that adds the flag to SwiftPM's build and test commands.
+    local shim="$DIR/shim" real
+    real=$(command -v swift)
+    mkdir -p "$shim"
+    # shellcheck disable=SC2016  # $1 and $@ belong to the shim
+    printf '#!/bin/sh\ncase "$1" in build|test|run) c=$1; shift; exec "%s" "$c" --disable-sandbox "$@";; esac\nexec "%s" "$@"\n' "$real" "$real" > "$shim/swift"
+    chmod +x "$shim/swift"
+    export PATH="$shim:$PATH"
+  fi
   if [[ "${BINARY_TRY_SKIP_TESTS:-0}" != "1" ]]; then
     echo "running client tests (log: $DIR/test.log)"
     if ! (cd "$SRC/client" && swift test ${flags[@]+"${flags[@]}"} > "$DIR/test.log" 2>&1); then
