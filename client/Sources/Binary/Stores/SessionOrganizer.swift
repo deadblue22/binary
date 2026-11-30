@@ -22,12 +22,15 @@ enum SessionGrouping: String, Codable, Sendable {
 }
 
 enum SessionFilter: String, Codable, CaseIterable, Identifiable, Sendable {
-    case recent, all, archived
+    /// `followUp`: sessions whose title leads with a status that isn't done
+    /// (`TitleStatus`), whatever their age.
+    case recent, followUp, all, archived
     var id: String { rawValue }
 
     var label: String {
         switch self {
         case .recent: return tr("Recent")
+        case .followUp: return tr("Follow-up")
         case .all: return tr("All")
         case .archived: return tr("Archived")
         }
@@ -93,6 +96,13 @@ final class SessionOrganizer {
     /// Servers whose Other Projects fold (projects not starred) is open; it
     /// starts folded.
     private(set) var openOtherProjects: Set<String> = []
+    /// Servers whose sessions past the Recent window are shown anyway, after
+    /// "Show more". Not saved: the list starts short again next launch.
+    private(set) var showingOlder: Set<UUID> = []
+
+    func setShowingOlder(_ server: UUID, _ on: Bool) {
+        if on { showingOlder.insert(server) } else { showingOlder.remove(server) }
+    }
 
     @ObservationIgnored private var loading = false
     @ObservationIgnored private weak var store: ServerStore?

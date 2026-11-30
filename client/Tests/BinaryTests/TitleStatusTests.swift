@@ -1,0 +1,42 @@
+import XCTest
+@testable import Binary
+
+final class TitleStatusTests: XCTestCase {
+    func testParsesLeadingBracketOnly() {
+        let s = TitleStatus("[等apply]meclaw-apps PR 1271")
+        XCTAssertEqual(s?.status, "等apply")
+        XCTAssertEqual(s?.subject, "meclaw-apps PR 1271")
+        XCTAssertEqual(TitleStatus("【等 review】 PR 9")?.status, "等 review")
+        XCTAssertNil(TitleStatus("Fix [bug] in parser"))
+        XCTAssertNil(TitleStatus("[] empty"))
+        XCTAssertNil(TitleStatus("[unclosed status"))
+        XCTAssertNil(TitleStatus("[" + String(repeating: "x", count: 60) + "] long"))
+    }
+
+    func testDoneStatusesAreNotOpen() {
+        for t in ["[已完成]PR 1", "[done] PR 2", "[Done ✅] PR 3", "[merged]PR 4", "[已合并·已部署]PR 5", "[Completed: shipped]x"] {
+            XCTAssertFalse(TitleStatus.isOpen(t), t)
+        }
+    }
+
+    func testOtherStatusesAreOpen() {
+        for t in ["[NFSv3 锁不通，v4.0 可行]PR 1", "[waiting on CI]PR 2", "[not done]x", "[done?]x", "[review]x"] {
+            XCTAssertTrue(TitleStatus.isOpen(t), t)
+        }
+        XCTAssertFalse(TitleStatus.isOpen("Plain title"))
+    }
+
+    @MainActor
+    func testOpenStatusKeepsAnOldSessionInRecent() {
+        let old = Date().addingTimeInterval(-10 * 86400)
+        func session(_ title: String) -> SessionSummary {
+            SessionSummary(id: title, title: title, cwd: "/a", project: "", createdAt: old, updatedAt: old, state: "idle",
+                           live: false, permissionMode: "default", pending: 0, messages: 1, managed: false)
+        }
+        let cutoff = Date().addingTimeInterval(-SidebarBuilder.recentWindow)
+        XCTAssertTrue(SidebarBuilder.isRecent(session("[等review]PR 1"), pinned: false, cutoff: cutoff))
+        XCTAssertFalse(SidebarBuilder.isRecent(session("[已完成]PR 1"), pinned: false, cutoff: cutoff))
+        XCTAssertFalse(SidebarBuilder.isRecent(session("Old chat"), pinned: false, cutoff: cutoff))
+        XCTAssertTrue(SidebarBuilder.isRecent(session("Old chat"), pinned: true, cutoff: cutoff))
+    }
+}

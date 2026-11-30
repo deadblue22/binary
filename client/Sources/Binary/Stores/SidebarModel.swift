@@ -106,6 +106,10 @@ struct SidebarSection: Identifiable {
     var projects: [ProjectGroup] = []
     var otherProjects: [ProjectGroup] = []
     var otherProjectsCollapsed = true
+    /// Recent: sessions left out for being older than the window (not
+    /// archived ones); with `showingOlder` they are listed and this counts them.
+    var older = 0
+    var showingOlder = false
     var id: UUID { conn.id }
 
     var isEmpty: Bool { (flat ?? []).isEmpty && pinned.isEmpty && groups.isEmpty && ungrouped.isEmpty && projects.isEmpty && otherProjects.isEmpty }
@@ -226,13 +230,24 @@ enum SidebarBuilder {
             section.flat = all.values.filter { layout.archived.contains($0.id) }.sorted(by: order).map(node)
             return section
         }
+        if org.filter == .followUp {
+            // One flat list, open statuses only, so nothing waiting is buried
+            // in a folded group or project. Archived ones stay archived.
+            section.flat = all.values.filter { !layout.archived.contains($0.id) && TitleStatus.isOpen($0.title) }
+                .sorted(by: order).map(node)
+            return section
+        }
 
         let cutoff = Date().addingTimeInterval(-recentWindow)
+        let showingOlder = org.filter == .recent && org.showingOlder.contains(conn.id)
+        section.showingOlder = showingOlder
         func shown(_ s: SessionSummary) -> Bool {
             // Archived sessions come back while they wait for an approval.
             if layout.archived.contains(s.id) && s.pending == 0 { return false }
             if org.filter == .all { return true }
-            return layout.pinned.contains(s.id) || s.live || s.status != .idle || s.pending > 0 || s.updatedAt > cutoff
+            if isRecent(s, pinned: layout.pinned.contains(s.id), cutoff: cutoff) { return true }
+            section.older += 1
+            return showingOlder
         }
 
         // Sessions started from another session nest under it; a shown
@@ -295,6 +310,13 @@ enum SidebarBuilder {
             section.ungrouped = ungrouped
         }
         return section
+    }
+
+    /// Whether the Recent list keeps a session: pinned, running, waiting,
+    /// active within the window, or titled with a status still open
+    /// (`[waiting on review]…`), which stays until the title says it's done.
+    static func isRecent(_ s: SessionSummary, pinned: Bool, cutoff: Date) -> Bool {
+        pinned || s.live || s.status != .idle || s.pending > 0 || s.updatedAt > cutoff || TitleStatus.isOpen(s.title)
     }
 
     /// Sessions by project folder, the projects in the order their first

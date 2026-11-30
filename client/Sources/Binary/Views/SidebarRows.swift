@@ -367,7 +367,10 @@ struct SessionRow: View {
             if !nested {
                 StatusDot(state: s.shownState, live: s.live, background: s.hasBackgroundWork)
             }
-            Text(s.title)
+            if let status = TitleStatus(s.title) {
+                StatusChip(status: status, lit: lit)
+            }
+            Text(TitleStatus(s.title).map { $0.subject.isEmpty ? s.title : $0.subject } ?? s.title)
                 .font(theme.font(.rowTitle).weight(selected ? .medium : .regular))
                 .foregroundStyle(lit ? theme.c.selectionText : (nested ? theme.c.text.opacity(0.92) : theme.c.text))
                 .lineLimit(1)
@@ -629,6 +632,37 @@ struct HiddenMirrorsLine: View {
         .buttonStyle(.plain)
         .onHover { hover = $0 }
         .help(tr("View-only copies Claude desktop keeps on this Mac of sessions that run on \(hosts.joined(separator: tr(", "))). They're listed under that server."))
+    }
+}
+
+/// At the end of a server's Recent list: how many sessions it leaves out for
+/// being older than 3 days, and a way to list them there too.
+struct OlderSessionsLine: View {
+    let count: Int
+    let showing: Bool
+    let onToggle: () -> Void
+    @Environment(\.theme) private var theme
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: onToggle) {
+            HStack(spacing: 6) {
+                Image(systemName: showing ? "chevron.up" : "clock.arrow.circlepath")
+                    .font(.system(size: theme.size(.small)))
+                Text(showing ? tr("Including \(count) older") : tr("\(count) older hidden"))
+                    .lineLimit(1)
+                Text(showing ? tr("Show less") : tr("Show more"))
+                    .foregroundStyle(hover ? theme.c.text : theme.c.focus)
+            }
+            .font(theme.font(.rowMeta))
+            .foregroundStyle(theme.c.textFaint)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .help(tr("Sessions with no activity in the last 3 days. Ones whose title leads with an open [status] always stay listed."))
     }
 }
 
