@@ -22,17 +22,21 @@
 #   BINARY_TRY_DIR=<dir>            where builds live (default ~/Library/Caches/Binary-try)
 #   BINARY_TRY_REMOTE=<remote>      remote to fetch from (default origin)
 #   BINARY_TRY_SKIP_TESTS=1         skip `swift test`
+#   BINARY_TRY_INSTALLED=<app>      the Binary that replace/back swap with (default
+#                                   this checkout's dist/Binary.app, else /Applications)
 #   SWIFTPM_DISABLE_SANDBOX=1       pass --disable-sandbox to SwiftPM, also in the branch's
 #                                   build script (for shells already inside a sandbox)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-usage() { sed -n 2,26p "$0" | sed "s/^# \{0,1\}//"; exit 1; }
+usage() { sed -n 2,28p "$0" | sed "s/^# \{0,1\}//"; exit 1; }
 
 TRY_DIR=${BINARY_TRY_DIR:-$HOME/Library/Caches/Binary-try}
 REMOTE=${BINARY_TRY_REMOTE:-origin}
 REAL="$HOME/Library/Application Support/Binary"
-INSTALLED=/Applications/Binary.app
+# The Binary you normally run: this checkout's own build (make app / make
+# update) if there is one, else /Applications.
+INSTALLED=${BINARY_TRY_INSTALLED:-$( [[ -d dist/Binary.app ]] && echo "$(pwd -P)/dist/Binary.app" || echo /Applications/Binary.app )}
 
 if [[ "${1:-}" == "list" ]]; then
   [[ -d "$TRY_DIR" ]] || { echo "nothing tried yet ($TRY_DIR)"; exit 0; }
