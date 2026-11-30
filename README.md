@@ -338,6 +338,8 @@ Development environment variables for the client (for checking the UI without sc
 | `BINARY_LOAD_OLDER=1` | Click "Load earlier messages" once, 2.5 seconds after opening a session |
 | `BINARY_LOG=1` | Print the steps of sidebar expand-and-reveal and copy jumps to stderr |
 
+To try a pull request or branch without touching this checkout or the installed app, `scripts/try-branch.sh <PR number | branch>` fetches it into its own worktree under `~/Library/Caches/Binary-try`, runs the client tests, builds `Binary.app` and runs it beside the installed one with its own settings folder (`replace` runs it with your normal settings instead, `back` returns, `clean` deletes it all; run it without arguments for the rest). It asks before copying `servers.json`, which holds the server tokens.
+
 The iOS app reads its own set (see `client/iOS/Sources/App/PhoneDebugHooks.swift`), passed with `SIMCTL_CHILD_<name>=… xcrun simctl launch <device> <bundle id>`: `BINARY_SELECT`, `BINARY_SELECT_SERVER`, `BINARY_SELECT_AGENT`, `BINARY_NEW_SESSION`, `BINARY_INFO=1` (info sheet), `BINARY_SETTINGS=1`, `BINARY_SET_LANGUAGE`, `BINARY_NO_NOTIFICATIONS=1`, `BINARY_SERVER` + `BINARY_TOKEN` (add a server), and `BINARY_SEND_TEXT`, `BINARY_EXPAND_TOOLS`, `BINARY_SCROLL_TOP` as above.
 
 ## Known limitations
