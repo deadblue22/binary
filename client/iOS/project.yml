@@ -47,6 +47,8 @@ targets:
         group: Shared/Views
       - path: ../Sources/Binary/Views/ImageAttachments.swift
         group: Shared/Views
+      - path: ../Sources/Binary/Views/KeyboardDismiss.swift
+        group: Shared/Views
       - path: ../Sources/Binary/Views/MarkdownView.swift
         group: Shared/Views
       - path: ../Sources/Binary/Views/NewSessionView.swift

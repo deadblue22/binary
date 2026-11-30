@@ -175,6 +175,8 @@ struct ComposerView: View {
         }
         .frame(maxWidth: .infinity)
         .background(theme.c.background)
+        // Sending, attaching and the controls below leave the keyboard up.
+        .keepsKeyboard(while: focused)
         .onChange(of: nav.effortStep) { _, step in
             guard let level = controller.stepEffort(step.delta) else { return }
             showEffortHUD(level)
