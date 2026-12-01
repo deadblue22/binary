@@ -13,7 +13,6 @@ struct ServerHeader: View {
     var onExpandAll: () -> Void = {}
     var onNewGroup: () -> Void = {}
     @Environment(\.theme) private var theme
-    @Environment(SessionOrganizer.self) private var org
     @State private var hover = false
 
     /// Sessions with a turn running, here or in another program.
@@ -348,6 +347,7 @@ struct SessionRow: View {
     let onToggle: () -> Void
     @Environment(\.theme) private var theme
     @Environment(Navigation.self) private var nav
+    @Environment(SessionOrganizer.self) private var org
     @State private var hover = false
 
     /// Read here, not passed in, so selecting re-renders just the rows involved.
