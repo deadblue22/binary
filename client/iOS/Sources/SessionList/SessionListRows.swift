@@ -18,6 +18,7 @@ struct SessionListRow: View {
     let onOpen: () -> Void
     let onToggle: () -> Void
     @Environment(\.theme) private var theme
+    @Environment(SessionOrganizer.self) private var org
 
     /// Leading inset of a row nested `depth` levels down.
     static func indent(_ depth: Int) -> CGFloat { CGFloat(depth) * 6 }
@@ -26,6 +27,8 @@ struct SessionListRow: View {
     private static let padding: CGFloat = 11
 
     private var s: SessionSummary { node.session }
+    /// The title's leading `[status]`, unless status tags are switched off.
+    private var titleStatus: TitleStatus? { org.showStatusTags ? TitleStatus(s.title) : nil }
     /// Approvals waiting here, plus in nested sessions while they're hidden.
     private var pending: Int { s.pending + (expanded ? 0 : node.childPending) }
     private var subtasks: Int { node.children.count + (s.subagentCount ?? 0) }
@@ -97,10 +100,10 @@ struct SessionListRow: View {
 
     @ViewBuilder
     private func title(_ font: Font) -> some View {
-        if let status = TitleStatus(s.title) {
+        if let status = titleStatus {
             StatusChip(status: status)
         }
-        Text(TitleStatus(s.title).map { $0.subject.isEmpty ? s.title : $0.subject } ?? s.title)
+        Text(titleStatus.map { $0.subject.isEmpty ? s.title : $0.subject } ?? s.title)
             .font(font.weight(pending > 0 ? .semibold : .regular))
             .foregroundStyle(theme.c.text)
             .lineLimit(1)
