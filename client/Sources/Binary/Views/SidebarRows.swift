@@ -13,6 +13,7 @@ struct ServerHeader: View {
     var onExpandAll: () -> Void = {}
     var onNewGroup: () -> Void = {}
     @Environment(\.theme) private var theme
+    @Environment(SessionOrganizer.self) private var org
     @State private var hover = false
 
     /// Sessions with a turn running, here or in another program.
@@ -352,6 +353,8 @@ struct SessionRow: View {
     /// Read here, not passed in, so selecting re-renders just the rows involved.
     private var selected: Bool { nav.selection == node.ref }
     private var s: SessionSummary { node.session }
+    /// The title's leading `[status]`, unless status tags are switched off.
+    private var titleStatus: TitleStatus? { org.showStatusTags ? TitleStatus(s.title) : nil }
     private var lit: Bool { selected || batched }
     private var nested: Bool { position.depth > 0 }
 
@@ -367,10 +370,10 @@ struct SessionRow: View {
             if !nested {
                 StatusDot(state: s.shownState, live: s.live, background: s.hasBackgroundWork)
             }
-            if let status = TitleStatus(s.title) {
+            if let status = titleStatus {
                 StatusChip(status: status, lit: lit)
             }
-            Text(TitleStatus(s.title).map { $0.subject.isEmpty ? s.title : $0.subject } ?? s.title)
+            Text(titleStatus.map { $0.subject.isEmpty ? s.title : $0.subject } ?? s.title)
                 .font(theme.font(.rowTitle).weight(selected ? .medium : .regular))
                 .foregroundStyle(lit ? theme.c.selectionText : (nested ? theme.c.text.opacity(0.92) : theme.c.text))
                 .lineLimit(1)

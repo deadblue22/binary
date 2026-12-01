@@ -84,6 +84,8 @@ final class SessionOrganizer {
     var grouping: SessionGrouping = .groups { didSet { save() } }
     /// Show This Mac's view-only copies of sessions another server runs.
     var showMirrors = false { didSet { save() } }
+    /// Show a title's leading `[status]` as a chip; off shows the title as written.
+    var showStatusTags = true { didSet { save() } }
     /// Groups span servers: one display order and folded state for a name,
     /// whichever servers have sessions tagged with it.
     private(set) var groupOrder: [String] = []
@@ -113,6 +115,7 @@ final class SessionOrganizer {
         var filter: SessionFilter?
         var grouping: SessionGrouping?
         var showMirrors: Bool?
+        var showStatusTags: Bool?
         var groupOrder: [String]?
         var groupOrderAt: Double?
         var collapsedGroups: Set<String>?
@@ -133,6 +136,7 @@ final class SessionOrganizer {
         collapsedProjects = s.collapsedProjects ?? []
         openOtherProjects = s.openOtherProjects ?? []
         showMirrors = s.showMirrors ?? false
+        showStatusTags = s.showStatusTags ?? true
         for (k, v) in s.servers ?? [:] {
             if let id = UUID(uuidString: k) { layouts[id] = v }
         }
@@ -406,7 +410,7 @@ final class SessionOrganizer {
 
     private func save() {
         guard !loading else { return }
-        let stored = Stored(sort: sort, filter: filter, grouping: grouping, showMirrors: showMirrors,
+        let stored = Stored(sort: sort, filter: filter, grouping: grouping, showMirrors: showMirrors, showStatusTags: showStatusTags,
                             groupOrder: groupOrder, groupOrderAt: groupOrderAt, collapsedGroups: collapsedGroups, pinnedCollapsed: pinnedCollapsed,
                             collapsedProjects: collapsedProjects, openOtherProjects: openOtherProjects,
                             servers: Dictionary(uniqueKeysWithValues: layouts.map { ($0.key.uuidString, $0.value) }))
