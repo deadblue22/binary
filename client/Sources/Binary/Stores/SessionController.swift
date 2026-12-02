@@ -521,9 +521,10 @@ final class SessionController {
     @ObservationIgnored private var modelSend: Task<Void, Never>?
 
     /// One model up (more capable) or down the ladder, clamped at the ends.
-    /// Repeated presses end in a single update, sent after a short pause.
+    /// Repeated presses end in a single update, sent once the HUD has closed
+    /// (it stays 1.3 s after the last press, see ComposerView.showHUD).
     @discardableResult
-    func stepModel(_ d: Int, after delay: Double = 0.3) -> String? {
+    func stepModel(_ d: Int, after delay: Double = 1.35) -> String? {
         let info = conn.info
         let cur = modelDraft ?? summary?.model ?? ""
         let rows = ModelLadder.rows(models: info?.models ?? [], current: cur,
