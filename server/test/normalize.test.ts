@@ -11,13 +11,14 @@ const cases: { name: string; msg: RawMessage; kind?: string; check?: (e: NonNull
   { name: 'subagent traffic skipped', msg: { type: 'assistant', uuid: 'a0', parent_tool_use_id: 'toolu_9', message: { content: [{ type: 'text', text: 'x' }] } } },
   {
     name: 'local command output',
-    msg: { type: 'user', uuid: 'u3', message: { role: 'user', content: '<local-command-stdout>Set model to sonnet</local-command-stdout>' } },
+    msg: { type: 'user', uuid: 'u3', message: { role: 'user', content: '<local-command-stdout>Compacted</local-command-stdout>' } },
     kind: 'system',
     check: (e) => {
       assert.equal(e.subtype, 'local_command');
-      assert.equal(e.text, 'Set model to sonnet');
+      assert.equal(e.text, 'Compacted');
     },
   },
+  { name: 'model switch echo skipped', msg: { type: 'user', uuid: 'u3b', message: { role: 'user', content: '<local-command-stdout>Set model to sonnet</local-command-stdout>' } } },
   {
     name: 'slash command',
     msg: { type: 'user', uuid: 'u4', message: { role: 'user', content: '<command-name>/model</command-name>\n<command-args>sonnet</command-args>' } },

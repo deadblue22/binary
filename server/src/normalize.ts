@@ -305,7 +305,8 @@ function userString(raw: string): Partialish | undefined {
     const isError = t.startsWith('<local-command-stderr>');
     const tag = isError ? 'local-command-stderr' : 'local-command-stdout';
     const out = between(t, `<${tag}>`, `</${tag}>`).trim();
-    if (!out) return undefined;
+    // The echo of a model switch (Binary's own pickers and shortcuts cause it); the controls already show the model.
+    if (!out || (!isError && /^Set model to /.test(out))) return undefined;
     return { kind: 'system', subtype: 'local_command', text: truncate(out, MAX_TEXT)[0], ...(isError && { isError }) };
   }
   if (t.startsWith('[Request interrupted by user')) {

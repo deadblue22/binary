@@ -275,33 +275,66 @@ struct EffortSlider: View {
     }
 }
 
-/// What ⌘↑ / ⌘↓ show for a moment: the model list with the new one lit.
+/// What ⌘↑ / ⌘↓ show for a moment: the model ladder, most capable on top,
+/// with the chosen one lit in its tier's color.
 struct ModelHUD: View {
     let current: String
     let controller: SessionController
     @Environment(\.theme) private var theme
 
+    private func tint(_ r: ModelLadder.Row) -> Color {
+        guard let p = r.power else { return theme.c.accent }
+        return theme.effortColor(at: Double(p - 1) / 3)
+    }
+
     var body: some View {
         let info = controller.conn.info
-        let models = (info?.models ?? []).filter { $0.value != "default" }
-        var rows: [(value: String, name: String)] = [
-            ("", Format.modelSetting(nil, last: controller.summary?.lastModel, info: info).text)
-        ] + models.map { ($0.value, $0.displayName) }
-        if !current.isEmpty, !rows.contains(where: { $0.value == current }) { rows.append((current, current)) }
-        return VStack(alignment: .leading, spacing: 4) {
-            ForEach(rows, id: \.value) { r in
-                let on = r.value == current
-                HStack(spacing: 8) {
-                    Circle().fill(on ? theme.c.accent : theme.c.border).frame(width: 6, height: 6)
+        let models = info?.models ?? []
+        let rows = ModelLadder.rows(models: models, current: current,
+                                    defaultName: Format.modelSetting(nil, last: controller.summary?.lastModel, info: info).text)
+        let at = ModelLadder.index(of: current, in: rows, models: models)
+        let k = min(theme.scale, 1.25)
+        VStack(alignment: .leading, spacing: 3) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { i, r in
+                let on = i == at
+                let color = tint(r)
+                if r.power == nil, i > 0 { Divider().padding(.vertical, 3) }
+                HStack(spacing: 10) {
+                    ZStack {
+                        if on { Circle().fill(color).frame(width: 16, height: 16).blur(radius: 6).opacity(0.85) }
+                        Circle().fill(on ? color : theme.c.border).frame(width: on ? 10 : 6, height: on ? 10 : 6)
+                    }
+                    .frame(width: 16)
                     Text(r.name)
-                        .font(.system(size: 13 * min(theme.scale, 1.25), weight: on ? .semibold : .regular))
+                        .font(.system(size: (on ? 17 : 13) * k, weight: on ? .semibold : .regular))
                         .foregroundStyle(on ? theme.c.text : theme.c.textMuted)
+                    Spacer(minLength: 12)
+                    if let p = r.power {
+                        HStack(spacing: 2) {
+                            ForEach(0..<4, id: \.self) { n in
+                                Capsule()
+                                    .fill(n < p ? color : theme.c.border)
+                                    .frame(width: 5, height: on ? 12 : 8)
+                                    .opacity(n < p ? (on ? 1 : 0.55) : 0.5)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, on ? 7 : 3)
+                .background {
+                    if on {
+                        RoundedRectangle(cornerRadius: 10)
+                            .fill(color.opacity(0.14))
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(color.opacity(0.5), lineWidth: 1))
+                    }
                 }
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .card(fill: theme.c.surface, stroke: theme.c.border, radius: 14, shadow: true)
+        .frame(width: 220 * k)
+        .padding(8)
+        .animation(.spring(response: 0.28, dampingFraction: 0.78), value: at)
+        .card(fill: theme.c.surface, stroke: theme.c.border, radius: 16, shadow: true)
         .allowsHitTesting(false)
         .accessibilityElement(children: .combine)
     }

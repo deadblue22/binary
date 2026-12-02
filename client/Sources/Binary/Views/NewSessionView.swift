@@ -502,9 +502,10 @@ struct NewSessionView: View {
     }
 
     private func stepModel(_ d: Int) {
-        let steps = [""] + (conn?.info?.models ?? []).map(\.value).filter { $0 != "default" }
-        let i = steps.firstIndex(of: config.model) ?? 0
-        config.model = steps[max(0, min(steps.count - 1, i + d))]
+        let models = conn?.info?.models ?? []
+        let rows = ModelLadder.rows(models: models, current: config.model, defaultName: tr("Default"))
+        let i = ModelLadder.index(of: config.model, in: rows, models: models)
+        config.model = rows[max(0, min(rows.count - 1, i + d))].value
     }
 
     // MARK: Setup

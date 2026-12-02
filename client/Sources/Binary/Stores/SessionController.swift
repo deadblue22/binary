@@ -516,14 +516,16 @@ final class SessionController {
         return next
     }
 
-    /// One model up or down the server's list (Default first), clamped at the ends.
+    /// One model up (more capable) or down the ladder, clamped at the ends.
     @discardableResult
     func stepModel(_ d: Int) -> String? {
-        let models = (conn.info?.models ?? []).filter { $0.value != "default" }.map(\.value)
-        let steps = [""] + models
+        let info = conn.info
         let cur = summary?.model ?? ""
-        let i = steps.firstIndex(of: cur == "default" ? "" : cur) ?? 0
-        let next = steps[max(0, min(steps.count - 1, i + d))]
+        let rows = ModelLadder.rows(models: info?.models ?? [], current: cur,
+                                    defaultName: Format.modelSetting(nil, last: summary?.lastModel, info: info).text)
+        guard !rows.isEmpty else { return nil }
+        let i = ModelLadder.index(of: cur, in: rows, models: info?.models ?? [])
+        let next = rows[max(0, min(rows.count - 1, i + d))].value
         if next != (cur == "default" ? "" : cur) { Task { await update(SettingsUpdate(model: next)) } }
         return next
     }
