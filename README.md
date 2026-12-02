@@ -232,7 +232,8 @@ Each session takes a single row; activity descriptions and errors are in the too
 | ⌘. | Interrupt the current turn |
 | ⌘↩ | Allow a permission request / submit an answer / approve a plan; create in the new-session dialog |
 | ⌘R | Refresh subagent conversation |
-| ⌘[ / ⌘] | Lower / raise effort |
+| ⌘[ / ⌘] or ⌘← / ⌘→ | Lower / raise effort |
+| ⌘↑ / ⌘↓ | Previous / next model |
 | ⌘+ / ⌘- / ⌘0 | Bigger / smaller / default text size |
 
 ### Model, effort, permission mode

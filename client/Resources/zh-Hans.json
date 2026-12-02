@@ -211,6 +211,8 @@
  "Location": "位置",
  "Lost the live connection to the server; reconnecting": "与服务器的实时连接已断开，正在重连",
  "Lower Effort": "降低 Effort",
+ "Previous Model": "上一个模型",
+ "Next Model": "下一个模型",
  "Medium": "中",
  "Message Claude…": "给 Claude 发消息…",
  "Message Claude… (resumes the session)": "给 Claude 发消息…（发送时自动恢复 session）",

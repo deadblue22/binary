@@ -77,6 +77,15 @@ struct AppCommands: Commands {
                 .keyboardShortcut("[")
             Button(tr("Raise Effort")) { nav.stepEffort(1) }
                 .keyboardShortcut("]")
+            Button(tr("Lower Effort")) { nav.stepEffort(-1) }
+                .keyboardShortcut(.leftArrow)
+            Button(tr("Raise Effort")) { nav.stepEffort(1) }
+                .keyboardShortcut(.rightArrow)
+            Divider()
+            Button(tr("Previous Model")) { nav.stepModel(-1) }
+                .keyboardShortcut(.upArrow)
+            Button(tr("Next Model")) { nav.stepModel(1) }
+                .keyboardShortcut(.downArrow)
         }
     }
 }

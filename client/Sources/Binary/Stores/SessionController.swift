@@ -516,6 +516,17 @@ final class SessionController {
         return next
     }
 
+    /// One model up or down the server's list (Default first), clamped at the ends.
+    func stepModel(_ d: Int) {
+        let models = (conn.info?.models ?? []).filter { $0.value != "default" }.map(\.value)
+        let steps = [""] + models
+        let cur = summary?.model ?? ""
+        let i = steps.firstIndex(of: cur == "default" ? "" : cur) ?? 0
+        let next = steps[max(0, min(steps.count - 1, i + d))]
+        guard next != (cur == "default" ? "" : cur) else { return }
+        Task { await update(SettingsUpdate(model: next)) }
+    }
+
     func respond(_ req: PermissionRequest, _ d: PermissionDecision) async {
         do {
             let _: OK = try await conn.requireAPI().send("POST", "/sessions/\(id)/permissions/\(req.id)", body: d)

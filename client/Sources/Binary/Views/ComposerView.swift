@@ -181,6 +181,7 @@ struct ComposerView: View {
             guard let level = controller.stepEffort(step.delta) else { return }
             showEffortHUD(level)
         }
+        .onChange(of: nav.modelStep) { _, step in controller.stepModel(step.delta) }
         #if os(macOS)
         .task {
             // Focus after a beat: moving focus walks the whole accessibility

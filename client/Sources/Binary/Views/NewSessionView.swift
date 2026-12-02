@@ -125,6 +125,7 @@ struct NewSessionView: View {
         .onChange(of: focused) { _, f in paste.active = f }
         .onChange(of: text) { _, _ in composing = focused && ComposingWatcher.composing() }
         .onChange(of: nav.effortStep) { _, step in stepEffort(step.delta) }
+        .onChange(of: nav.modelStep) { _, step in stepModel(step.delta) }
         .task(id: target) { await loadGit() }
         // A child starts in its parent's folder; that isn't a place picked.
         .onChange(of: target) { _, t in
@@ -498,6 +499,12 @@ struct NewSessionView: View {
         let steps = [""] + effortLevels
         let i = steps.firstIndex(of: config.effort) ?? 0
         config.effort = steps[max(0, min(steps.count - 1, i + d))]
+    }
+
+    private func stepModel(_ d: Int) {
+        let steps = [""] + (conn?.info?.models ?? []).map(\.value).filter { $0 != "default" }
+        let i = steps.firstIndex(of: config.model) ?? 0
+        config.model = steps[max(0, min(steps.count - 1, i + d))]
     }
 
     // MARK: Setup

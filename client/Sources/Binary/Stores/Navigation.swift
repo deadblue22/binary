@@ -84,6 +84,13 @@ final class Navigation {
         effortStep = EffortStep(delta: d, serial: effortStep.serial + 1)
     }
 
+    /// ⌘↑ / ⌘↓: same idea for the model.
+    var modelStep = EffortStep()
+
+    func stepModel(_ d: Int) {
+        modelStep = EffortStep(delta: d, serial: modelStep.serial + 1)
+    }
+
     /// Moves the selection up or down the sidebar.
     func step(_ d: Int) {
         guard !visibleOrder.isEmpty else { return }
