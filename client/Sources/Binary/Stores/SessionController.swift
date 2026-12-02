@@ -516,17 +516,32 @@ final class SessionController {
         return next
     }
 
+    /// A model stepped to but not sent yet; "" is Default.
+    private(set) var modelDraft: String?
+    @ObservationIgnored private var modelSend: Task<Void, Never>?
+
     /// One model up (more capable) or down the ladder, clamped at the ends.
+    /// Repeated presses end in a single update, sent after a short pause.
     @discardableResult
-    func stepModel(_ d: Int) -> String? {
+    func stepModel(_ d: Int, after delay: Double = 0.3) -> String? {
         let info = conn.info
-        let cur = summary?.model ?? ""
+        let cur = modelDraft ?? summary?.model ?? ""
         let rows = ModelLadder.rows(models: info?.models ?? [], current: cur,
                                     defaultName: Format.modelSetting(nil, last: summary?.lastModel, info: info).text)
         guard !rows.isEmpty else { return nil }
         let i = ModelLadder.index(of: cur, in: rows, models: info?.models ?? [])
         let next = rows[max(0, min(rows.count - 1, i + d))].value
-        if next != (cur == "default" ? "" : cur) { Task { await update(SettingsUpdate(model: next)) } }
+        modelDraft = next
+        modelSend?.cancel()
+        // Holds the controller, so a quick switch to another session still sends it.
+        modelSend = Task {
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            self.modelSend = nil
+            let now = self.summary?.model ?? ""
+            if next != (now == "default" ? "" : now) { await self.update(SettingsUpdate(model: next)) }
+            if self.modelSend == nil, self.modelDraft == next { self.modelDraft = nil }
+        }
         return next
     }
 
