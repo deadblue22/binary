@@ -517,14 +517,15 @@ final class SessionController {
     }
 
     /// One model up or down the server's list (Default first), clamped at the ends.
-    func stepModel(_ d: Int) {
+    @discardableResult
+    func stepModel(_ d: Int) -> String? {
         let models = (conn.info?.models ?? []).filter { $0.value != "default" }.map(\.value)
         let steps = [""] + models
         let cur = summary?.model ?? ""
         let i = steps.firstIndex(of: cur == "default" ? "" : cur) ?? 0
         let next = steps[max(0, min(steps.count - 1, i + d))]
-        guard next != (cur == "default" ? "" : cur) else { return }
-        Task { await update(SettingsUpdate(model: next)) }
+        if next != (cur == "default" ? "" : cur) { Task { await update(SettingsUpdate(model: next)) } }
+        return next
     }
 
     func respond(_ req: PermissionRequest, _ d: PermissionDecision) async {

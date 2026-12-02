@@ -275,6 +275,38 @@ struct EffortSlider: View {
     }
 }
 
+/// What ⌘↑ / ⌘↓ show for a moment: the model list with the new one lit.
+struct ModelHUD: View {
+    let current: String
+    let controller: SessionController
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let info = controller.conn.info
+        let models = (info?.models ?? []).filter { $0.value != "default" }
+        var rows: [(value: String, name: String)] = [
+            ("", Format.modelSetting(nil, last: controller.summary?.lastModel, info: info).text)
+        ] + models.map { ($0.value, $0.displayName) }
+        if !current.isEmpty, !rows.contains(where: { $0.value == current }) { rows.append((current, current)) }
+        return VStack(alignment: .leading, spacing: 4) {
+            ForEach(rows, id: \.value) { r in
+                let on = r.value == current
+                HStack(spacing: 8) {
+                    Circle().fill(on ? theme.c.accent : theme.c.border).frame(width: 6, height: 6)
+                    Text(r.name)
+                        .font(.system(size: 13 * min(theme.scale, 1.25), weight: on ? .semibold : .regular))
+                        .foregroundStyle(on ? theme.c.text : theme.c.textMuted)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .card(fill: theme.c.surface, stroke: theme.c.border, radius: 14, shadow: true)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// What ⌘[ / ⌘] show for a moment above the message box.
 struct EffortHUD: View {
     let level: String

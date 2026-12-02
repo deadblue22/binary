@@ -14,6 +14,7 @@ struct ComposerView: View {
     @State private var limitNotice = false
     /// The level ⌘[ / ⌘] last moved to, shown for a moment.
     @State private var effortHUD: String?
+    @State private var modelHUD: String?
     @State private var hudSerial = 0
     /// Messages queued from here: the full text and images, so Edit can put
     /// them back (the server only keeps a preview).
@@ -165,7 +166,11 @@ struct ComposerView: View {
             Color.clear
                 .frame(width: 0, height: 0)
                 .overlay(alignment: .bottomTrailing) {
-                    if let effortHUD {
+                    if let modelHUD {
+                        ModelHUD(current: modelHUD, controller: controller)
+                            .fixedSize()
+                            .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
+                    } else if let effortHUD {
                         EffortHUD(level: effortHUD, levels: controller.effortLevels)
                             .fixedSize()
                             .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
@@ -181,7 +186,10 @@ struct ComposerView: View {
             guard let level = controller.stepEffort(step.delta) else { return }
             showEffortHUD(level)
         }
-        .onChange(of: nav.modelStep) { _, step in controller.stepModel(step.delta) }
+        .onChange(of: nav.modelStep) { _, step in
+            guard let m = controller.stepModel(step.delta) else { return }
+            showHUD(model: m)
+        }
         #if os(macOS)
         .task {
             // Focus after a beat: moving focus walks the whole accessibility
@@ -239,13 +247,15 @@ struct ComposerView: View {
         return tr("Message Claude…")
     }
 
-    private func showEffortHUD(_ level: String) {
+    private func showEffortHUD(_ level: String) { showHUD(effort: level) }
+
+    private func showHUD(effort: String? = nil, model: String? = nil) {
         hudSerial += 1
         let serial = hudSerial
-        withAnimation(.easeOut(duration: 0.12)) { effortHUD = level }
+        withAnimation(.easeOut(duration: 0.12)) { effortHUD = effort; modelHUD = model }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) {
             guard serial == hudSerial else { return }
-            withAnimation(.easeIn(duration: 0.25)) { effortHUD = nil }
+            withAnimation(.easeIn(duration: 0.25)) { effortHUD = nil; modelHUD = nil }
         }
     }
 
