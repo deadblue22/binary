@@ -528,5 +528,20 @@
  "Show more": "显示更多",
  "Sessions with no activity in the last 3 days. Ones whose title leads with an open [status] always stay listed.": "最近 3 天没有活动的 session。标题以未完成的 [状态] 开头的始终保留在列表中。",
  "Including {0} older · Show less": "含 {0} 个较早的 · 收起",
- "{0} older hidden · Show more": "已隐藏 {0} 个较早的 · 显示更多"
+ "{0} older hidden · Show more": "已隐藏 {0} 个较早的 · 显示更多",
+ "MCP servers · {0}": "MCP 服务器 · {0}",
+ "MCP servers": "MCP 服务器",
+ "Close (⎋)": "关闭 (⎋)",
+ "Reading MCP servers…": "正在读取 MCP 服务器…",
+ "No running process: MCP servers connect when this session next runs.": "没有运行中的进程：会话下次运行时会连接 MCP 服务器。",
+ "No MCP servers in this session.": "这个会话没有 MCP 服务器。",
+ "↑↓ to choose, ↩ to reconnect, ⎋ to close": "↑↓ 选择，↩ 重新连接，⎋ 关闭",
+ "Reconnecting…": "正在重新连接…",
+ "Reconnect failed: {0}": "重新连接失败：{0}",
+ "Connected · {0} tools": "已连接 · {0} 个工具",
+ "Failed: {0}": "失败：{0}",
+ "Failed": "失败",
+ "Needs sign-in: run claude in a terminal and sign in with /mcp": "需要登录：在终端运行 claude，用 /mcp 登录",
+ "Connecting…": "正在连接…",
+ "Disabled": "已停用"
 }

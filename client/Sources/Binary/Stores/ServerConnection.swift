@@ -368,6 +368,16 @@ final class ServerConnection: Identifiable {
         return r?.commands
     }
 
+    /// A session's MCP servers, as its running process reports them.
+    func mcpServers(session: String) async throws -> McpResponse {
+        try await requireAPI().get("/sessions/\(session)/mcp")
+    }
+
+    /// Has a session's running process connect to an MCP server again.
+    func reconnectMcp(session: String, name: String) async throws {
+        let _: OK = try await requireAPI().post("/sessions/\(session)/mcp/\(name)/reconnect")
+    }
+
     func gitInfo(_ path: String) async -> GitInfo? {
         try? await requireAPI().get("/fs/git", query: ["path": path])
     }
