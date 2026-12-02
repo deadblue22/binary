@@ -292,6 +292,26 @@ export function createHandler(o: ApiOptions): (req: IncomingMessage, res: Server
     return ok();
   });
 
+  // A session's MCP servers (its live process's), and reconnecting one.
+  route('GET', '/api/v1/sessions/{id}/mcp', async ({ params }) => {
+    try {
+      return ok(await m.mcpServers(params.id));
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new ApiFailure(err instanceof NotLiveError ? 409 : 502, errorText(err));
+    }
+  });
+
+  route('POST', '/api/v1/sessions/{id}/mcp/{name}/reconnect', async ({ params }) => {
+    try {
+      await m.reconnectMcp(params.id, params.name);
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new ApiFailure(err instanceof NotLiveError ? 409 : 502, errorText(err));
+    }
+    return ok();
+  });
+
   route('POST', '/api/v1/sessions/{id}/stop', async ({ params }) => {
     await sessionOr404(params.id).stop();
     return ok();

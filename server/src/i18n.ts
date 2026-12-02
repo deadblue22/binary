@@ -97,6 +97,8 @@ const CATALOG = {
   cancelled: 'Cancelled',
   processExited: 'The claude process exited',
   turnEnded: 'The turn has ended',
+  // the /mcp command Binary runs itself
+  mcpCommand: 'Show MCP servers and reconnect one',
 } as const satisfies Record<string, string>;
 
 export type Key = keyof typeof CATALOG;

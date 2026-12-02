@@ -281,6 +281,20 @@ struct SlashCommand: Decodable, Hashable, Identifiable, Sendable {
 
 struct CommandsResponse: Decodable { var commands: [SlashCommand] }
 
+/// An MCP server of a session's running process.
+struct McpServer: Decodable, Hashable, Identifiable, Sendable {
+    var name: String
+    /// connected, failed, needs-auth, pending or disabled.
+    var status: String
+    var error: String?
+    var scope: String?
+    var tools: Int
+    var id: String { name }
+}
+
+/// A session's MCP servers; none while it has no running process.
+struct McpResponse: Decodable { var live: Bool; var servers: [McpServer] }
+
 struct Block: Codable, Hashable, Sendable {
     var type: String
     var text: String?

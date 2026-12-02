@@ -26,6 +26,15 @@ import { readTaskOutput, runningTasks } from './bgtasks.js';
 import { resumeNote, saveInterrupted, takeInterrupted, type Interrupted } from './restart.js';
 import { activeAgents, type ActiveAgent } from './claude.js';
 import { CommandProbe, toCommands, type Command } from './commands.js';
+
+/** An MCP server of a session, as clients get it. */
+export interface McpServer {
+  name: string;
+  status: string;
+  error?: string;
+  scope?: string;
+  tools: number;
+}
 import type { Config } from './config.js';
 import { DesktopLinks } from './desktop.js';
 import { holderOf, processTable, type Holder } from './holders.js';
@@ -448,7 +457,39 @@ export class Manager implements SessionHost, SessionToolHost {
     if (id && !s) throw new HttpError(404, T('sessionNotFound'));
     const dir = (id && this.cwdFor(id)) || s?.cwd || (cwd && expandPath(cwd)) || homedir();
     const list = s?.slashCommands ?? (await this.probe.read(dir));
-    return toCommands(list, this.terminalCommands);
+    const out = toCommands(list, this.terminalCommands);
+    if (!s) return out;
+    // A session's /mcp is Binary's own: the client lists its servers and
+    // reconnects them (Claude Code's needs a terminal).
+    return [...out.filter((c) => c.name !== 'mcp'), { name: 'mcp', description: T('mcpCommand'), builtin: true }];
+  }
+
+  /**
+   * A session's MCP servers as its live process reports them, without
+   * Binary's own session tools. No process: none, as they connect when the
+   * session next runs.
+   */
+  async mcpServers(id: string): Promise<{ live: boolean; servers: McpServer[] }> {
+    const s = this.session(id);
+    if (!s) throw new HttpError(404, T('sessionNotFound'));
+    if (!s.live) return { live: false, servers: [] };
+    const list = await s.mcpStatus();
+    const servers = list
+      .filter((m) => m.name !== SESSION_TOOL_SERVER)
+      .map((m) => ({
+        name: m.name,
+        status: m.status,
+        ...(m.error && { error: m.error }),
+        ...(m.scope && { scope: m.scope }),
+        tools: m.tools?.length ?? 0,
+      }));
+    return { live: true, servers };
+  }
+
+  async reconnectMcp(id: string, name: string): Promise<void> {
+    const s = this.session(id);
+    if (!s) throw new HttpError(404, T('sessionNotFound'));
+    await s.reconnectMcp(name);
   }
 
   /** A process that only starts up and answers (no prompt, no model call). */

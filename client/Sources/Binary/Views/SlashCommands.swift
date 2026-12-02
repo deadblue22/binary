@@ -59,9 +59,11 @@ extension View {
     /// Offers slash commands above a message box while its text starts with
     /// "/". Picking one fills in its name; on a Mac ↑↓ choose, ⇥ or ↩ fills
     /// in, ↩ again sends the box, ⎋ closes.
+    /// `mcp` is whether a session's /mcp list is open in the menu's place.
     func slashCommands(text: Binding<String>, focused: Bool, conn: ServerConnection?,
-                       session: String? = nil, cwd: String? = nil) -> some View {
-        modifier(SlashMenuModifier(text: text, focused: focused, conn: conn, session: session, cwd: cwd))
+                       session: String? = nil, cwd: String? = nil, mcp: Binding<Bool>? = nil) -> some View {
+        modifier(SlashMenuModifier(text: text, focused: focused, conn: conn, session: session, cwd: cwd,
+                                   mcp: mcp ?? .constant(false)))
     }
 }
 
@@ -71,7 +73,9 @@ private struct SlashMenuModifier: ViewModifier {
     let conn: ServerConnection?
     let session: String?
     let cwd: String?
+    @Binding var mcp: Bool
     @State private var s = SlashSuggestions()
+    @State private var servers = McpServers()
     #if os(macOS)
     @State private var keys = MenuKeys()
     #endif
@@ -80,6 +84,7 @@ private struct SlashMenuModifier: ViewModifier {
     private var open: Bool { focused && query != nil && s.dismissed != query }
     private var shown: [SlashCommand] { open ? s.matches(query ?? "") : [] }
     private var selected: Int { min(s.selected, max(shown.count - 1, 0)) }
+    private var mcpOpen: Bool { mcp && session != nil && conn != nil }
 
     func body(content: Content) -> some View {
         content
@@ -88,7 +93,15 @@ private struct SlashMenuModifier: ViewModifier {
                 Color.clear
                     .frame(height: 0)
                     .overlay(alignment: .bottom) {
-                        if open && (!shown.isEmpty || s.loading) {
+                        if mcpOpen, let conn, let session {
+                            McpMenu(model: servers,
+                                    reconnect: { m in Task { await servers.reconnect(m.name, conn: conn, session: session) } },
+                                    close: { mcp = false })
+                                .keepsKeyboard()
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.bottom, 6)
+                                .transition(.opacity)
+                        } else if open && (!shown.isEmpty || s.loading) {
                             SlashMenu(commands: shown, selected: selected, loading: s.loading, pick: accept)
                                 .keepsKeyboard()
                                 .fixedSize(horizontal: false, vertical: true)
@@ -105,17 +118,35 @@ private struct SlashMenuModifier: ViewModifier {
                 guard open, let conn else { return }
                 await s.load(conn: conn, session: session, cwd: cwd)
             }
+            .task(id: mcpOpen) {
+                // Read on opening, then again while a server is still connecting.
+                guard mcpOpen, let conn, let session else { return }
+                servers.reset()
+                await servers.load(conn: conn, session: session)
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    if Task.isCancelled { return }
+                    if servers.settling { await servers.load(conn: conn, session: session) }
+                }
+            }
+            // Typing a message closes the list.
+            .onChange(of: text) { _, t in if mcp && !t.isEmpty { mcp = false } }
+            .onChange(of: session) { _, _ in mcp = false }
             #if os(macOS)
             .onAppear { keys.install() }
             .onDisappear { keys.remove() }
-            .onChange(of: open, initial: true) { _, o in keys.handle = o ? { key($0) } : nil }
+            .onChange(of: open || mcpOpen, initial: true) { _, o in keys.handle = o ? { key($0) } : nil }
             #endif
     }
 
     /// A command that takes arguments gets its name and a space; one that
     /// doesn't gets just its name, so the next ↩ sends it.
     private func accept(_ c: SlashCommand) {
-        if (c.argumentHint ?? "").isEmpty {
+        if c.name == "mcp" && session != nil {
+            // Binary's own: opens the server list rather than filling in.
+            text = ""
+            mcp = true
+        } else if (c.argumentHint ?? "").isEmpty {
             text = "/" + c.name
         } else {
             complete(c)
@@ -130,6 +161,7 @@ private struct SlashMenuModifier: ViewModifier {
     /// Whether the key was the menu's.
     private func key(_ e: NSEvent) -> Bool {
         let mods = e.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
+        if mcpOpen { return mcpKey(e, mods: mods) }
         if e.keyCode == 53 { // Esc
             s.dismissed = query
             return true
@@ -143,6 +175,30 @@ private struct SlashMenuModifier: ViewModifier {
             // Already filled in: the box sends it.
             if text == "/" + shown[selected].name { return false }
             accept(shown[selected])
+        default: return false
+        }
+        return true
+    }
+
+    /// ↑↓ choose a server, ↩ reconnects it, ⎋ closes the list.
+    private func mcpKey(_ e: NSEvent, mods: NSEvent.ModifierFlags) -> Bool {
+        if e.keyCode == 53 { // Esc
+            mcp = false
+            return true
+        }
+        let list = servers.servers
+        guard mods.isEmpty, !list.isEmpty, let conn, let session else { return false }
+        let i = min(servers.selected, list.count - 1)
+        switch e.keyCode {
+        case 125: servers.selected = (i + 1) % list.count                 // ↓
+        case 126: servers.selected = (i - 1 + list.count) % list.count    // ↑
+        case 36, 76:                                                      // Return, keypad Enter
+            // With a message typed, the list has closed; this is only the empty box.
+            guard text.isEmpty else { return false }
+            let m = list[i]
+            if McpServers.canReconnect(m) {
+                Task { await servers.reconnect(m.name, conn: conn, session: session) }
+            }
         default: return false
         }
         return true

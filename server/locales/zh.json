@@ -79,5 +79,6 @@
  "sessionRestarted": "会话已重启",
  "cancelled": "已取消",
  "processExited": "claude 进程已退出",
- "turnEnded": "本轮已结束"
+ "turnEnded": "本轮已结束",
+ "mcpCommand": "查看 MCP 服务器并重连"
 }

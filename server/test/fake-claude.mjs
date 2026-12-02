@@ -72,6 +72,11 @@ const COMMANDS = [
 const turns = [];
 let busy = false;
 let interrupted = false;
+const mcp = [
+  { name: 'binary', status: 'connected', scope: 'sdk', tools: [{ name: 'get_session' }, { name: 'set_session_title' }] },
+  { name: 'docs', status: 'connected', scope: 'user', tools: [{ name: 'read' }, { name: 'write' }] },
+  { name: 'linear', status: 'failed', scope: 'project', error: 'ECONNREFUSED' },
+];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function runTurn(msg) {
@@ -158,6 +163,17 @@ rl.on('line', (line) => {
         { task_id: 'watch_1', task_type: 'monitor', description: 'file watcher', ambient: true },
       ] });
       respond(msg.request_id);
+    } else if (req.subtype === 'mcp_status') {
+      respond(msg.request_id, { mcpServers: mcp });
+    } else if (req.subtype === 'mcp_reconnect') {
+      const server = mcp.find((m) => m.name === req.serverName);
+      if (!server) {
+        emit({ type: 'control_response', response: { subtype: 'error', request_id: msg.request_id, error: `Server not found: ${req.serverName}` } });
+      } else {
+        Object.assign(server, { status: 'connected', tools: [{ name: 'ping' }] });
+        delete server.error;
+        respond(msg.request_id);
+      }
     } else if (req.subtype === 'interrupt') {
       interrupted = true;
       respond(msg.request_id, { still_queued: [] });

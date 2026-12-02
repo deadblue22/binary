@@ -5,11 +5,12 @@
 
 import type { Options, SlashCommand } from '@anthropic-ai/claude-agent-sdk';
 import { probeClaude } from './claude.js';
+import type { Msg } from './i18n.js';
 
 /** A command as clients get it. */
 export interface Command {
   name: string;
-  description: string;
+  description: Msg;
   argumentHint?: string;
   aliases?: string[];
   builtin?: boolean;

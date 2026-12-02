@@ -23,6 +23,8 @@ struct ComposerView: View {
     @State private var justQueued: [QueuedMessage] = []
     #if os(macOS)
     @State private var focused = false
+    /// The /mcp list is open above the box.
+    @State private var mcpOpen = false
     #else
     @FocusState private var focused: Bool
     #endif
@@ -153,7 +155,7 @@ struct ComposerView: View {
             .shadow(color: theme.c.shadow, radius: focused ? 8 : 4, y: 2)
             .contentShape(shape)
             .onTapGesture { focused = true }
-            .slashCommands(text: $text, focused: focused, conn: controller.conn, session: controller.id)
+            .slashCommands(text: $text, focused: focused, conn: controller.conn, session: controller.id, mcp: $mcpOpen)
             SessionControls(controller: controller)
                 .padding(.horizontal, 4)
         }
@@ -265,6 +267,12 @@ struct ComposerView: View {
     /// forks and continues in the fork.
     private func submit(fork: Bool) {
         let msg = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if msg == "/mcp" && images.isEmpty && !fork {
+            // Binary runs /mcp itself: the session's MCP servers, above the box.
+            text = ""
+            mcpOpen = true
+            return
+        }
         guard (!msg.isEmpty || !images.isEmpty), !sending else { return }
         sending = true
         let sent = images
