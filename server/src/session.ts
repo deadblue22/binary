@@ -13,6 +13,7 @@ import {
   type PermissionMode,
   type PermissionResult,
   type PermissionUpdate,
+  type McpServerStatus,
   type Query,
   type SDKUserMessage,
   type SlashCommand,
@@ -787,6 +788,18 @@ export class Session {
   async interrupt(): Promise<void> {
     if (!this.proc) throw new NotLiveError();
     await this.proc.q.interrupt();
+  }
+
+  /** The live process's MCP servers and how each is connected. */
+  async mcpStatus(): Promise<McpServerStatus[]> {
+    if (!this.proc) throw new NotLiveError();
+    return this.proc.q.mcpServerStatus();
+  }
+
+  /** Has the live process connect to an MCP server again. */
+  async reconnectMcp(name: string): Promise<void> {
+    if (!this.proc) throw new NotLiveError();
+    await this.proc.q.reconnectMcpServer(name);
   }
 
   /** Running background work that isn't housekeeping. */
