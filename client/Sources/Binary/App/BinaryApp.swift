@@ -13,6 +13,8 @@ struct BinaryApp: App {
 
     var body: some Scene {
         let _ = appearance.language
+        // Read here, not only in the commands closure, so a change rebuilds the menus.
+        let shortcuts = ShortcutStore.shared.overrides
         WindowGroup("Binary", id: "main") {
             ContentView()
                 .environment(store)
@@ -29,7 +31,7 @@ struct BinaryApp: App {
                     DebugHooks.run(store: store, nav: nav, appearance: appearance)
                 }
         }
-        .commands { AppCommands(nav: nav, appearance: appearance, lang: appearance.language, keys: ShortcutStore.shared.overrides) }
+        .commands { AppCommands(nav: nav, appearance: appearance, lang: appearance.language, keys: shortcuts) }
         Settings {
             SettingsView()
                 .environment(store)
