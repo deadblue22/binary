@@ -105,8 +105,9 @@ struct AppCommands: Commands {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if DebugHooks.env["BINARY_SNAPSHOT"] != nil {
+        if DebugHooks.env["BINARY_SNAPSHOT"] != nil, DebugHooks.env["BINARY_ACTIVATE"] != "1" {
             // Snapshot runs stay in the background so they don't take the keyboard.
+            // Their menus don't follow changes: that needs BINARY_ACTIVATE.
             NSApp.setActivationPolicy(.accessory)
             return
         }
