@@ -51,6 +51,10 @@ targets:
         group: Shared/Views
       - path: ../Sources/Binary/Views/MarkdownView.swift
         group: Shared/Views
+      - path: ../Sources/Binary/Views/ModelLadder.swift
+        group: Shared/Views
+      - path: ../Sources/Binary/Views/McpServers.swift
+        group: Shared/Views
       - path: ../Sources/Binary/Views/NewSessionView.swift
         group: Shared/Views
       - path: ../Sources/Binary/Views/PermissionCard.swift
