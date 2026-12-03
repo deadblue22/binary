@@ -27,11 +27,12 @@ import AppKit
 ///   BINARY_SCROLL_TOP=1            open transcripts at the top
 ///   BINARY_EXPAND_TOOLS=1          show tool cards expanded
 ///   BINARY_SET_LANGUAGE=en|zh      switch the UI language 2 s after launch
+///   BINARY_SET_ARROWS=0|0,1        turn the ⌘+arrow shortcuts off (then on again) from 2 s after launch
 ///   BINARY_TOGGLE_INSPECTOR=1      toggle the info panel 2.5 s after launch
 ///   BINARY_ATTACH=<a.png,b.jpg>    put these images in the composer
 ///   BINARY_SEND_TEXT=<text>        type this in the composer and press return
 ///   BINARY_KEYS=<steps>            after 3 s, feed the focused field steps split by "|":
-///                                  ⇧↩, ↩, ⇥, ↑, ↓, ⎋, ⌘[, ⌘], mark:<text> (input-method candidates), or text
+///                                  ⇧↩, ↩, ⇥, ↑, ↓, ⎋, ⌘[, ⌘], ⌘←, mark:<text> (input-method candidates), or text
 ///   BINARY_EFFORT_PANEL=1          open the effort panel 2.5 s after launch
 ///   BINARY_LOAD_OLDER=1            fetch earlier messages 2.5 s after a session opens
 ///   BINARY_PROJECT_PICKER=1        with BINARY_NEW_SESSION: open the project list
@@ -82,6 +83,9 @@ enum DebugHooks {
         }
         if let l = env["BINARY_SET_LANGUAGE"].flatMap(AppLanguage.init(rawValue:)) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { appearance.language = l }
+        }
+        for (i, v) in (env["BINARY_SET_ARROWS"] ?? "").split(separator: ",").enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2 + Double(i) * 0.5) { ShortcutStore.shared.commandArrows = v == "1" }
         }
         let index = Int(env["BINARY_SELECT_SERVER"] ?? "") ?? 0
         if let id = env["BINARY_SELECT"], store.servers.indices.contains(index) {
@@ -371,6 +375,7 @@ enum DebugHooks {
         case "⎋": return key("\u{1B}", 53)
         case "⌘[": return key("[", 33, .command)
         case "⌘]": return key("]", 30, .command)
+        case "⌘←": return key("\u{F702}", 123, [.command, .numericPad, .function])
         default: break
         }
         guard let editor = w.firstResponder as? NSTextView else {
@@ -491,7 +496,7 @@ enum DebugHooks {
             }
             walk(menu)
             if let session = menu.items.first(where: { $0.title == "Session" })?.submenu {
-                lines.append("session menu: " + session.items.map { $0.title + ($0.isEnabled ? "" : " (off)") }.joined(separator: " | "))
+                lines.append("session menu: " + session.items.map { $0.title + ($0.keyEquivalent.isEmpty ? "" : " [\($0.keyEquivalentModifierMask.rawValue >> 17) \($0.keyEquivalent.debugDescription)]") + ($0.isEnabled ? "" : " (off)") }.joined(separator: " | "))
             }
         }
         // Selectable text runs: each FlowTextView holds a message's paragraphs and lists.

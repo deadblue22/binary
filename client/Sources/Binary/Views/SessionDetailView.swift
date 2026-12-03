@@ -225,8 +225,8 @@ struct InspectorToggle: View {
         } label: {
             Label(tr("Session Info"), systemImage: "sidebar.trailing")
         }
-        .help(appearance.showInspector ? tr("Hide session info (⌥⌘I)") : tr("Show session info (⌥⌘I)"))
-        .keyboardShortcut("i", modifiers: [.command, .option])
+        .help(ShortcutStore.shared.help(appearance.showInspector ? tr("Hide session info") : tr("Show session info"), .sessionInfo))
+        .shortcut(.sessionInfo)
     }
 }
 #endif

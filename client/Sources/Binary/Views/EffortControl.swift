@@ -49,7 +49,7 @@ struct EffortButton: View {
             // A popover on the phone too, not a sheet over the conversation.
             .presentationCompactAdaptation(.popover)
         }
-        .help(tr("Effort and model (⌘[ / ⌘] to step)"))
+        .help(ShortcutStore.shared.label(.lowerEffort, .raiseEffort).map { tr("Effort and model (\($0) to step)") } ?? tr("Effort and model"))
         .task {
             guard showText, DebugHooks.env["BINARY_EFFORT_PANEL"] == "1" else { return }
             try? await Task.sleep(nanoseconds: 2_500_000_000)
@@ -132,7 +132,7 @@ struct EffortPanel: View {
                 ? tr("Uses Claude Code's own setting.")
                 : tr("Claude Code's own setting, as applied on the last turn.")
         }
-        return tr("⌘[ / ⌘] lower or raise it from anywhere.")
+        return ShortcutStore.shared.label(.lowerEffort, .raiseEffort).map { tr("\($0) lower or raise it from anywhere.") } ?? ""
     }
 }
 
@@ -275,11 +275,67 @@ struct EffortSlider: View {
     }
 }
 
+/// The effort or model the step shortcuts last moved to, shown for a moment
+/// above the message box (an open session's, or a new one's).
+@MainActor
+@Observable
+final class StepHUD {
+    private(set) var effort: String?
+    private(set) var model: String?
+    @ObservationIgnored private var serial = 0
+
+    func show(effort: String? = nil, model: String? = nil) {
+        serial += 1
+        let shown = serial
+        withAnimation(.easeOut(duration: 0.12)) { self.effort = effort; self.model = model }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) {
+            guard shown == self.serial else { return }
+            withAnimation(.easeIn(duration: 0.25)) { self.effort = nil; self.model = nil }
+        }
+    }
+}
+
+extension View {
+    /// Shows `hud` over this message box's top right corner.
+    func stepHUD(_ hud: StepHUD, levels: [String], info: ServerInfo?, lastModel: String? = nil) -> some View {
+        modifier(StepHUDOverlay(hud: hud, levels: levels, info: info, lastModel: lastModel))
+    }
+}
+
+private struct StepHUDOverlay: ViewModifier {
+    let hud: StepHUD
+    let levels: [String]
+    let info: ServerInfo?
+    let lastModel: String?
+    @Environment(\.theme) private var theme
+
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .topTrailing) {
+            // A zero-size anchor at the top corner; the HUD grows up from it.
+            Color.clear
+                .frame(width: 0, height: 0)
+                .overlay(alignment: .bottomTrailing) {
+                    if let model = hud.model {
+                        ModelHUD(current: model, info: info, lastModel: lastModel)
+                            .fixedSize()
+                            .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
+                    } else if let effort = hud.effort {
+                        EffortHUD(level: effort, levels: levels)
+                            .fixedSize()
+                            .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
+                    }
+                }
+                .padding(.trailing, theme.gutter)
+        }
+    }
+}
+
 /// What ⌘↑ / ⌘↓ show for a moment: the model ladder, most capable on top,
 /// with the chosen one lit in its tier's color.
 struct ModelHUD: View {
     let current: String
-    let controller: SessionController
+    let info: ServerInfo?
+    let lastModel: String?
     @Environment(\.theme) private var theme
 
     private func tint(_ r: ModelLadder.Row) -> Color {
@@ -288,10 +344,9 @@ struct ModelHUD: View {
     }
 
     var body: some View {
-        let info = controller.conn.info
         let models = info?.models ?? []
         let rows = ModelLadder.rows(models: models, current: current,
-                                    defaultName: Format.modelSetting(nil, last: controller.summary?.lastModel, info: info).text)
+                                    defaultName: Format.modelSetting(nil, last: lastModel, info: info).text)
         let at = ModelLadder.index(of: current, in: rows, models: models)
         let k = min(theme.scale, 1.25)
         VStack(alignment: .leading, spacing: 3) {

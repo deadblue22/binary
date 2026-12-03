@@ -10,6 +10,8 @@ struct SettingsView: View {
                 .tabItem { Label(tr("Appearance"), systemImage: "paintpalette") }
             ServersSettings()
                 .tabItem { Label(tr("Servers"), systemImage: "server.rack") }
+            ShortcutsSettings()
+                .tabItem { Label(tr("Shortcuts"), systemImage: "keyboard") }
         }
         .frame(width: 700, height: 600)
         // Rebuild every tab when the language changes.
@@ -60,7 +62,9 @@ struct AppearanceSettings: View {
                         .pickerStyle(.segmented)
                         .labelsHidden()
                         .fixedSize()
-                        Text(tr("Also in the View menu: ⌘+ / ⌘- / ⌘0. Body text is \(Int(theme.base.rounded())) pt."))
+                        Text(ShortcutStore.shared.label(.biggerText, .smallerText, .defaultTextSize).map {
+                            tr("Also in the View menu: \($0). Body text is \(Int(theme.base.rounded())) pt.")
+                        } ?? tr("Also in the View menu. Body text is \(Int(theme.base.rounded())) pt."))
                             .font(theme.font(.caption))
                             .foregroundStyle(theme.c.textMuted)
                         FontPreview()

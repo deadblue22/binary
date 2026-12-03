@@ -38,9 +38,9 @@ struct SubagentDetailView: View {
                 } label: {
                     Label(tr("Refresh"), systemImage: "arrow.clockwise")
                 }
-                .help(tr("Reload the subagent's conversation (⌘R)"))
+                .help(ShortcutStore.shared.help(tr("Reload the subagent's conversation"), .refreshSubagent))
                 .disabled(controller.refreshing)
-                .keyboardShortcut("r")
+                .shortcut(.refreshSubagent)
                 InspectorToggle()
             }
         }

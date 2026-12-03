@@ -522,7 +522,7 @@ final class SessionController {
 
     /// One model up (more capable) or down the ladder, clamped at the ends.
     /// Repeated presses end in a single update, sent once the HUD has closed
-    /// (it stays 1.3 s after the last press, see ComposerView.showHUD).
+    /// (it stays 1.3 s after the last press, see StepHUD).
     @discardableResult
     func stepModel(_ d: Int, after delay: Double = 1.35) -> String? {
         let info = conn.info
