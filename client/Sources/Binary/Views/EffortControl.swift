@@ -49,7 +49,7 @@ struct EffortButton: View {
             // A popover on the phone too, not a sheet over the conversation.
             .presentationCompactAdaptation(.popover)
         }
-        .help(tr("Effort and model (⌘[ / ⌘] to step)"))
+        .help(ShortcutStore.shared.label(.lowerEffort, .raiseEffort).map { tr("Effort and model (\($0) to step)") } ?? tr("Effort and model"))
         .task {
             guard showText, DebugHooks.env["BINARY_EFFORT_PANEL"] == "1" else { return }
             try? await Task.sleep(nanoseconds: 2_500_000_000)
@@ -132,7 +132,7 @@ struct EffortPanel: View {
                 ? tr("Uses Claude Code's own setting.")
                 : tr("Claude Code's own setting, as applied on the last turn.")
         }
-        return tr("⌘[ / ⌘] lower or raise it from anywhere.")
+        return ShortcutStore.shared.label(.lowerEffort, .raiseEffort).map { tr("\($0) lower or raise it from anywhere.") } ?? ""
     }
 }
 

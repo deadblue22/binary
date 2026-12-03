@@ -29,8 +29,8 @@ struct ContentView: View {
                 Button { withAnimation(.easeOut(duration: 0.15)) { showSidebar.toggle() } } label: {
                     Label(tr("Toggle Sidebar"), systemImage: "sidebar.left")
                 }
-                .keyboardShortcut("b")
-                .help(tr("Show or hide the sidebar (⌘B)"))
+                .shortcut(.toggleSidebar)
+                .help(ShortcutStore.shared.help(tr("Show or hide the sidebar"), .toggleSidebar))
             }
         }
         .background(theme.c.background)
@@ -158,7 +158,8 @@ struct EmptyDetail: View {
             Text(tr("Select a Session"))
                 .font(theme.font(.title))
                 .foregroundStyle(theme.c.heading)
-            Text(tr("Pick a session on the left to follow it live, or press ⌘N to start a new one."))
+            Text(ShortcutStore.shared.label(.newSession).map { tr("Pick a session on the left to follow it live, or press \($0) to start a new one.") }
+                ?? tr("Pick a session on the left to follow it live, or start a new one."))
                 .font(theme.font(.callout))
                 .foregroundStyle(theme.c.textMuted)
             Button(tr("New Session")) { nav.newSession() }

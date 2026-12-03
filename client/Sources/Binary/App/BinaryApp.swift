@@ -29,7 +29,7 @@ struct BinaryApp: App {
                     DebugHooks.run(store: store, nav: nav, appearance: appearance)
                 }
         }
-        .commands { AppCommands(nav: nav, appearance: appearance, lang: appearance.language) }
+        .commands { AppCommands(nav: nav, appearance: appearance, lang: appearance.language, keys: ShortcutStore.shared.overrides) }
         Settings {
             SettingsView()
                 .environment(store)
@@ -38,54 +38,65 @@ struct BinaryApp: App {
     }
 }
 
-/// Menu bar commands. Reads the language so the menus follow a switch.
+/// Menu bar commands. Takes the language and the changed shortcuts so the
+/// menus follow them.
 struct AppCommands: Commands {
     let nav: Navigation
     let appearance: AppearanceStore
     let lang: AppLanguage
+    let keys: [ShortcutAction: [KeyChord]]
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             Button(tr("New Session")) { nav.newSession() }
-                .keyboardShortcut("n")
+                .shortcut(.newSession)
         }
         CommandGroup(after: .sidebar) {
             Divider()
             Button(tr("Bigger Text")) { appearance.biggerText() }
-                .keyboardShortcut("+")
+                .shortcut(.biggerText)
                 .disabled(appearance.fontSize == FontSizeLevel.allCases.last)
             Button(tr("Smaller Text")) { appearance.smallerText() }
-                .keyboardShortcut("-")
+                .shortcut(.smallerText)
                 .disabled(appearance.fontSize == FontSizeLevel.allCases.first)
             Button(tr("Default Text Size")) { appearance.resetText() }
-                .keyboardShortcut("0")
+                .shortcut(.defaultTextSize)
             Divider()
         }
         CommandMenu("Session") {
             Button(tr("Find in Conversation…")) { nav.transcriptSearchRequest += 1 }
-                .keyboardShortcut("f")
+                .shortcut(.find)
                 .disabled(nav.selection == nil || nav.draft != nil)
             Button(tr("Search Sessions")) { nav.searchRequest += 1 }
-                .keyboardShortcut("k")
+                .shortcut(.searchSessions)
             Divider()
             Button(tr("Previous")) { nav.step(-1) }
-                .keyboardShortcut(.upArrow, modifiers: [.command, .option])
+                .shortcut(.previousSession)
             Button(tr("Next")) { nav.step(1) }
-                .keyboardShortcut(.downArrow, modifiers: [.command, .option])
+                .shortcut(.nextSession)
             Divider()
             Button(tr("Lower Effort")) { nav.stepEffort(-1) }
-                .keyboardShortcut("[")
+                .shortcut(.lowerEffort)
             Button(tr("Raise Effort")) { nav.stepEffort(1) }
-                .keyboardShortcut("]")
-            Button(tr("Lower Effort")) { nav.stepEffort(-1) }
-                .keyboardShortcut(.leftArrow)
-            Button(tr("Raise Effort")) { nav.stepEffort(1) }
-                .keyboardShortcut(.rightArrow)
+                .shortcut(.raiseEffort)
+            second(.lowerEffort) { nav.stepEffort(-1) }
+            second(.raiseEffort) { nav.stepEffort(1) }
             Divider()
             Button(tr("Previous Model")) { nav.stepModel(-1) }
-                .keyboardShortcut(.upArrow)
+                .shortcut(.previousModel)
             Button(tr("Next Model")) { nav.stepModel(1) }
-                .keyboardShortcut(.downArrow)
+                .shortcut(.nextModel)
+            second(.previousModel) { nav.stepModel(-1) }
+            second(.nextModel) { nav.stepModel(1) }
+        }
+    }
+
+    /// Another item for an action's second key, if it has one.
+    @MainActor @ViewBuilder
+    private func second(_ action: ShortcutAction, run: @escaping () -> Void) -> some View {
+        let all = ShortcutStore.shared.keys(action)
+        if all.count > 1 {
+            Button(action.title, action: run).keyboardShortcut(all[1].shortcut)
         }
     }
 }

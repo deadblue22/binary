@@ -362,12 +362,12 @@ struct TranscriptView<Source: TranscriptSource>: View {
             Button { stepMatch(-1) } label: {
                 Label(tr("Previous Match"), systemImage: "chevron.up")
             }
-            .keyboardShortcut("g", modifiers: [.command, .shift])
+            .shortcut(.previousMatch)
             .disabled(matches.isEmpty)
             Button { stepMatch(1) } label: {
                 Label(tr("Next Match"), systemImage: "chevron.down")
             }
-            .keyboardShortcut("g")
+            .shortcut(.nextMatch)
             .disabled(matches.isEmpty)
             Button { closeSearch() } label: {
                 Label(tr("Close Search"), systemImage: "xmark")

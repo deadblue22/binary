@@ -488,7 +488,7 @@ struct NewSessionView: View {
                          text: config.effort.isEmpty ? tr("Default") : Format.effort(config.effort), showText: showText)
         }
         .plainMenu()
-        .help(tr("Effort (⌘[ / ⌘] to step)"))
+        .help(ShortcutStore.shared.label(.lowerEffort, .raiseEffort).map { tr("Effort (\($0) to step)") } ?? "Effort")
     }
 
     private var effectiveMode: String {

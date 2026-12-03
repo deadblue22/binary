@@ -225,7 +225,8 @@ Each session takes a single row; activity descriptions and errors are in the too
 | ⌘N | New session |
 | ⌥⌘0 | New project, in the new-session screen |
 | ⌥⌘1…9 | Starred projects, in the new-session screen |
-| ⌘K / ⌘F | Search sessions |
+| ⌘K | Search sessions |
+| ⌘F | Find in the conversation |
 | ⌘B | Show / hide sidebar |
 | ⌥⌘↑ / ⌥⌘↓ | Previous / next session (↑ / ↓ also work when the sidebar has focus) |
 | ⌥⌘I | Show / hide session info panel |
@@ -235,6 +236,8 @@ Each session takes a single row; activity descriptions and errors are in the too
 | ⌘[ / ⌘] or ⌘← / ⌘→ | Lower / raise effort |
 | ⌘↑ / ⌘↓ | Previous / next model |
 | ⌘+ / ⌘- / ⌘0 | Bigger / smaller / default text size |
+
+These are the defaults. Settings ▸ Shortcuts changes most of them: click a key to record another, × to remove it, ↺ to restore it. "Use ⌘+arrows as shortcuts" turns all four ⌘+arrow shortcuts off at once, so they move the cursor in text fields as elsewhere on macOS; ⌘[ / ⌘] still step the effort. ↩, ⌘↩, Esc and the project picker's keys are fixed. Changes are saved in `shortcuts.json` next to the other client settings.
 
 ### Model, effort, permission mode
 

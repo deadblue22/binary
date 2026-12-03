@@ -491,7 +491,7 @@ enum DebugHooks {
             }
             walk(menu)
             if let session = menu.items.first(where: { $0.title == "Session" })?.submenu {
-                lines.append("session menu: " + session.items.map { $0.title + ($0.isEnabled ? "" : " (off)") }.joined(separator: " | "))
+                lines.append("session menu: " + session.items.map { $0.title + ($0.keyEquivalent.isEmpty ? "" : " [\($0.keyEquivalentModifierMask.rawValue >> 17) \($0.keyEquivalent.debugDescription)]") + ($0.isEnabled ? "" : " (off)") }.joined(separator: " | "))
             }
         }
         // Selectable text runs: each FlowTextView holds a message's paragraphs and lists.

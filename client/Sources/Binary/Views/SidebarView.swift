@@ -110,7 +110,7 @@ struct SidebarView: View {
                 Button { nav.newSession() } label: {
                     Label(tr("New Session"), systemImage: "square.and.pencil")
                 }
-                .help(tr("New Session (⌘N)"))
+                .help(ShortcutStore.shared.help(tr("New Session"), .newSession))
             }
         }
         return observedSidebar

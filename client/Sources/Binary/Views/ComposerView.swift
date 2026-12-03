@@ -114,8 +114,8 @@ struct ComposerView: View {
                             .foregroundStyle(theme.c.danger)
                     }
                     .buttonStyle(.plain)
-                    .keyboardShortcut(".", modifiers: .command)
-                    .help(tr("Interrupt this turn (⌘.)"))
+                    .shortcut(.interrupt)
+                    .help(ShortcutStore.shared.help(tr("Interrupt this turn"), .interrupt))
                     .accessibilityLabel(tr("Interrupt"))
                 }
                 if hold != nil {
