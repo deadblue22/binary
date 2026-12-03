@@ -24,6 +24,7 @@ struct NewSessionView: View {
         nonmutating set { drafts.newSessionImages = newValue }
     }
     @State private var creating = false
+    @State private var hud = StepHUD()
     @State private var error: String?
     @State private var picking = false
     #if os(macOS)
@@ -281,6 +282,7 @@ struct NewSessionView: View {
         .padding(.top, 6)
         .padding(.bottom, 10)
         .frame(maxWidth: theme.readingWidth)
+        .stepHUD(hud, levels: effortLevels, info: conn?.info)
         .frame(maxWidth: .infinity)
         .background(theme.c.background)
     }
@@ -499,6 +501,7 @@ struct NewSessionView: View {
         let steps = [""] + effortLevels
         let i = steps.firstIndex(of: config.effort) ?? 0
         config.effort = steps[max(0, min(steps.count - 1, i + d))]
+        hud.show(effort: config.effort)
     }
 
     private func stepModel(_ d: Int) {
@@ -506,6 +509,7 @@ struct NewSessionView: View {
         let rows = ModelLadder.rows(models: models, current: config.model, defaultName: tr("Default"))
         let i = ModelLadder.index(of: config.model, in: rows, models: models)
         config.model = rows[max(0, min(rows.count - 1, i + d))].value
+        hud.show(model: config.model)
     }
 
     // MARK: Setup

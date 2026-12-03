@@ -12,10 +12,7 @@ struct ComposerView: View {
     @State private var composing = false
     @State private var composingWatcher = ComposingWatcher()
     @State private var limitNotice = false
-    /// The level ⌘[ / ⌘] last moved to, shown for a moment.
-    @State private var effortHUD: String?
-    @State private var modelHUD: String?
-    @State private var hudSerial = 0
+    @State private var hud = StepHUD()
     /// Messages queued from here: the full text and images, so Edit can put
     /// them back (the server only keeps a preview).
     @State private var drafts: [String: (text: String, images: [PendingImage])] = [:]
@@ -163,34 +160,18 @@ struct ComposerView: View {
         .padding(.top, 6)
         .padding(.bottom, 10)
         .frame(maxWidth: theme.readingWidth)
-        .overlay(alignment: .topTrailing) {
-            // A zero-size anchor at the top corner; the HUD grows up from it.
-            Color.clear
-                .frame(width: 0, height: 0)
-                .overlay(alignment: .bottomTrailing) {
-                    if let modelHUD {
-                        ModelHUD(current: modelHUD, controller: controller)
-                            .fixedSize()
-                            .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
-                    } else if let effortHUD {
-                        EffortHUD(level: effortHUD, levels: controller.effortLevels)
-                            .fixedSize()
-                            .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
-                    }
-                }
-                .padding(.trailing, theme.gutter)
-        }
+        .stepHUD(hud, levels: controller.effortLevels, info: controller.conn.info, lastModel: summary?.lastModel)
         .frame(maxWidth: .infinity)
         .background(theme.c.background)
         // Sending, attaching and the controls below leave the keyboard up.
         .keepsKeyboard(while: focused)
         .onChange(of: nav.effortStep) { _, step in
             guard let level = controller.stepEffort(step.delta) else { return }
-            showEffortHUD(level)
+            hud.show(effort: level)
         }
         .onChange(of: nav.modelStep) { _, step in
             guard let m = controller.stepModel(step.delta) else { return }
-            showHUD(model: m)
+            hud.show(model: m)
         }
         #if os(macOS)
         .task {
@@ -247,18 +228,6 @@ struct ComposerView: View {
         if busy { return tr("Claude is working — keep typing, messages queue up…") }
         if let s = summary, !s.live { return tr("Message Claude… (resumes the session)") }
         return tr("Message Claude…")
-    }
-
-    private func showEffortHUD(_ level: String) { showHUD(effort: level) }
-
-    private func showHUD(effort: String? = nil, model: String? = nil) {
-        hudSerial += 1
-        let serial = hudSerial
-        withAnimation(.easeOut(duration: 0.12)) { effortHUD = effort; modelHUD = model }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) {
-            guard serial == hudSerial else { return }
-            withAnimation(.easeIn(duration: 0.25)) { effortHUD = nil; modelHUD = nil }
-        }
     }
 
     private func submit() { submit(fork: false) }
