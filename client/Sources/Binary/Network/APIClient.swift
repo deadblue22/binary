@@ -74,9 +74,9 @@ final class APIClient: Sendable {
         guard (200..<300).contains(status) else { throw APIError(message: HTTPURLResponse.localizedString(forStatusCode: status), status: status) }
     }
 
-    /// Raw bytes, e.g. an image. Throws APIError with the status on failure.
-    /// Raw bytes and their media type.
-    func file(_ path: String, query: [String: String]) async throws -> (Data, String) {
+    /// Raw bytes, e.g. an image, with their media type and the charset the
+    /// server named, if any. Throws APIError with the status on failure.
+    func file(_ path: String, query: [String: String]) async throws -> (Data, String, String?) {
         let (data, resp) = try await session.data(for: request("GET", path, query: query))
         let http = resp as? HTTPURLResponse
         let status = http?.statusCode ?? 0
@@ -85,7 +85,7 @@ final class APIClient: Sendable {
             throw APIError(message: msg, status: status)
         }
         let mime = (http?.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream").components(separatedBy: ";")[0]
-        return (data, mime)
+        return (data, mime, http?.textEncodingName)
     }
 
     func data(_ path: String) async throws -> Data {

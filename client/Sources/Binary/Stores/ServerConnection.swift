@@ -316,7 +316,7 @@ final class ServerConnection: Identifiable {
     @ObservationIgnored private var missingImages: Set<String> = []
 
     /// A file a message points at, from the server (relative to the session's folder).
-    func file(session: String, path: String) async throws -> (Data, String) {
+    func file(session: String, path: String) async throws -> (Data, String, String?) {
         try await requireAPI().file("/sessions/\(session)/file", query: ["path": path])
     }
 
