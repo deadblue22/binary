@@ -521,7 +521,6 @@
  "Choose another server": "换个服务器",
  "{0} projects": "{0} 个项目",
  "Follow-up": "待跟进",
- "Nothing to follow up: no title leads with an open [status]": "没有待跟进的 session：没有标题以未完成的 [状态] 开头",
  "Status: {0}": "状态：{0}",
  "Open status: {0}. Show → Follow-up lists every session like this.": "未完成状态：{0}。显示 → 待跟进 会列出所有这样的 session。",
  "Including {0} older": "含 {0} 个较早的",

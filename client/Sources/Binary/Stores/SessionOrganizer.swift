@@ -22,8 +22,8 @@ enum SessionGrouping: String, Codable, Sendable {
 }
 
 enum SessionFilter: String, Codable, CaseIterable, Identifiable, Sendable {
-    /// `followUp`: sessions whose title leads with a status that isn't done
-    /// (`TitleStatus`), whatever their age.
+    /// `followUp`: the Recent list without the sessions whose title leads
+    /// with a done status (`TitleStatus.isDone`).
     case recent, followUp, all, archived
     var id: String { rawValue }
 

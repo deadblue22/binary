@@ -39,4 +39,16 @@ final class TitleStatusTests: XCTestCase {
         XCTAssertFalse(SidebarBuilder.isRecent(session("Old chat"), pinned: false, cutoff: cutoff))
         XCTAssertTrue(SidebarBuilder.isRecent(session("Old chat"), pinned: true, cutoff: cutoff))
     }
+
+    @MainActor
+    func testFollowUpLeavesOutDoneTitles() {
+        func session(_ title: String) -> SessionSummary {
+            SessionSummary(id: title, title: title, cwd: "/a", project: "", createdAt: Date(), updatedAt: Date(), state: "idle",
+                           live: false, permissionMode: "default", pending: 0, messages: 1, managed: false)
+        }
+        XCTAssertTrue(SidebarBuilder.isDone(session("[已完成]PR 1")))
+        XCTAssertTrue(SidebarBuilder.isDone(session("[Finished] PR 1")))
+        XCTAssertFalse(SidebarBuilder.isDone(session("[等review]PR 1")))
+        XCTAssertFalse(SidebarBuilder.isDone(session("Plain chat")))
+    }
 }

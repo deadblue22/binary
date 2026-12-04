@@ -230,20 +230,16 @@ enum SidebarBuilder {
             section.flat = all.values.filter { layout.archived.contains($0.id) }.sorted(by: order).map(node)
             return section
         }
-        if org.filter == .followUp {
-            // One flat list, open statuses only, so nothing waiting is buried
-            // in a folded group or project. Archived ones stay archived.
-            section.flat = all.values.filter { !layout.archived.contains($0.id) && TitleStatus.isOpen($0.title) }
-                .sorted(by: order).map(node)
-            return section
-        }
-
         let cutoff = Date().addingTimeInterval(-recentWindow)
-        let showingOlder = org.filter == .recent && org.showingOlder.contains(conn.id)
+        // Follow-up is Recent without the sessions whose title says done.
+        let followUp = org.filter == .followUp
+        func dropped(_ s: SessionSummary) -> Bool { followUp && isDone(s) }
+        let showingOlder = (org.filter == .recent || followUp) && org.showingOlder.contains(conn.id)
         section.showingOlder = showingOlder
         func shown(_ s: SessionSummary) -> Bool {
             // Archived sessions come back while they wait for an approval.
             if layout.archived.contains(s.id) && s.pending == 0 { return false }
+            if dropped(s) { return false }
             if org.filter == .all { return true }
             if isRecent(s, pinned: layout.pinned.contains(s.id), cutoff: cutoff) { return true }
             section.older += 1
@@ -278,7 +274,7 @@ enum SidebarBuilder {
         func tree(_ s: SessionSummary, depth: Int) -> SidebarNode {
             var n = node(s)
             if depth < 4 {
-                n.children = (childrenOf[s.id] ?? []).filter { !independent($0) }.sorted(by: order).map { tree($0, depth: depth + 1) }
+                n.children = (childrenOf[s.id] ?? []).filter { !independent($0) && !dropped($0) }.sorted(by: order).map { tree($0, depth: depth + 1) }
             }
             return n
         }
@@ -318,6 +314,9 @@ enum SidebarBuilder {
     static func isRecent(_ s: SessionSummary, pinned: Bool, cutoff: Date) -> Bool {
         pinned || s.live || s.status != .idle || s.pending > 0 || s.updatedAt > cutoff || TitleStatus.isOpen(s.title)
     }
+
+    /// Whether the title leads with a done status; Follow-up leaves these out.
+    static func isDone(_ s: SessionSummary) -> Bool { TitleStatus(s.title)?.isDone == true }
 
     /// Sessions by project folder, the projects in the order their first
     /// session comes in `nodes`. With `order`, in that order instead, each
