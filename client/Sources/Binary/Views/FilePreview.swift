@@ -87,16 +87,16 @@ final class FileSchemeHandler: NSObject, WKURLSchemeHandler {
         let id = ObjectIdentifier(task)
         Task { @MainActor in
             do {
-                var (data, mime) = try await conn.file(session: session, path: path)
+                var (data, mime, charset) = try await conn.file(session: session, path: path)
                 guard !stopped.contains(id) else { return }
                 #if os(iOS)
                 // WebKit shows a text file at desktop width, shrunk to fit the
                 // phone: give it a page sized for the screen instead.
                 if mime.hasPrefix("text/") && mime != "text/html" && url == task.request.mainDocumentURL {
-                    (data, mime) = (Self.textPage(data), "text/html")
+                    (data, mime, charset) = (Self.textPage(data), "text/html", "utf-8")
                 }
                 #endif
-                task.didReceive(URLResponse(url: url, mimeType: mime, expectedContentLength: data.count, textEncodingName: nil))
+                task.didReceive(URLResponse(url: url, mimeType: mime, expectedContentLength: data.count, textEncodingName: charset))
                 task.didReceive(data)
                 task.didFinish()
             } catch {
