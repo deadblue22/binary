@@ -195,7 +195,6 @@ struct SessionListView: View {
             if let flat = section.flat {
                 if flat.isEmpty {
                     EmptyLine(text: searching ? tr("No matches")
-                              : org.filter == .followUp ? tr("Nothing to follow up: no title leads with an open [status]")
                               : tr("No archived sessions"))
                 }
                 ForEach(flat) { n in tree(n, conn: conn) }
