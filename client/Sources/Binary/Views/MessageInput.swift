@@ -13,11 +13,22 @@ import AppKit
 
 /// A scrolling editor avoids TextField's full-string cell-size calculation on each edit.
 struct MessageInput: NSViewRepresentable {
-    @Binding var text: String
+    let buffer: ComposerBuffer
     @Binding var focused: Bool
     var onSubmit: () -> Void
     var label: String = ""
+    /// Read while the parent's body is built, so the box is measured again
+    /// when the text's height changes (and only then).
+    private let height: CGFloat
     @Environment(\.theme) private var theme
+
+    init(buffer: ComposerBuffer, focused: Binding<Bool>, onSubmit: @escaping () -> Void, label: String = "") {
+        self.buffer = buffer
+        self._focused = focused
+        self.onSubmit = onSubmit
+        self.label = label
+        self.height = buffer.height
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -50,7 +61,13 @@ struct MessageInput: NSViewRepresentable {
             DispatchQueue.main.async { coordinator?.parent.focused = focused }
         }
         scroll.documentView = editor
+        buffer.attach(editor)
         return scroll
+    }
+
+    static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
+        guard let editor = scroll.documentView as? MessageTextView else { return }
+        coordinator.parent.buffer.detach(editor)
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
@@ -69,16 +86,6 @@ struct MessageInput: NSViewRepresentable {
             editor.typingAttributes[.paragraphStyle] = paragraph
             editor.invalidateHeight()
         }
-        // Never replace the editor's contents while an input method owns marked text.
-        // `text` is usually the very string the editor last handed out, and
-        // comparing a string with itself is immediate, so passes caused by
-        // anything else (a streaming turn) don't read or compare the draft.
-        if !editor.hasMarkedText(), text != context.coordinator.synced {
-            editor.string = text
-            editor.invalidateHeight()
-            context.coordinator.synced = text
-            editor.undoManager?.removeAllActions()
-        }
         editor.setAccessibilityLabel(label)
         if focused, editor.window?.firstResponder !== editor {
             DispatchQueue.main.async { [weak editor, weak coordinator = context.coordinator] in
@@ -96,18 +103,10 @@ struct MessageInput: NSViewRepresentable {
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: MessageInput
-        /// The text the editor and the binding last agreed on.
-        var synced = ""
         init(_ parent: MessageInput) { self.parent = parent }
         func textDidChange(_ notification: Notification) {
-            guard let editor = notification.object as? NSTextView else { return }
-            // A native copy: the editor hands out a bridged NSString, and every
-            // comparison SwiftUI and the observers make on a bridged string
-            // normalizes it character by character. Native strings compare
-            // bytes up to the first difference.
-            let text = MessageTextView.nativeString(editor.textStorage?.mutableString ?? NSString())
-            synced = text
-            parent.text = text
+            // Only what views watch is recomputed; the text stays in the editor.
+            parent.buffer.changed()
         }
         func textView(_ textView: NSTextView, doCommandBy command: Selector) -> Bool {
             guard command == #selector(NSResponder.insertNewline(_:)), !textView.hasMarkedText() else { return false }

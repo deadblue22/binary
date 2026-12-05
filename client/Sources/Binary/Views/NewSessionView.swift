@@ -18,7 +18,8 @@ struct NewSessionView: View {
     @State private var parent: SessionRef?
     @State private var group = ""
     @Bindable private var drafts = ComposerDrafts.shared
-    private var text: String { drafts.newSessionText }
+    /// The prompt; on a Mac its text stays in the text view.
+    @State private var buffer = ComposerBuffer()
     private var images: [PendingImage] {
         get { drafts.newSessionImages }
         nonmutating set { drafts.newSessionImages = newValue }
@@ -70,7 +71,7 @@ struct NewSessionView: View {
     }
     private var isRepo: Bool { git?.isRepo == true }
     private var canSend: Bool {
-        (text.hasVisibleText || !images.isEmpty)
+        (buffer.hasVisibleText || !images.isEmpty)
             && !creating && !folder.isEmpty && conn?.status == .online
     }
 
@@ -124,7 +125,13 @@ struct NewSessionView: View {
         }
         #endif
         .onChange(of: focused) { _, f in paste.active = f }
-        .onChange(of: text) { _, _ in composing = focused && ComposingWatcher.composing() }
+        .onChange(of: buffer.isEmpty) { _, _ in composing = focused && ComposingWatcher.composing() }
+        // Unsent text survives leaving this page and restarts.
+        .onAppear {
+            buffer.replace(with: drafts.newSessionText)
+            buffer.track { ComposerDrafts.shared.newSessionText = $0 }
+        }
+        .onDisappear { buffer.flush() }
         .onChange(of: nav.effortStep) { _, step in stepEffort(step.delta) }
         .onChange(of: nav.modelStep) { _, step in stepModel(step.delta) }
         .task(id: target) { await loadGit() }
@@ -227,7 +234,7 @@ struct NewSessionView: View {
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton { add($0) }
                 ZStack(alignment: .topLeading) {
-                    if text.isEmpty && !composing {
+                    if buffer.isEmpty && !composing {
                         theme.placeholder(folder.isEmpty ? tr("Choose a project below first…") : tr("What should Claude do?"))
                             .font(theme.font(.body))
                             .lineLimit(1)
@@ -235,9 +242,9 @@ struct NewSessionView: View {
                             .accessibilityHidden(true)
                     }
                     #if os(macOS)
-                    MessageInput(text: $drafts.newSessionText, focused: $focused, onSubmit: create, label: tr("What should Claude do?"))
+                    MessageInput(buffer: buffer, focused: $focused, onSubmit: create, label: tr("What should Claude do?"))
                     #else
-                    TextField("", text: $drafts.newSessionText, axis: .vertical)
+                    TextField("", text: buffer.binding, axis: .vertical)
                         .textFieldStyle(.plain)
                         .font(theme.font(.body))
                         .foregroundStyle(theme.c.text)
@@ -275,7 +282,7 @@ struct NewSessionView: View {
             .overlay(shape.strokeBorder(focused ? theme.c.focus.opacity(0.8) : theme.c.border, lineWidth: focused ? 1.5 : 1))
             .contentShape(shape)
             .onTapGesture { focused = true }
-            .slashCommands(text: $drafts.newSessionText, focused: focused, conn: conn, cwd: folder.isEmpty ? nil : folder)
+            .slashCommands(buffer: buffer, focused: focused, conn: conn, cwd: folder.isEmpty ? nil : folder)
             controls
                 .padding(.horizontal, 4)
         }
@@ -606,9 +613,10 @@ struct NewSessionView: View {
         if !isRepo { used.branch = nil; used.worktree = false }
         let switchBranch = used.branch.flatMap { $0 == git?.current && !used.worktree ? nil : $0 }
         let env = project?.envDictionary ?? [:]
+        let sentText = buffer.text
         let req = CreateSessionRequest(
             cwd: target.folder,
-            prompt: text.trimmingCharacters(in: .whitespacesAndNewlines),
+            prompt: sentText.trimmingCharacters(in: .whitespacesAndNewlines),
             model: used.model,
             effort: used.effort,
             permissionMode: effectiveMode,
@@ -621,7 +629,6 @@ struct NewSessionView: View {
             images: images.isEmpty ? nil : images.map(\.wire)
         )
         let group = group
-        let sentText = text
         let sentImages = images
         Task {
             do {
@@ -629,7 +636,7 @@ struct NewSessionView: View {
                 if !group.isEmpty { org.addGroup(conn.id, group) }
                 projects.remember(target, used)
                 // Keep edits made while the creation request was in flight.
-                if drafts.newSessionText == sentText { drafts.newSessionText = "" }
+                if buffer.text == sentText { buffer.replace(with: "") }
                 if drafts.newSessionImages == sentImages { drafts.newSessionImages = [] }
                 nav.selection = SessionRef(server: conn.id, session: s.id)
             } catch {

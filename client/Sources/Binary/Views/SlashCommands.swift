@@ -60,15 +60,15 @@ extension View {
     /// "/". Picking one fills in its name; on a Mac ↑↓ choose, ⇥ or ↩ fills
     /// in, ↩ again sends the box, ⎋ closes.
     /// `mcp` is whether a session's /mcp list is open in the menu's place.
-    func slashCommands(text: Binding<String>, focused: Bool, conn: ServerConnection?,
+    func slashCommands(buffer: ComposerBuffer, focused: Bool, conn: ServerConnection?,
                        session: String? = nil, cwd: String? = nil, mcp: Binding<Bool>? = nil) -> some View {
-        modifier(SlashMenuModifier(text: text, focused: focused, conn: conn, session: session, cwd: cwd,
+        modifier(SlashMenuModifier(buffer: buffer, focused: focused, conn: conn, session: session, cwd: cwd,
                                    mcp: mcp ?? .constant(false)))
     }
 }
 
 private struct SlashMenuModifier: ViewModifier {
-    @Binding var text: String
+    let buffer: ComposerBuffer
     let focused: Bool
     let conn: ServerConnection?
     let session: String?
@@ -80,7 +80,7 @@ private struct SlashMenuModifier: ViewModifier {
     @State private var keys = MenuKeys()
     #endif
 
-    private var query: String? { SlashSuggestions.query(text) }
+    private var query: String? { buffer.slashQuery }
     private var open: Bool { focused && query != nil && s.dismissed != query }
     private var shown: [SlashCommand] { open ? s.matches(query ?? "") : [] }
     private var selected: Int { min(s.selected, max(shown.count - 1, 0)) }
@@ -130,7 +130,7 @@ private struct SlashMenuModifier: ViewModifier {
                 }
             }
             // Typing a message closes the list.
-            .onChange(of: text) { _, t in if mcp && !t.isEmpty { mcp = false } }
+            .onChange(of: buffer.isEmpty) { _, empty in if mcp && !empty { mcp = false } }
             .onChange(of: session) { _, _ in mcp = false }
             #if os(macOS)
             .onAppear { keys.install() }
@@ -144,17 +144,17 @@ private struct SlashMenuModifier: ViewModifier {
     private func accept(_ c: SlashCommand) {
         if c.name == "mcp" && session != nil {
             // Binary's own: opens the server list rather than filling in.
-            text = ""
+            buffer.replace(with: "")
             mcp = true
         } else if (c.argumentHint ?? "").isEmpty {
-            text = "/" + c.name
+            buffer.replace(with: "/" + c.name)
         } else {
             complete(c)
         }
     }
 
     private func complete(_ c: SlashCommand) {
-        text = "/\(c.name) "
+        buffer.replace(with: "/\(c.name) ")
     }
 
     #if os(macOS)
@@ -173,7 +173,7 @@ private struct SlashMenuModifier: ViewModifier {
         case 48: complete(shown[selected])                      // Tab
         case 36, 76:                                            // Return, keypad Enter
             // Already filled in: the box sends it.
-            if text == "/" + shown[selected].name { return false }
+            if query == shown[selected].name { return false }
             accept(shown[selected])
         default: return false
         }
@@ -194,7 +194,7 @@ private struct SlashMenuModifier: ViewModifier {
         case 126: servers.selected = (i - 1 + list.count) % list.count    // ↑
         case 36, 76:                                                      // Return, keypad Enter
             // With a message typed, the list has closed; this is only the empty box.
-            guard text.isEmpty else { return false }
+            guard buffer.isEmpty else { return false }
             let m = list[i]
             if McpServers.canReconnect(m) {
                 Task { await servers.reconnect(m.name, conn: conn, session: session) }

@@ -13,6 +13,10 @@ final class ComposerDrafts {
     private var images: [String: [PendingImage]] = [:]
     private let fileURL: URL
     @ObservationIgnored private var saveTask: Task<Void, Never>?
+    /// Message boxes whose latest text may not be handed over yet.
+    @ObservationIgnored private var buffers: [WeakBuffer] = []
+
+    private struct WeakBuffer { weak var buffer: ComposerBuffer? }
 
     init(fileURL: URL = ClientFiles.url("drafts.json")) {
         self.fileURL = fileURL
@@ -61,7 +65,14 @@ final class ComposerDrafts {
         }
     }
 
+    /// `save()` first asks `buffer` for text typed since its last change was saved.
+    func track(_ buffer: ComposerBuffer) {
+        buffers.removeAll { $0.buffer == nil || $0.buffer === buffer }
+        buffers.append(WeakBuffer(buffer: buffer))
+    }
+
     func save() {
+        for b in buffers { b.buffer?.flush() }
         saveTask?.cancel()
         guard let data = try? JSONEncoder().encode(texts) else { return }
         ClientFiles.write(data, to: fileURL, private: true)
