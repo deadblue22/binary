@@ -77,10 +77,14 @@ final class MessageInputTests: XCTestCase {
     }
 }
 
+@MainActor
 final class VisibleTextTests: XCTestCase {
+    /// Sendable exactly when trimming would leave something, as before.
     func testHasVisibleTextMatchesTrimming() {
+        let buffer = ComposerBuffer()
         for s in ["", " ", "\n\t ", "\u{3000}", "a", "  a  ", "\n\n/mcp", "中文", " \u{00A0}"] {
-            XCTAssertEqual(s.hasVisibleText, !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "\(s.debugDescription)")
+            buffer.replace(with: s)
+            XCTAssertEqual(buffer.hasVisibleText, !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "\(s.debugDescription)")
         }
     }
 }
