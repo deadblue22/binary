@@ -96,8 +96,7 @@ struct MessageInput: NSViewRepresentable {
             // comparison SwiftUI and the observers make on a bridged string
             // normalizes it character by character. Native strings compare
             // bytes up to the first difference.
-            var text = editor.string
-            text.makeContiguousUTF8()
+            let text = MessageTextView.nativeString(editor.textStorage?.mutableString ?? NSString())
             synced = text
             parent.text = text
         }
@@ -132,6 +131,17 @@ final class MessageTextView: NSTextView {
     private var cached: (width: CGFloat, generation: Int, height: CGFloat)?
 
     func invalidateHeight() { generation += 1 }
+
+    /// A native Swift copy of `string`, made in bulk: copying the UTF-16 units
+    /// out and decoding them is many times faster than walking a bridged string.
+    static func nativeString(_ string: NSString) -> String {
+        let length = string.length
+        guard length > 0 else { return "" }
+        return withUnsafeTemporaryAllocation(of: unichar.self, capacity: length) { buffer in
+            string.getCharacters(buffer.baseAddress!, range: NSRange(location: 0, length: length))
+            return String(decoding: buffer, as: UTF16.self)
+        }
+    }
 
     override func didChangeText() {
         // Typing, pasting, undo and marked text all pass through here.
