@@ -104,13 +104,18 @@ final class MessageTextView: NSTextView {
         return accepted
     }
 
+    private var widthTracksContainer: Bool { textContainer?.widthTracksTextView ?? false }
+
     /// Measure only the visible twelve-line viewport, not an unbounded text cell.
     func inputHeight(width: CGFloat) -> CGFloat {
         guard let layout = layoutManager, let container = textContainer, let font else { return 20 }
         let line = ceil(layout.defaultLineHeight(for: font) + (defaultParagraphStyle?.lineSpacing ?? 0))
         let maximum = line * 12
-        let size = NSSize(width: width, height: .greatestFiniteMagnitude)
-        if container.size != size { container.size = size }
+        // Resizing the container invalidates layout and makes the scroll position jump while an
+        // input method is composing; the text view already tracks width, so only fix real mismatches.
+        if abs(container.size.width - width) > 0.5, !widthTracksContainer {
+            container.size = NSSize(width: width, height: container.size.height)
+        }
         layout.ensureLayout(forBoundingRect: NSRect(x: 0, y: 0, width: width, height: maximum), in: container)
         let used = max(layout.usedRect(for: container).maxY, layout.extraLineFragmentRect.maxY)
         return min(maximum, max(line, ceil(used)))
