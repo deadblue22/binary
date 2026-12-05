@@ -60,9 +60,9 @@ final class ComposerBuffer {
 
     /// Saves the draft with `save` a moment after each change, and right
     /// away on `flush()` and at quit.
-    func track(save: @escaping (String) -> Void) {
+    func track(in drafts: ComposerDrafts = .shared, save: @escaping (String) -> Void) {
         self.save = save
-        ComposerDrafts.shared.track(self)
+        drafts.track(self)
     }
 
     /// Saves now if there are changes not saved yet.
