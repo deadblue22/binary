@@ -92,7 +92,12 @@ struct MessageInput: NSViewRepresentable {
         init(_ parent: MessageInput) { self.parent = parent }
         func textDidChange(_ notification: Notification) {
             guard let editor = notification.object as? NSTextView else { return }
-            let text = editor.string
+            // A native copy: the editor hands out a bridged NSString, and every
+            // comparison SwiftUI and the observers make on a bridged string
+            // normalizes it character by character. Native strings compare
+            // bytes up to the first difference.
+            var text = editor.string
+            text.makeContiguousUTF8()
             synced = text
             parent.text = text
         }
