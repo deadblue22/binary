@@ -38,7 +38,7 @@ struct ComposerView: View {
         return server + justQueued.filter { q in !server.contains { $0.id == q.id } }
     }
     private var canSend: Bool {
-        (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty) && !sending
+        (text.hasVisibleText || !images.isEmpty) && !sending
     }
 
     var body: some View {

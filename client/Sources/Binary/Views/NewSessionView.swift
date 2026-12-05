@@ -70,7 +70,7 @@ struct NewSessionView: View {
     }
     private var isRepo: Bool { git?.isRepo == true }
     private var canSend: Bool {
-        (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty)
+        (text.hasVisibleText || !images.isEmpty)
             && !creating && !folder.isEmpty && conn?.status == .online
     }
 
