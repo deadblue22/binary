@@ -44,10 +44,11 @@ final class ComposerBufferTests: XCTestCase {
     }
 
     func testDraftIsSavedAfterAPauseAndOnFlush() async throws {
+        let drafts = ComposerDrafts(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("unused-\(UUID().uuidString).json"))
         let b = ComposerBuffer()
         b.replace(with: "loaded")
         var saved: [String] = []
-        b.track { saved.append($0) }
+        b.track(in: drafts) { saved.append($0) }
         b.flush()
         XCTAssertEqual(saved, [], "Loading a draft is not a change to save")
         b.replace(with: "a")
@@ -65,12 +66,12 @@ final class ComposerBufferTests: XCTestCase {
     func testQuittingSavesTextNotSavedYet() {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("drafts-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: url) }
+        let drafts = ComposerDrafts(fileURL: url)
         let b = ComposerBuffer()
-        b.track { ComposerDrafts.shared.setText($0, for: nil) }
+        b.track(in: drafts) { drafts.setText($0, for: nil) }
         b.replace(with: "typed just before quitting")
-        ComposerDrafts.shared.save()
-        XCTAssertEqual(ComposerDrafts.shared.text(for: nil), "typed just before quitting")
-        b.replace(with: "")
+        drafts.save()
+        XCTAssertEqual(ComposerDrafts(fileURL: url).text(for: nil), "typed just before quitting")
         b.flush()
     }
 }
