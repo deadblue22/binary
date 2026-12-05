@@ -75,3 +75,11 @@ final class MessageInputTests: XCTestCase {
         XCTAssertEqual(submissions, 1, "Return during IME composition must not send")
     }
 }
+
+final class VisibleTextTests: XCTestCase {
+    func testHasVisibleTextMatchesTrimming() {
+        for s in ["", " ", "\n\t ", "\u{3000}", "a", "  a  ", "\n\n/mcp", "中文", " \u{00A0}"] {
+            XCTAssertEqual(s.hasVisibleText, !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "\(s.debugDescription)")
+        }
+    }
+}
