@@ -1,13 +1,5 @@
 import SwiftUI
 
-extension String {
-    /// Whether anything but whitespace and newlines is typed. Stops at the
-    /// first such character, where trimming would copy the whole draft.
-    var hasVisibleText: Bool {
-        unicodeScalars.contains { !CharacterSet.whitespacesAndNewlines.contains($0) }
-    }
-}
-
 #if os(macOS)
 import AppKit
 
