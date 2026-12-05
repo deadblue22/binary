@@ -5,10 +5,11 @@ struct ComposerView: View {
     @Binding var images: [PendingImage]
     @Environment(\.theme) private var theme
     @Environment(Navigation.self) private var nav
-    @State private var text = ""
+    /// The draft; on a Mac its text stays in the text view.
+    @State private var buffer = ComposerBuffer()
     @State private var sending = false
     @State private var paste = PasteCatcher()
-    /// An input method is composing text the binding doesn't have yet.
+    /// An input method is composing text the box hasn't reported yet.
     @State private var composing = false
     @State private var composingWatcher = ComposingWatcher()
     @State private var limitNotice = false
@@ -38,7 +39,7 @@ struct ComposerView: View {
         return server + justQueued.filter { q in !server.contains { $0.id == q.id } }
     }
     private var canSend: Bool {
-        (text.hasVisibleText || !images.isEmpty) && !sending
+        (buffer.hasVisibleText || !images.isEmpty) && !sending
     }
 
     var body: some View {
@@ -76,7 +77,7 @@ struct ComposerView: View {
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton { add($0) }
                 ZStack(alignment: .topLeading) {
-                    if text.isEmpty && !composing {
+                    if buffer.isEmpty && !composing {
                         // Drawn here so it takes the theme's faint color.
                         theme.placeholder(placeholder)
                             .font(theme.font(.body))
@@ -85,9 +86,9 @@ struct ComposerView: View {
                             .accessibilityHidden(true)
                     }
                     #if os(macOS)
-                    MessageInput(text: $text, focused: $focused, onSubmit: submit, label: placeholder)
+                    MessageInput(buffer: buffer, focused: $focused, onSubmit: submit, label: placeholder)
                     #else
-                    TextField("", text: $text, axis: .vertical)
+                    TextField("", text: buffer.binding, axis: .vertical)
                         .textFieldStyle(.plain)
                         .font(theme.font(.body))
                         .foregroundStyle(theme.c.text)
@@ -153,7 +154,7 @@ struct ComposerView: View {
             .overlay(shape.strokeBorder(focused ? theme.c.focus.opacity(0.8) : theme.c.border, lineWidth: focused ? 1.5 : 1))
             .contentShape(shape)
             .onTapGesture { focused = true }
-            .slashCommands(text: $text, focused: focused, conn: controller.conn, session: controller.id, mcp: $mcpOpen)
+            .slashCommands(buffer: buffer, focused: focused, conn: controller.conn, session: controller.id, mcp: $mcpOpen)
             SessionControls(controller: controller)
                 .padding(.horizontal, 4)
         }
@@ -189,7 +190,7 @@ struct ComposerView: View {
             paste.install()
             if let t = DebugHooks.env["BINARY_SEND_TEXT"] {
                 // Debug: type a message and press return after the session loads.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { text = t; submit() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { buffer.replace(with: t); submit() }
             }
             if let paths = DebugHooks.env["BINARY_ATTACH"] {
                 add(paths.split(separator: ",").compactMap { ImageProcessor.prepare(url: URL(fileURLWithPath: String($0))) })
@@ -197,11 +198,15 @@ struct ComposerView: View {
         }
         .onDisappear { paste.remove(); composingWatcher.remove() }
         .onAppear { composingWatcher.install { composing = focused && $0 } }
-        .onChange(of: text) { _, _ in composing = focused && ComposingWatcher.composing() }
+        .onChange(of: buffer.isEmpty) { _, _ in composing = focused && ComposingWatcher.composing() }
         .onChange(of: focused) { _, f in paste.active = f }
         // Unsent text survives switching sessions and restarts.
-        .onAppear { text = ComposerDrafts.shared.text(for: controller.ref) }
-        .onChange(of: text) { _, t in ComposerDrafts.shared.setText(t, for: controller.ref) }
+        .onAppear {
+            buffer.replace(with: ComposerDrafts.shared.text(for: controller.ref))
+            let ref = controller.ref
+            buffer.track { ComposerDrafts.shared.setText($0, for: ref) }
+        }
+        .onDisappear { buffer.flush() }
     }
 
     /// One dim line: the other program can't pick up turns sent from here
@@ -236,17 +241,17 @@ struct ComposerView: View {
     /// Sends (the server queues it while another program is mid-turn), or
     /// forks and continues in the fork.
     private func submit(fork: Bool) {
-        let msg = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let msg = buffer.text.trimmingCharacters(in: .whitespacesAndNewlines)
         if msg == "/mcp" && images.isEmpty && !fork {
             // Binary runs /mcp itself: the session's MCP servers, above the box.
-            text = ""
+            buffer.replace(with: "")
             mcpOpen = true
             return
         }
         guard (!msg.isEmpty || !images.isEmpty), !sending else { return }
         sending = true
         let sent = images
-        text = ""
+        buffer.replace(with: "")
         images = []
         limitNotice = false
         Task {
@@ -254,7 +259,7 @@ struct ComposerView: View {
                 if let forked = await controller.fork(msg, images: sent.map(\.wire)) {
                     nav.selection = SessionRef(server: controller.conn.id, session: forked.id)
                 } else {
-                    text = msg
+                    buffer.replace(with: msg)
                     images = sent
                 }
             } else {
@@ -265,7 +270,7 @@ struct ComposerView: View {
                     drafts[id] = (msg, sent)
                     showQueued(QueuedMessage(id: id, text: String(msg.prefix(200)), images: sent.count))
                 case .failed:
-                    text = msg
+                    buffer.replace(with: msg)
                     images = sent
                 }
             }
@@ -293,7 +298,7 @@ struct ComposerView: View {
             guard await controller.cancelQueued(q.id) else { return }
             justQueued.removeAll { $0.id == q.id }
             drafts[q.id] = nil
-            text = d.text
+            buffer.replace(with: d.text)
             images = d.images
             focused = true
         }

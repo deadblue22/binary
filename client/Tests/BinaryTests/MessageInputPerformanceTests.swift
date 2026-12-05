@@ -8,8 +8,9 @@ import AppKit
 /// between builds), plus checks that the caret and scroll position stay put.
 @MainActor
 final class MessageInputPerformanceTests: XCTestCase {
-    @Observable final class Model {
-        var text = ""
+    @MainActor @Observable final class Model {
+        let buffer = ComposerBuffer()
+        var text: String { buffer.text }
         var tick = 0
         var focused = true
     }
@@ -20,7 +21,7 @@ final class MessageInputPerformanceTests: XCTestCase {
         @Bindable var model: Model
         var body: some View {
             HStack(alignment: .bottom, spacing: 8) {
-                MessageInput(text: $model.text, focused: $model.focused, onSubmit: {})
+                MessageInput(buffer: model.buffer, focused: $model.focused, onSubmit: {})
                 Text("\(model.tick)").frame(width: 28)
             }
             .padding(8)
@@ -77,7 +78,7 @@ final class MessageInputPerformanceTests: XCTestCase {
     }
 
     private func load(_ text: String) {
-        model.text = text
+        model.buffer.replace(with: text)
         settle()
         XCTAssertEqual((editor.string as NSString).length, (text as NSString).length)
     }
@@ -195,12 +196,19 @@ final class MessageInputPerformanceTests: XCTestCase {
     /// Typing at the end of a draft that is growing toward the 12-line cap keeps the caret in view.
     func testGrowingBoxKeepsCaretVisible() {
         load("")
+        let scroll = editor.enclosingScrollView!
+        let oneLine = scroll.frame.height
         var hidden = 0
+        var heights: [CGFloat] = []
         for _ in 0..<20 {
             editor.insertText("line\n", replacementRange: NSRange(location: NSNotFound, length: 0))
             settle()
             if !caretVisible() { hidden += 1 }
+            heights.append(scroll.frame.height)
         }
         XCTAssertEqual(hidden, 0, "The caret left the visible area after \(hidden) of 20 new lines")
+        XCTAssertGreaterThan(heights[3], oneLine, "The box must grow as lines are typed")
+        XCTAssertEqual(heights[19], heights[15], "The box stops growing at twelve lines")
+        XCTAssertGreaterThan(heights[19], heights[3])
     }
 }
