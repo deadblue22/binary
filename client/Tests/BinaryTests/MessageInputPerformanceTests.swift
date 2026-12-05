@@ -8,7 +8,7 @@ import AppKit
 /// between builds), plus checks that the caret and scroll position stay put.
 @MainActor
 final class MessageInputPerformanceTests: XCTestCase {
-    @Observable final class Model {
+    @MainActor @Observable final class Model {
         let buffer = ComposerBuffer()
         var text: String { buffer.text }
         var tick = 0
