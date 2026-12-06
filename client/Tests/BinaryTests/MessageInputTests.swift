@@ -7,18 +7,19 @@ final class MessageInputTests: XCTestCase {
     @MainActor
     func testLongPasteRemainsEditableAndHeightIsBounded() {
         NSApplication.shared.setActivationPolicy(.accessory)
-        var text = ""
+        let buffer = ComposerBuffer()
+        var text: String { buffer.text }
         var submissions = 0
         struct Harness: View {
-            @Binding var text: String
+            let buffer: ComposerBuffer
             @State var focused = true
             var submit: () -> Void
             var body: some View {
-                MessageInput(text: $text, focused: $focused, onSubmit: submit)
+                MessageInput(buffer: buffer, focused: $focused, onSubmit: submit)
                     .frame(width: 600)
             }
         }
-        let host = NSHostingView(rootView: Harness(text: Binding(get: { text }, set: { text = $0 }), submit: { submissions += 1 }))
+        let host = NSHostingView(rootView: Harness(buffer: buffer, submit: { submissions += 1 }))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 300),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.contentView = host
@@ -76,10 +77,14 @@ final class MessageInputTests: XCTestCase {
     }
 }
 
+@MainActor
 final class VisibleTextTests: XCTestCase {
+    /// Sendable exactly when trimming would leave something, as before.
     func testHasVisibleTextMatchesTrimming() {
+        let buffer = ComposerBuffer()
         for s in ["", " ", "\n\t ", "\u{3000}", "a", "  a  ", "\n\n/mcp", "中文", " \u{00A0}"] {
-            XCTAssertEqual(s.hasVisibleText, !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "\(s.debugDescription)")
+            buffer.replace(with: s)
+            XCTAssertEqual(buffer.hasVisibleText, !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "\(s.debugDescription)")
         }
     }
 }
