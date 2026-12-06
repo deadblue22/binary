@@ -38,7 +38,7 @@ struct ComposerView: View {
         return server + justQueued.filter { q in !server.contains { $0.id == q.id } }
     }
     private var canSend: Bool {
-        (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty) && !sending
+        (text.hasVisibleText || !images.isEmpty) && !sending
     }
 
     var body: some View {
@@ -147,9 +147,10 @@ struct ComposerView: View {
             .padding(.leading, 6)
             .padding(.trailing, 8)
             .padding(.vertical, 7)
-            .background(shape.fill(theme.c.input))
+            // The shadow comes from the box's shape alone: cast from the
+            // editor's content, it would be redrawn with every scroll.
+            .background(shape.fill(theme.c.input).shadow(color: theme.c.shadow, radius: focused ? 8 : 4, y: 2))
             .overlay(shape.strokeBorder(focused ? theme.c.focus.opacity(0.8) : theme.c.border, lineWidth: focused ? 1.5 : 1))
-            .shadow(color: theme.c.shadow, radius: focused ? 8 : 4, y: 2)
             .contentShape(shape)
             .onTapGesture { focused = true }
             .slashCommands(text: $text, focused: focused, conn: controller.conn, session: controller.id, mcp: $mcpOpen)
