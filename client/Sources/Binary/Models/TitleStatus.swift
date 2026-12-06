@@ -22,7 +22,9 @@ struct TitleStatus: Equatable, Sendable {
 
     private static let pairs: [Character: Character] = ["[": "]", "【": "】"]
     /// Longer brackets are more likely part of the subject (a pasted log line).
-    private static let maxLength = 40
+    /// Real statuses can run long (several issue numbers and dates), and the
+    /// chip truncates them anyway, so the cap only rules out the extreme.
+    private static let maxLength = 80
 
     /// Statuses that mean nothing is left to do. Matched against the whole
     /// status or its first word, case-insensitively, so `done`, `Done ✅` and
