@@ -10,7 +10,11 @@ final class TitleStatusTests: XCTestCase {
         XCTAssertNil(TitleStatus("Fix [bug] in parser"))
         XCTAssertNil(TitleStatus("[] empty"))
         XCTAssertNil(TitleStatus("[unclosed status"))
-        XCTAssertNil(TitleStatus("[" + String(repeating: "x", count: 60) + "] long"))
+        XCTAssertNil(TitleStatus("[" + String(repeating: "x", count: 81) + "] long"))
+        let long = TitleStatus("[R-438 已关，12-07 核 #4891/#4893 自动关单，#2227 12-08]mesh issue 推进")
+        XCTAssertEqual(long?.status, "R-438 已关，12-07 核 #4891/#4893 自动关单，#2227 12-08")
+        XCTAssertEqual(long?.subject, "mesh issue 推进")
+        XCTAssertEqual(long?.isOpen, true)
     }
 
     func testDoneStatusesAreNotOpen() {
