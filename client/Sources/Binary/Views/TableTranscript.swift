@@ -505,6 +505,27 @@ final class TranscriptScrollView: NSScrollView {
     /// Where the glide in progress ends.
     private var target: NSPoint?
     private var glide = 0
+    private var monitor: Any?
+
+    // A horizontal scroller inside a row (code block, image strip) takes the
+    // wheel and drops its vertical turns. Those go to the transcript instead.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+        guard window != nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self, event.window === self.window,
+                  abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX),
+                  let hit = self.window?.contentView?.hitTest(event.locationInWindow),
+                  hit !== self, hit.isDescendant(of: self),
+                  let inner = hit.enclosingScrollView, inner !== self,
+                  (inner.documentView?.frame.height ?? 0) <= inner.contentView.bounds.height + 1 else { return event }
+            self.scrollWheel(with: event)
+            return nil
+        }
+    }
+
+    deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
 
     override func scrollWheel(with event: NSEvent) {
         guard !event.hasPreciseScrollingDeltas, event.phase.isEmpty, event.momentumPhase.isEmpty,

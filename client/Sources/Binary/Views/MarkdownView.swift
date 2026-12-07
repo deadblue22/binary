@@ -407,42 +407,11 @@ struct CodeBlockView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 11)
-                    .background(ForwardVerticalScroll())
                     .slimScrollers()
             }
         }
         .background(theme.c.code)
         .clipShape(shape)
         .overlay(shape.strokeBorder(theme.c.border))
-    }
-}
-
-/// A horizontal ScrollView swallows vertical wheel events, so the transcript
-/// stopped scrolling with the pointer over a code block. This hands the
-/// vertical-dominant ones to the enclosing scroll view.
-private struct ForwardVerticalScroll: NSViewRepresentable {
-    func makeNSView(context: Context) -> Probe { Probe() }
-    func updateNSView(_ nsView: Probe, context: Context) {}
-
-    final class Probe: NSView {
-        private var monitor: Any?
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
-            guard window != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-                guard let self, let inner = self.enclosingScrollView,
-                      event.window === inner.window,
-                      abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX),
-                      let outer = inner.superview?.enclosingScrollView else { return event }
-                let p = inner.convert(event.locationInWindow, from: nil)
-                guard inner.bounds.contains(p) else { return event }
-                outer.scrollWheel(with: event)
-                return nil
-            }
-        }
-
-        deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
     }
 }
