@@ -33,7 +33,7 @@ struct TitleStatus: Equatable, Sendable {
         "done", "完成", "已完成", "完了", "finished", "complete", "completed",
         "merged", "已合并", "closed", "已关闭", "shipped", "resolved", "已解决",
         "fixed", "已修复", "landed", "deployed", "已部署", "cancelled", "canceled", "已取消",
-        "abandoned", "放弃", "已放弃", "wontfix", "won't fix",
+        "abandoned", "放弃", "已放弃", "wontfix", "won't fix", "stopped", "停止", "已停止",
     ]
 
     /// The work is finished, so the session needs nothing more from anyone.

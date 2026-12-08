@@ -18,7 +18,7 @@ final class TitleStatusTests: XCTestCase {
     }
 
     func testDoneStatusesAreNotOpen() {
-        for t in ["[已完成]PR 1", "[done] PR 2", "[Done ✅] PR 3", "[merged]PR 4", "[已合并·已部署]PR 5", "[Completed: shipped]x"] {
+        for t in ["[已完成]PR 1", "[done] PR 2", "[Done ✅] PR 3", "[merged]PR 4", "[已合并·已部署]PR 5", "[Completed: shipped]x", "[Stopped]PR 6", "[已停止]PR 7"] {
             XCTAssertFalse(TitleStatus.isOpen(t), t)
         }
     }
@@ -52,6 +52,7 @@ final class TitleStatusTests: XCTestCase {
         }
         XCTAssertTrue(SidebarBuilder.isDone(session("[已完成]PR 1")))
         XCTAssertTrue(SidebarBuilder.isDone(session("[Finished] PR 1")))
+        XCTAssertTrue(SidebarBuilder.isDone(session("[Stopped] PR 1")))
         XCTAssertFalse(SidebarBuilder.isDone(session("[等review]PR 1")))
         XCTAssertFalse(SidebarBuilder.isDone(session("Plain chat")))
     }
