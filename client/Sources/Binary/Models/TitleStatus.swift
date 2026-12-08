@@ -26,15 +26,13 @@ struct TitleStatus: Equatable, Sendable {
     /// chip truncates them anyway, so the cap only rules out the extreme.
     private static let maxLength = 80
 
-    /// Statuses that mean nothing is left to do. Matched against the whole
-    /// status or its first word, case-insensitively, so `done`, `Done ✅` and
-    /// `已完成` count but `not done` and `done? need check` don't.
-    private static let doneWords: Set<String> = [
-        "done", "完成", "已完成", "完了", "finished", "complete", "completed",
-        "merged", "已合并", "closed", "已关闭", "shipped", "resolved", "已解决",
-        "fixed", "已修复", "landed", "deployed", "已部署", "cancelled", "canceled", "已取消",
-        "abandoned", "放弃", "已放弃", "wontfix", "won't fix", "stopped", "停止", "已停止",
-    ]
+    /// The fixed set of statuses that mean nothing is left to do, matched
+    /// against the status's first word, case-insensitively: `[done]`,
+    /// `[Done: PR 21 merged]`, `[stopped]`. Title writers (CLAUDE.md, innie)
+    /// use these English words; `已完成` and `已停止` stay so titles written
+    /// before the switch keep counting. `not done` and `done? need check`
+    /// don't count.
+    private static let doneWords: Set<String> = ["done", "stopped", "已完成", "已停止"]
 
     /// The work is finished, so the session needs nothing more from anyone.
     var isDone: Bool {

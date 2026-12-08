@@ -18,13 +18,13 @@ final class TitleStatusTests: XCTestCase {
     }
 
     func testDoneStatusesAreNotOpen() {
-        for t in ["[已完成]PR 1", "[done] PR 2", "[Done ✅] PR 3", "[merged]PR 4", "[已合并·已部署]PR 5", "[Completed: shipped]x", "[Stopped]PR 6", "[已停止]PR 7"] {
+        for t in ["[已完成]PR 1", "[done] PR 2", "[Done ✅] PR 3", "[Done: PR 21 merged]PR 4", "[已完成，7 个全关]PR 5", "[stopped]PR 6", "[Stopped]PR 7", "[已停止]PR 8"] {
             XCTAssertFalse(TitleStatus.isOpen(t), t)
         }
     }
 
     func testOtherStatusesAreOpen() {
-        for t in ["[NFSv3 锁不通，v4.0 可行]PR 1", "[waiting on CI]PR 2", "[not done]x", "[done?]x", "[review]x"] {
+        for t in ["[NFSv3 锁不通，v4.0 可行]PR 1", "[waiting on CI]PR 2", "[not done]x", "[done?]x", "[review]x", "[merged]x", "[已合并 #28, 待 make update]x", "[finished]x", "[已答复]x"] {
             XCTAssertTrue(TitleStatus.isOpen(t), t)
         }
         XCTAssertFalse(TitleStatus.isOpen("Plain title"))
@@ -51,7 +51,6 @@ final class TitleStatusTests: XCTestCase {
                            live: false, permissionMode: "default", pending: 0, messages: 1, managed: false)
         }
         XCTAssertTrue(SidebarBuilder.isDone(session("[已完成]PR 1")))
-        XCTAssertTrue(SidebarBuilder.isDone(session("[Finished] PR 1")))
         XCTAssertTrue(SidebarBuilder.isDone(session("[Stopped] PR 1")))
         XCTAssertFalse(SidebarBuilder.isDone(session("[等review]PR 1")))
         XCTAssertFalse(SidebarBuilder.isDone(session("Plain chat")))
