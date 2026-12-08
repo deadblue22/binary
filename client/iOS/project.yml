@@ -35,6 +35,8 @@ targets:
       # Views that build for both platforms (the rest are macOS-only).
       - path: ../Sources/Binary/Views/Components.swift
         group: Shared/Views
+      - path: ../Sources/Binary/Views/ComposerBuffer.swift
+        group: Shared/Views
       - path: ../Sources/Binary/Views/ComposerView.swift
         group: Shared/Views
       - path: ../Sources/Binary/Views/EffortControl.swift
