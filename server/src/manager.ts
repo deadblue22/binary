@@ -1524,11 +1524,18 @@ export class Manager implements SessionHost, SessionToolHost {
   /**
    * Folders of recent sessions that still exist, newest first: a worktree
    * counts as its main repository, and scratch folders are left out.
+   * Archived sessions don't count: archiving is how sessions are cleared
+   * away, so a folder whose sessions are all archived drops out too.
    */
   recentDirs(limit: number): string[] {
+    const archived = new Set(this.store.layout().archived);
     const items: { cwd: string; at: number }[] = [];
-    for (const r of this.store.all()) if (r.created && r.cwd) items.push({ cwd: r.cwd, at: Date.parse(r.createdAt) });
-    for (const i of this.infos.values()) if (i.cwd) items.push({ cwd: i.cwd, at: i.lastModified });
+    for (const r of this.store.all()) {
+      if (r.created && r.cwd && !archived.has(r.id)) items.push({ cwd: r.cwd, at: Date.parse(r.createdAt) });
+    }
+    for (const i of this.infos.values()) {
+      if (i.cwd && !archived.has(i.sessionId)) items.push({ cwd: i.cwd, at: i.lastModified });
+    }
     items.sort((a, b) => b.at - a.at);
     const seen = new Set<string>();
     const out: string[] = [];

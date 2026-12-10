@@ -143,7 +143,7 @@ external: Claude Code's running-session records show it open in a terminal, IDE 
 | GET | `/sessions/{id}/subagents` | Subagent list `{id, title, prompt, entries, startedAt, updatedAt}`; `prompt` is the full prompt the subagent received (up to 4000 characters), used to match it exactly to the Task / Agent call in the parent session |
 | GET | `/sessions/{id}/subagents/{agentId}/entries` | A subagent's conversation |
 | GET | `/fs/dirs?path=&hidden=1` | Remote directory browsing |
-| GET | `/fs/recent` | Working directories used by recent sessions |
+| GET | `/fs/recent` | Working directories used by recent sessions, archived ones left out |
 | GET | `/fs/git?path=` | Branches of the repository containing the folder (most recently committed first), current branch, whether there are uncommitted changes, existing worktrees |
 | POST | `/fs/mkdir` | `{path}` creates a directory |
 | GET | `/events` | SSE: `sessions` snapshot, then `layout`; `session` updates, `removed`, `layout`, `usage` |
