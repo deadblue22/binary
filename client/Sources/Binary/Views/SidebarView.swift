@@ -443,11 +443,11 @@ struct SidebarView: View {
         let saved = projects.project(server: conn.id, section: p.folder)
         let starred = saved?.starred == true
         ProjectHeader(name: p.name, folder: p.folder, count: p.nodes.count, collapsed: p.collapsed, busy: p.busy,
-                      starred: p.folder.isEmpty ? nil : starred, onStar: { projects.setStarred(server: conn.id, section: p.folder, !starred) },
+                      starred: p.hasFolder ? starred : nil, onStar: { projects.setStarred(server: conn.id, section: p.folder, !starred) },
                       onNew: { newSession(in: p, conn: conn) }, onToggle: toggle) {
             Button(tr("New Session in Project")) { newSession(in: p, conn: conn) }
             Divider()
-            if !p.folder.isEmpty {
+            if p.hasFolder {
                 Button(starred ? tr("Unstar") : tr("Star")) { projects.setStarred(server: conn.id, section: p.folder, !starred) }
                 if let saved {
                     Button(tr("Edit Project…")) { editing = ProjectEdit(project: saved, isNew: false) }
@@ -514,7 +514,7 @@ struct SidebarView: View {
             nav.newSession()
             return
         }
-        nav.newSession(template: latest, folder: p.folder.isEmpty ? nil : p.folder)
+        nav.newSession(template: latest, folder: p.hasFolder ? p.folder : nil)
     }
 
     private func emptyLine(_ text: String) -> some View {

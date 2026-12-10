@@ -47,11 +47,28 @@ struct ProjectGroup: Identifiable {
     /// The project a session's folder belongs to: a worktree under
     /// .claude/worktrees counts as its repository's.
     static func folder(of cwd: String) -> String {
+        if isScratch(cwd) { return scratchFolder }
         var f = cwd
         if let r = f.range(of: "/.claude/worktrees/") { f = String(f[..<r.lowerBound]) }
         while f.count > 1 && f.hasSuffix("/") { f.removeLast() }
         return f
     }
+
+    /// Stands in for every scratch folder, so throwaway sessions fold into
+    /// one project instead of one each. Not a real path.
+    static let scratchFolder = "<scratch>"
+
+    /// Folders under the temp dirs and Claude desktop's scratch workspaces.
+    static func isScratch(_ cwd: String) -> Bool {
+        let roots = ["/tmp", "/private/tmp", "/var/folders", "/private/var/folders",
+                     NSHomeDirectory() + "/Library/Application Support/Claude/scratch-workspaces"]
+        let marker = "/Library/Application Support/Claude/scratch-workspaces"
+        return roots.contains { cwd == $0 || cwd.hasPrefix($0 + "/") } || cwd.contains(marker + "/")
+    }
+
+    var isScratch: Bool { folder == Self.scratchFolder }
+    /// Whether the section stands for one real folder (star, save, copy path, new session).
+    var hasFolder: Bool { !folder.isEmpty && !isScratch }
 
     /// Every ungrouped session of the project on its server, shown or not,
     /// to archive the project as a whole.
@@ -335,7 +352,7 @@ enum SidebarBuilder {
         func last(_ f: String) -> String { (f as NSString).lastPathComponent }
         let names = Dictionary(grouping: folders.filter { saved[$0] == nil }, by: last).mapValues(\.count)
         return folders.map { f in
-            var name = f.isEmpty ? tr("No Folder") : saved[f] ?? last(f)
+            var name = f.isEmpty ? tr("No Folder") : f == ProjectGroup.scratchFolder ? tr("Scratch") : saved[f] ?? last(f)
             if saved[f] == nil, names[name, default: 0] > 1 {
                 let up = last((f as NSString).deletingLastPathComponent)
                 if !up.isEmpty && up != "/" { name = up + "/" + name }

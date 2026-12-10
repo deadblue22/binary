@@ -252,7 +252,7 @@ struct SessionListView: View {
         let toggle = { withAnimation(.easeOut(duration: 0.15)) { org.setProjectCollapsed(p.id, !p.collapsed) } }
         SectionTitle(icon: "folder", title: p.name, count: p.nodes.count, expanded: !p.collapsed, busy: p.busy, onToggle: toggle) {
             Button { newSession(in: p, conn: conn) } label: { Label(tr("New Session in Project"), systemImage: "square.and.pencil") }
-            if !p.folder.isEmpty {
+            if p.hasFolder {
                 let starred = projects.project(server: conn.id, section: p.folder)?.starred == true
                 Button { projects.setStarred(server: conn.id, section: p.folder, !starred) } label: {
                     Label(starred ? tr("Unstar") : tr("Star"), systemImage: starred ? "star.slash" : "star")
@@ -307,7 +307,7 @@ struct SessionListView: View {
             nav.newSession()
             return
         }
-        nav.newSession(template: latest, folder: p.folder.isEmpty ? nil : p.folder)
+        nav.newSession(template: latest, folder: p.hasFolder ? p.folder : nil)
     }
 
     /// Server names on rows only when there is more than one server.
