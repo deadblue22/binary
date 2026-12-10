@@ -140,6 +140,8 @@ export interface Summary {
   queued?: { id: string; text: string; images: number; at: string }[];
   /** Whether the working directory exists on this machine (absent: cwd unknown). */
   cwdExists?: boolean;
+  /** The main repository when cwd is inside a git worktree, so clients group worktrees with it. */
+  mainDir?: string;
 }
 
 export interface SubagentInfo {
@@ -1169,6 +1171,16 @@ export class Manager implements SessionHost, SessionToolHost {
   }
 
   /** Cached isDir for summaries, which are built for every session often. */
+  private mainDirs = new Map<string, { main: string; at: number }>();
+
+  private mainDirOf(cwd: string): string {
+    const hit = this.mainDirs.get(cwd);
+    if (hit && Date.now() - hit.at < 60_000) return hit.main;
+    const main = mainCheckout(cwd);
+    this.mainDirs.set(cwd, { main, at: Date.now() });
+    return main;
+  }
+
   private dirExists(dir: string): boolean {
     const hit = this.dirChecks.get(dir);
     if (hit && Date.now() - hit.at < 30_000) return hit.exists;
@@ -1240,6 +1252,10 @@ export class Manager implements SessionHost, SessionToolHost {
     const sshHost = this.desktop.sshHostOf(id);
     if (sshHost) sum.sshHost = sshHost;
     if (cwd) sum.cwdExists = this.dirExists(cwd);
+    if (cwd && sum.cwdExists) {
+      const main = this.mainDirOf(cwd);
+      if (main !== cwd) sum.mainDir = main;
+    }
     if (rec?.model) sum.model = rec.model;
     if (rec?.effort) sum.effort = rec.effort;
     const context = s?.context ?? rec?.context;

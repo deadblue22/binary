@@ -240,6 +240,20 @@ test('text follows Accept-Language', async () => {
   assert.deepEqual(await r.json(), { error: 'Invalid token' });
 });
 
+test('a session in a linked worktree reports its main repository', async () => {
+  const main = join(h.root, 'wtrepo');
+  const wt = join(h.root, 'wt-2026-01-01');
+  mkdirSync(join(main, '.git', 'worktrees', 'wt'), { recursive: true });
+  mkdirSync(wt, { recursive: true });
+  writeFileSync(join(wt, '.git'), `gitdir: ${join(main, '.git', 'worktrees', 'wt')}\n`);
+  const id = randomUUID();
+  writeTranscript(h.configDir, wt, id, [transcriptLine(id, wt, randomUUID(), null, 'user', 'hi')]);
+  await h.manager.refreshList();
+  const list = await call('GET', '/api/v1/sessions');
+  const sum = (list.json.sessions as { id: string; mainDir?: string }[]).find((s) => s.id === id);
+  assert.equal(sum?.mainDir, main);
+});
+
 test('sending to a session whose folder is gone is refused', async () => {
   const id = randomUUID();
   const gone = join(h.root, 'gone');

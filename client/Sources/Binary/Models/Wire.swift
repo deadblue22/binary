@@ -110,6 +110,10 @@ struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
     var sshHost: String?
     /// False when the session's folder doesn't exist on the server's machine.
     var cwdExists: Bool?
+    /// The main repository when the folder is a git worktree (newer servers).
+    var mainDir: String?
+    /// The folder the sidebar groups the session under.
+    var projectDir: String { mainDir ?? cwd }
     /// For state "external": which program also has the session open and
     /// whether a turn is running there (newer servers only).
     var external: ExternalHold?

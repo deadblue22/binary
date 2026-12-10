@@ -74,7 +74,7 @@ struct ProjectGroup: Identifiable {
     /// to archive the project as a whole.
     @MainActor
     func allSessions(on conn: ServerConnection) -> [SessionRef] {
-        conn.sessions.values.filter { $0.group == nil && Self.folder(of: $0.cwd) == folder }.map { SessionRef(server: server, session: $0.id) }
+        conn.sessions.values.filter { $0.group == nil && Self.folder(of: $0.projectDir) == folder }.map { SessionRef(server: server, session: $0.id) }
     }
 }
 
@@ -276,7 +276,7 @@ enum SidebarBuilder {
             guard let p = parent(s), let ps = all[p] else { return false }
             if layout.pinned.contains(s.id) { return true }
             if s.group != ps.group { return true }
-            return byProject && s.group == nil && ProjectGroup.folder(of: s.cwd) != ProjectGroup.folder(of: ps.cwd)
+            return byProject && s.group == nil && ProjectGroup.folder(of: s.projectDir) != ProjectGroup.folder(of: ps.projectDir)
         }
         func hasShownAncestor(_ s: SessionSummary) -> Bool {
             if independent(s) { return false }
@@ -313,7 +313,7 @@ enum SidebarBuilder {
         let ungrouped = rest.filter { $0.session.group == nil }
         if byProject {
             let starred = Set(projects.starred)
-            let isStarred = { (n: SidebarNode) in starred.contains(ProjectGroup.folder(of: n.session.cwd)) }
+            let isStarred = { (n: SidebarNode) in starred.contains(ProjectGroup.folder(of: n.session.projectDir)) }
             section.projects = projectGroups(ungrouped.filter(isStarred), server: conn.id, org: org,
                                              names: projects.names, order: projects.starred)
             section.otherProjects = projectGroups(ungrouped.filter { !isStarred($0) }, server: conn.id, org: org,
@@ -345,7 +345,7 @@ enum SidebarBuilder {
         var listed = Set(folders)
         var members: [String: [SidebarNode]] = [:]
         for n in nodes {
-            let f = ProjectGroup.folder(of: n.session.cwd)
+            let f = ProjectGroup.folder(of: n.session.projectDir)
             if listed.insert(f).inserted { folders.append(f) }
             members[f, default: []].append(n)
         }
