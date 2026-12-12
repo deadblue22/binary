@@ -187,6 +187,9 @@ export function createHandler(o: ApiOptions): (req: IncomingMessage, res: Server
 
   route('PATCH', '/api/v1/sessions/{id}', async ({ req, params }) => ok(await m.update(params.id, await readJSON(req))));
 
+  // The user has seen the session as it is now; every client stops showing it as unseen.
+  route('POST', '/api/v1/sessions/{id}/seen', ({ params }) => ok(m.markSeen(params.id)));
+
   route('GET', '/api/v1/sessions/{id}/entries', async ({ params, url }) => {
     const s = sessionOr404(params.id);
     const before = Number(url.searchParams.get('before')) || 0;

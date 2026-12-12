@@ -142,6 +142,8 @@ export interface Summary {
   cwdExists?: boolean;
   /** The main repository when cwd is inside a git worktree, so clients group worktrees with it. */
   mainDir?: string;
+  /** How far the user has looked at it on any client: unseen while updatedAt is later. */
+  seenAt?: string;
 }
 
 export interface SubagentInfo {
@@ -559,6 +561,7 @@ export class Manager implements SessionHost, SessionToolHost {
         await this.applyStoredTag(info);
       }
       for (const id of removed) this.markDirty(id);
+      this.store.pruneSeen((id) => next.has(id) || this.store.get(id) !== undefined);
       // Counting subagents reads one directory per session; don't hold the list on it.
       if (changed.length) this.countQueue.push(...changed);
       void this.drainCounts();
@@ -1314,6 +1317,7 @@ export class Manager implements SessionHost, SessionToolHost {
     }
     if (s?.queued.length) sum.queued = s.queued.map((q) => ({ id: q.id, text: preview(q.text, 200), images: q.images.length, at: q.at }));
     sum.updatedAt = updated ? new Date(updated).toISOString() : sum.createdAt;
+    sum.seenAt = this.store.seenAt(id);
     return sum;
   }
 
@@ -1490,6 +1494,15 @@ export class Manager implements SessionHost, SessionToolHost {
     }
     this.markDirty(id);
     return { session: this.summary(id)!, warnings };
+  }
+
+  /** The user has looked at the session as it is now, on some client. */
+  markSeen(id: string): Summary {
+    const sum = this.summary(id);
+    if (!sum) throw new HttpError(404, T('sessionNotFound'));
+    if (!this.store.markSeen(id, sum.updatedAt)) return sum;
+    this.markDirty(id);
+    return { ...sum, seenAt: sum.updatedAt };
   }
 
   // ------------------------------------------------------------ subagents
