@@ -112,8 +112,13 @@ struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
     var cwdExists: Bool?
     /// The main repository when the folder is a git worktree (newer servers).
     var mainDir: String?
+    /// How far the user has looked at it on any client (newer servers).
+    var seenAt: Date?
     /// The folder the sidebar groups the session under.
     var projectDir: String { mainDir ?? cwd }
+    /// Changed since the user last looked at it on any client; false on
+    /// servers that don't track that.
+    var isUnseen: Bool { seenAt.map { updatedAt > $0 } ?? false }
     /// For state "external": which program also has the session open and
     /// whether a turn is running there (newer servers only).
     var external: ExternalHold?

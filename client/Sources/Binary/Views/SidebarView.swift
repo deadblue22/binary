@@ -166,6 +166,7 @@ struct SidebarView: View {
                 .pickerStyle(.inline)
                 Toggle(tr("Show Copies from Other Servers"), isOn: Binding(get: { org.showMirrors }, set: { org.showMirrors = $0 }))
                 Toggle(tr("Show Status Tags"), isOn: Binding(get: { org.showStatusTags }, set: { org.showStatusTags = $0 }))
+                Toggle(tr("Keep Unseen Done Sessions in Follow-up"), isOn: Binding(get: { org.keepUnseenInFollowUp }, set: { org.keepUnseenInFollowUp = $0 }))
                 Toggle(tr("Ungrouped Sessions by Project"), isOn: Binding(get: { org.grouping == .project }, set: { org.grouping = $0 ? .project : .groups }))
                 Picker(tr("Sort"), selection: Binding(get: { org.sort }, set: { org.sort = $0 })) {
                     ForEach(SessionSort.allCases) { s in Text(s.label).tag(s) }

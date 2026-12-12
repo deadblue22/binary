@@ -359,3 +359,27 @@ test('files a conversation points at, relative to the session folder', async () 
   assert.equal((await get('out')).status, 404);
   assert.equal((await get('missing.png')).status, 404);
 });
+
+test('seen: marked from any client, only moves forward, kept across restarts', async () => {
+  const created = await call('POST', '/api/v1/sessions', { cwd: h.cwd, title: 'seen' });
+  const id = created.json.id as string;
+  // Tracking started before this session: it is new, so unseen.
+  assert.ok((created.json.seenAt as string) < (created.json.updatedAt as string));
+
+  const marked = await call('POST', `/api/v1/sessions/${id}/seen`);
+  assert.equal(marked.status, 200);
+  assert.equal(marked.json.seenAt, marked.json.updatedAt);
+  assert.equal((await call('POST', '/api/v1/sessions/nope/seen')).status, 404);
+
+  const store = h.manager.store;
+  const later = new Date(Date.now() + 60_000).toISOString();
+  assert.equal(store.markSeen(id, later), true);
+  assert.equal(store.markSeen(id, '2000-01-01T00:00:00.000Z'), false);
+  assert.equal(store.seenAt(id), later);
+  assert.equal((await call('GET', `/api/v1/sessions/${id}`)).json.seenAt, later);
+  store.flush();
+  assert.equal(new Store(join(h.root, 'home')).seenAt(id), later);
+
+  store.pruneSeen((x) => x !== id);
+  assert.notEqual(store.seenAt(id), later);
+});

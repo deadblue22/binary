@@ -63,6 +63,10 @@ interface StoreFile {
   sessions: Record<string, SessionRecord>;
   models?: unknown[];
   layout?: Layout;
+  /** Per session: the updatedAt (ISO) the user had seen when they last looked at it on any client. */
+  seen?: Record<string, string>;
+  /** When this server started tracking seen; sessions with no entry count as seen up to here. */
+  seenSince?: string;
 }
 
 export class Store {
@@ -74,7 +78,10 @@ export class Store {
     this.path = join(dir, 'sessions.json');
     try {
       const parsed = JSON.parse(readFileSync(this.path, 'utf8')) as StoreFile;
-      this.data = { sessions: parsed.sessions ?? {}, models: parsed.models, layout: parsed.layout };
+      this.data = {
+        sessions: parsed.sessions ?? {}, models: parsed.models, layout: parsed.layout,
+        seen: parsed.seen, seenSince: parsed.seenSince,
+      };
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
     }
@@ -115,6 +122,41 @@ export class Store {
   setLayout(l: Layout): void {
     this.data.layout = l;
     this.schedule();
+  }
+
+  /**
+   * How far the user has looked at session id: its own mark, else when
+   * tracking started (set on first use, so older sessions don't all turn up
+   * as unseen).
+   */
+  seenAt(id: string): string {
+    if (!this.data.seenSince) {
+      this.data.seenSince = new Date().toISOString();
+      this.schedule();
+    }
+    return this.data.seen?.[id] ?? this.data.seenSince;
+  }
+
+  /** Moves session id's mark forward to at; never back. Returns whether it moved. */
+  markSeen(id: string, at: string): boolean {
+    if (at <= this.seenAt(id)) return false;
+    (this.data.seen ??= {})[id] = at;
+    this.schedule();
+    return true;
+  }
+
+  /** Drops the marks of sessions that are gone. */
+  pruneSeen(keep: (id: string) => boolean): void {
+    const seen = this.data.seen;
+    if (!seen) return;
+    let changed = false;
+    for (const id of Object.keys(seen)) {
+      if (!keep(id)) {
+        delete seen[id];
+        changed = true;
+      }
+    }
+    if (changed) this.schedule();
   }
 
   models(): unknown[] | undefined {

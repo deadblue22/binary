@@ -370,6 +370,9 @@ struct SessionRow: View {
             if !nested {
                 StatusDot(state: s.shownState, live: s.live, background: s.hasBackgroundWork)
             }
+            if SidebarBuilder.isUnseenDone(s, org: org) {
+                UnseenDot(lit: lit)
+            }
             if let status = titleStatus {
                 StatusChip(status: status, lit: lit)
             }
