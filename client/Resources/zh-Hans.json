@@ -353,6 +353,8 @@
  "Show": "显示",
  "Show Copies from Other Servers": "显示其他服务器的副本",
  "Show Status Tags": "显示状态标签",
+ "Keep Unseen Done Sessions in Follow-up": "待跟进保留未读的已完成会话",
+ "Changed since you last looked": "上次查看后有更新",
  "Show all": "展开全部",
  "Show all {0} subagents": "显示全部 {0} 个 subagent",
  "Show and Sort": "显示和排序",

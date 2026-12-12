@@ -64,6 +64,7 @@ struct PhoneSessionView: View {
             load: { [conn = controller.conn, id = controller.id] key in await conn.image(session: id, key: key) },
             data: { [conn = controller.conn, id = controller.id] key in await conn.imageData(session: id, key: key) }))
         .environment(\.subagentOpener, .forSession(controller.conn, controller.id, nav: nav))
+        .marksSeen(controller.conn, controller.id)
         .task(id: controller.id) {
             if let s = summary { await controller.conn.checkFolder(s) }
         }

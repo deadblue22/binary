@@ -195,6 +195,17 @@ final class ServerConnection: Identifiable {
         received(r.layout)
     }
 
+    /// Tells the server the user has seen the session as it is now, so no
+    /// client shows it as unseen (POST /sessions/{id}/seen).
+    func markSeen(_ id: String) async {
+        guard sessions[id]?.isUnseen == true,
+              let r: SessionSummary = try? await requireAPI().post("/sessions/\(id)/seen"),
+              var s = sessions[id], s.seenAt != r.seenAt else { return }
+        // Only the mark: the rest of this answer may be older than the stream's.
+        s.seenAt = r.seenAt
+        upsert(s)
+    }
+
     var pendingCount: Int { sessions.values.reduce(0) { $0 + $1.pending } }
 
     /// Sessions started from the given session (by parentId).

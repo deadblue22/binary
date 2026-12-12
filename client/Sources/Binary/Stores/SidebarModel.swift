@@ -248,9 +248,10 @@ enum SidebarBuilder {
             return section
         }
         let cutoff = Date().addingTimeInterval(-recentWindow)
-        // Follow-up is Recent without the sessions whose title says done.
+        // Follow-up is Recent without the sessions whose title says done,
+        // except, when kept, those changed since the user last looked.
         let followUp = org.filter == .followUp
-        func dropped(_ s: SessionSummary) -> Bool { followUp && isDone(s) }
+        func dropped(_ s: SessionSummary) -> Bool { followUp && isDone(s) && !(org.keepUnseenInFollowUp && s.isUnseen) }
         let showingOlder = (org.filter == .recent || followUp) && org.showingOlder.contains(conn.id)
         section.showingOlder = showingOlder
         func shown(_ s: SessionSummary) -> Bool {
@@ -334,6 +335,11 @@ enum SidebarBuilder {
 
     /// Whether the title leads with a done status; Follow-up leaves these out.
     static func isDone(_ s: SessionSummary) -> Bool { TitleStatus(s.title)?.isDone == true }
+
+    /// Done but changed since the user last looked: what the unseen dot marks.
+    static func isUnseenDone(_ s: SessionSummary, org: SessionOrganizer) -> Bool {
+        org.keepUnseenInFollowUp && s.isUnseen && isDone(s)
+    }
 
     /// Sessions by project folder, the projects in the order their first
     /// session comes in `nodes`. With `order`, in that order instead, each

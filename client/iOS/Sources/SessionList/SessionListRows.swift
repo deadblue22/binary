@@ -100,6 +100,9 @@ struct SessionListRow: View {
 
     @ViewBuilder
     private func title(_ font: Font) -> some View {
+        if SidebarBuilder.isUnseenDone(s, org: org) {
+            UnseenDot()
+        }
         if let status = titleStatus {
             StatusChip(status: status)
         }

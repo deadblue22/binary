@@ -673,6 +673,62 @@ final class AnchorNSView: NSView {
 
 /// The `[status]` a title leads with, as a chip before the rest of it: tinted
 /// while still open, quiet once done, so rows waiting on something stand out.
+/// Marks a done session that changed since the user last looked at it.
+struct UnseenDot: View {
+    var lit = false
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Circle().fill(lit ? theme.c.selectionText : theme.c.danger)
+            .frame(width: 7, height: 7)
+            .help(tr("Changed since you last looked"))
+            .accessibilityLabel(tr("Changed since you last looked"))
+    }
+}
+
+/// While this view shows session `id` with the app in front, tells its
+/// server the user has seen it: on opening it and after each change.
+struct MarksSeen: ViewModifier {
+    let conn: ServerConnection
+    let id: String
+    #if os(macOS)
+    @State private var appActive = NSApplication.shared.isActive
+    private var active: Bool { appActive }
+    #else
+    @Environment(\.scenePhase) private var phase
+    private var active: Bool { phase == .active }
+    #endif
+
+    private struct Key: Equatable {
+        var id: String
+        var updatedAt: Date?
+        var seenAt: Date?
+        var active: Bool
+    }
+
+    func body(content: Content) -> some View {
+        let s = conn.sessions[id]
+        content
+            .task(id: Key(id: id, updatedAt: s?.updatedAt, seenAt: s?.seenAt, active: active)) {
+                guard active, conn.sessions[id]?.isUnseen == true else { return }
+                // Settles first: a running turn changes it every few seconds.
+                try? await Task.sleep(for: .seconds(1.5))
+                guard !Task.isCancelled else { return }
+                await conn.markSeen(id)
+            }
+            #if os(macOS)
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in appActive = true }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in appActive = false }
+            #endif
+    }
+}
+
+extension View {
+    func marksSeen(_ conn: ServerConnection, _ id: String) -> some View {
+        modifier(MarksSeen(conn: conn, id: id))
+    }
+}
+
 struct StatusChip: View {
     let status: TitleStatus
     var lit = false

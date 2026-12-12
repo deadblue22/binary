@@ -86,6 +86,9 @@ final class SessionOrganizer {
     var showMirrors = false { didSet { save() } }
     /// Show a title's leading `[status]` as a chip; off shows the title as written.
     var showStatusTags = true { didSet { save() } }
+    /// Follow-up keeps done sessions changed since the user last looked, and
+    /// rows mark them with a dot. Off: done sessions leave Follow-up at once.
+    var keepUnseenInFollowUp = false { didSet { save() } }
     /// Groups span servers: one display order and folded state for a name,
     /// whichever servers have sessions tagged with it.
     private(set) var groupOrder: [String] = []
@@ -116,6 +119,7 @@ final class SessionOrganizer {
         var grouping: SessionGrouping?
         var showMirrors: Bool?
         var showStatusTags: Bool?
+        var keepUnseenInFollowUp: Bool?
         var groupOrder: [String]?
         var groupOrderAt: Double?
         var collapsedGroups: Set<String>?
@@ -137,6 +141,7 @@ final class SessionOrganizer {
         openOtherProjects = s.openOtherProjects ?? []
         showMirrors = s.showMirrors ?? false
         showStatusTags = s.showStatusTags ?? true
+        keepUnseenInFollowUp = s.keepUnseenInFollowUp ?? false
         for (k, v) in s.servers ?? [:] {
             if let id = UUID(uuidString: k) { layouts[id] = v }
         }
@@ -411,6 +416,7 @@ final class SessionOrganizer {
     private func save() {
         guard !loading else { return }
         let stored = Stored(sort: sort, filter: filter, grouping: grouping, showMirrors: showMirrors, showStatusTags: showStatusTags,
+                            keepUnseenInFollowUp: keepUnseenInFollowUp,
                             groupOrder: groupOrder, groupOrderAt: groupOrderAt, collapsedGroups: collapsedGroups, pinnedCollapsed: pinnedCollapsed,
                             collapsedProjects: collapsedProjects, openOtherProjects: openOtherProjects,
                             servers: Dictionary(uniqueKeysWithValues: layouts.map { ($0.key.uuidString, $0.value) }))
