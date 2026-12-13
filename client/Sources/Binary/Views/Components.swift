@@ -673,14 +673,15 @@ final class AnchorNSView: NSView {
 
 /// The `[status]` a title leads with, as a chip before the rest of it: tinted
 /// while still open, quiet once done, so rows waiting on something stand out.
-/// Marks a done session that changed since the user last looked at it.
+/// Marks a done session that changed since the user last looked at it, at
+/// the row's end. In the accent color: the red status dot means an error.
 struct UnseenDot: View {
     var lit = false
     @Environment(\.theme) private var theme
 
     var body: some View {
-        Circle().fill(lit ? theme.c.selectionText : theme.c.danger)
-            .frame(width: 7, height: 7)
+        Circle().fill(lit ? theme.c.selectionText : theme.c.accent)
+            .frame(width: 6, height: 6)
             .help(tr("Changed since you last looked"))
             .accessibilityLabel(tr("Changed since you last looked"))
     }
