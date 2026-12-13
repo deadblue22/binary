@@ -9,6 +9,8 @@ struct SessionListView: View {
     @Environment(ProjectStore.self) private var projects
     @Environment(\.theme) private var theme
     @AppStorage("usageCollapsed") private var usageCollapsed = false
+    @State private var agentFilter: AgentKind?
+    @State private var pendingOnly = false
     @State private var query = ""
     @State private var content = ContentSearch()
     @State private var prompt: ListPrompt?
@@ -26,7 +28,7 @@ struct SessionListView: View {
     var body: some View {
         let mirrors = MirrorIndex(store.orderedConnections)
         let sections = store.orderedConnections.map {
-            SidebarBuilder.build($0, org: org, query: query, projects: projects.sidebarProjects(on: $0.id), mirrors: mirrors, hits: content.hits(for: $0.id, query: query))
+            SidebarBuilder.build($0, org: org, query: query, projects: projects.sidebarProjects(on: $0.id), mirrors: mirrors, hits: content.hits(for: $0.id, query: query), agent: agentFilter, pendingOnly: pendingOnly)
         }
         let merged = SidebarBuilder.merge(sections, org: org)
         List {
@@ -43,6 +45,10 @@ struct SessionListView: View {
             usageSection
         }
         .listStyle(.plain)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            AgentFilterBar(connections: store.orderedConnections, selected: $agentFilter, pendingOnly: $pendingOnly)
+                .background(theme.c.sidebar)
+        }
         .environment(\.defaultMinListRowHeight, 28)
         .scrollContentBackground(.hidden)
         .background(theme.c.sidebar)
@@ -191,12 +197,12 @@ struct SessionListView: View {
         let all = store.orderedConnections.map(\.id)
         let hiddenMirrors = org.showMirrors ? [] : mirrors.hidden(on: conn.id)
         // Search shows matches even in folded servers, without unfolding them.
-        let expanded = section.flat != nil && searching ? true : !org.isServerCollapsed(conn.id)
+        let expanded = section.flat != nil && (searching || pendingOnly) ? true : !org.isServerCollapsed(conn.id)
         Section(isExpanded: Binding(get: { expanded }, set: { org.setServerCollapsed(conn.id, !$0) })) {
             if let flat = section.flat {
                 if flat.isEmpty {
                     EmptyLine(text: searching ? tr("No matches")
-                              : tr("No archived sessions"))
+                              : pendingOnly ? tr("No pending approvals") : tr("No archived sessions"))
                 }
                 ForEach(flat) { n in tree(n, conn: conn) }
             } else {
@@ -232,7 +238,8 @@ struct SessionListView: View {
                 .compactRow()
             }
         } header: {
-            ServerSectionHeader(conn: conn, hidden: hiddenMirrors, expanded: expanded, onToggle: {
+            ServerSectionHeader(conn: conn, hidden: hiddenMirrors, expanded: expanded,
+                                onPending: { query = ""; agentFilter = nil; pendingOnly.toggle() }, onToggle: {
                 withAnimation(.easeOut(duration: 0.15)) { org.setServerCollapsed(conn.id, expanded) }
             }) {
                 Button { conn.reconnect() } label: { Label(tr("Reconnect"), systemImage: "arrow.clockwise") }
@@ -423,7 +430,7 @@ struct SessionListView: View {
         Divider()
         Button { ask(.renameSession(n.ref, s.title)) } label: { Label(tr("Rename…"), systemImage: "pencil") }
         Button { nav.newChildSession(of: n.ref) } label: { Label(tr("New Child Session"), systemImage: "plus.bubble") }
-        Button { copy(s.id) } label: { Label(tr("Copy Session ID"), systemImage: "number") }
+        Button { copy(s.nativeID) } label: { Label(tr("Copy Session ID"), systemImage: "number") }
         Button { copy(s.resumeCommand) } label: { Label(tr("Copy Resume Command"), systemImage: "terminal") }
         Button { copy(s.cwd) } label: { Label(tr("Copy Working Directory"), systemImage: "folder") }
         if s.live {

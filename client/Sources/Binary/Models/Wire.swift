@@ -3,6 +3,7 @@ import Foundation
 // Types mirroring binaryd's JSON API (see docs/DESIGN.md).
 
 struct ServerInfo: Decodable, Sendable {
+    var agents: [AgentInfo]?
     var githubIssueDetails: Bool?
     var name: String
     var hostname: String
@@ -41,7 +42,7 @@ struct ContextUsage: Codable, Hashable, Sendable {
     var max: Int
 }
 
-struct ModelInfo: Decodable, Hashable, Identifiable, Sendable {
+struct ModelInfo: Codable, Hashable, Identifiable, Sendable {
     var value: String
     var displayName: String
     var description: String?
@@ -68,6 +69,15 @@ enum SessionState: String, Sendable {
 }
 
 struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
+    var agent: String?
+    var agentSource: String?
+    var requiresHandoff: Bool?
+    var agentOptions: AgentOptions?
+    var provider: AgentKind { AgentKind(rawValue: agent ?? "") ?? .claude }
+    var nativeID: String {
+        let prefix = provider.rawValue + "-"
+        return provider != .claude && id.hasPrefix(prefix) ? String(id.dropFirst(prefix.count)) : id
+    }
     var id: String
     var title: String
     var cwd: String
@@ -126,7 +136,12 @@ struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
     /// them in order (newer servers).
     var queued: [QueuedMessage]?
 
-    var status: SessionState { SessionState(rawValue: state) ?? .idle }
+    var status: SessionState {
+        // Older servers and cached lists marked all read-only history as external.
+        // Preserve real external holds and legacy Claude sessions.
+        if state == "external", requiresHandoff == true, external == nil { return .idle }
+        return SessionState(rawValue: state) ?? .idle
+    }
     /// The group (tag) name, nil when ungrouped.
     var group: String? {
         guard let t = tag?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
@@ -134,7 +149,10 @@ struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
     }
 
     /// Continues the session in a terminal on its machine.
-    var resumeCommand: String { "cd \(shellQuote(cwd)) && claude --resume \(id)" }
+    var resumeCommand: String {
+        let command = provider == .codex ? "codex resume" : provider == .agy ? "agy --resume" : "claude --resume"
+        return "cd \(shellQuote(cwd)) && \(command) \(nativeID)"
+    }
 }
 
 func shellQuote(_ s: String) -> String {
@@ -209,6 +227,9 @@ extension SessionSummary {
 
     /// Status in words. A turn running elsewhere names the program.
     var statusText: String {
+        if requiresHandoff == true {
+            return agentSource == "Binary" ? tr("Interrupted session") : tr("External history")
+        }
         let shown = shownState
         if let x = hold {
             return shown == .external ? tr("Working in \(x.shortName)") : SessionState.idle.label
@@ -430,6 +451,7 @@ struct UpdateResponse: Decodable {
 // MARK: - Requests
 
 struct CreateSessionRequest: Encodable {
+    var agent: String?
     var cwd: String
     var prompt: String
     var model: String
@@ -512,6 +534,8 @@ struct SharedProject: Codable, Equatable, Sendable {
     var model = ""
     var effort = ""
     var permissionMode = ""
+    var preferredAgent: String?
+    var agentDefaults: [String: AgentPreferences]?
     var starred = false
     var lastUsed: Double?
 
@@ -528,6 +552,8 @@ struct SharedProject: Codable, Equatable, Sendable {
         model = try c.decodeIfPresent(String.self, forKey: .model) ?? ""
         effort = try c.decodeIfPresent(String.self, forKey: .effort) ?? ""
         permissionMode = try c.decodeIfPresent(String.self, forKey: .permissionMode) ?? ""
+        preferredAgent = try c.decodeIfPresent(String.self, forKey: .preferredAgent)
+        agentDefaults = try c.decodeIfPresent([String: AgentPreferences].self, forKey: .agentDefaults)
         starred = try c.decodeIfPresent(Bool.self, forKey: .starred) ?? false
         lastUsed = try c.decodeIfPresent(Double.self, forKey: .lastUsed)
     }

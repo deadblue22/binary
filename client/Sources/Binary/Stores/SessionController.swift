@@ -38,6 +38,23 @@ final class SessionController {
     let id: String
 
     private(set) var summary: SessionSummary?
+    var agentInfo: ServerInfo? { conn.info?.scoped(summary?.provider ?? .claude, summary?.agentOptions) }
+    var canFork: Bool {
+        guard let summary, !summary.status.isBusy, !forking,
+              conn.info?.canStart(summary.provider) != false, !conn.isViewOnly(summary) else { return false }
+        return conn.info?.agent(summary.provider)?.canFork ?? (summary.provider == .claude)
+    }
+
+    private(set) var forking = false
+
+    func openFork(_ nav: Navigation) async {
+        guard canFork else { return }
+        forking = true
+        defer { forking = false }
+        if let copy = await fork("") {
+            nav.selection = SessionRef(server: conn.id, session: copy.id)
+        }
+    }
     private(set) var entries: [Entry] = []
     private(set) var items: [TranscriptItem] = []
     private(set) var hasMore = false
@@ -111,6 +128,10 @@ final class SessionController {
                     return
                 } catch {
                     if Task.isCancelled { return }
+                    if self.summary?.agent != nil, !self.loaded, error is APIError {
+                        self.loaded = true
+                        self.notice = tr("Could not load history. Check the agent on this server.")
+                    }
                     if let e = error as? APIError, e.status == 404 {
                         self.notice = tr("Session not found")
                         return
@@ -178,6 +199,7 @@ final class SessionController {
         guard let env = try? dec.decode(EventEnvelope.self, from: data) else { return }
         switch env.type {
         case "snapshot":
+            if notice == tr("Could not load history. Check the agent on this server.") { notice = nil }
             DebugHooks.mark("snapshot received \(data.count) bytes")
             // Snapshots can be large; decode off the main actor.
             let decoded = await Task.detached { try? WireDate.decoder.decode(SnapshotEvent.self, from: data) }.value
@@ -350,13 +372,13 @@ final class SessionController {
 
     /// Shows the message in the transcript right away (`previews` are its
     /// images, `fileNames` its documents), marked sent once the server has it.
-    func send(_ text: String, images: [WireImage] = [], previews: [PlatformImage] = [], fileNames: [String] = []) async -> SendResult {
+    func send(_ text: String, images: [WireImage] = [], previews: [PlatformImage] = [], fileNames: [String] = [], steer: Bool = false) async -> SendResult {
         let before = Set(items.compactMap { if case .user = $0.kind { $0.id } else { nil } })
         // Documents show as "📎 name" lines above the text, as the server's copy does.
         let shown = (fileNames.map { "📎 \($0)" } + [text.trimmingCharacters(in: .whitespacesAndNewlines)]).filter { !$0.isEmpty }.joined(separator: "\n\n")
         let msg = OutgoingMessage(text: shown, images: previews, before: before)
         outgoing.append(msg)
-        let result = await post(text, images: images)
+        let result = await post(text, images: images, steer: steer)
         if result == .sent {
             if let i = outgoing.firstIndex(where: { $0.id == msg.id }) { outgoing[i].sent = true }
             settleOutgoing()
@@ -367,18 +389,18 @@ final class SessionController {
         return result
     }
 
-    private func post(_ text: String, images: [WireImage]) async -> SendResult {
+    private func post(_ text: String, images: [WireImage], steer: Bool) async -> SendResult {
         do {
-            struct B: Encodable { var text: String; var images: [WireImage]? }
+            struct B: Encodable { var text: String; var images: [WireImage]?; var steer: Bool }
             // 202 with `queued` when another program is mid-turn; older
             // servers send right away.
             struct R: Decodable { var queued: String? }
             let r: R = try await conn.requireAPI().send("POST", "/sessions/\(id)/messages",
-                                                        body: B(text: text, images: images.isEmpty ? nil : images))
+                                                        body: B(text: text, images: images.isEmpty ? nil : images, steer: steer))
             return r.queued.map(SendResult.queued) ?? .sent
         } catch let e as APIError where e.status == 409 || e.message.localizedCaseInsensitiveContains("does not exist") || e.message.contains("ENOENT") {
             // 409: the server says this session can only be viewed here (SSH / missing folder).
-            conn.markFolderMissing(id)
+            if summary?.agent == nil { conn.markFolderMissing(id) }
             notice = e.message
             return .failed
         } catch {
@@ -432,8 +454,8 @@ final class SessionController {
     /// holder (POST /sessions/{id}/takeover), so sending no longer queues.
     func takeover() async {
         do {
-            try await conn.takeover(id)
-            notice = tr("Took over this session from the other program.")
+            setSummary(try await conn.takeover(id))
+            notice = summary?.agent == nil ? tr("Took over this session from the other program.") : tr("Ready to continue here.")
         } catch let e as APIError where e.status == 404 || e.status == 405 {
             notice = tr("This server can't take over sessions yet (it needs a newer binaryd).")
         } catch {
@@ -468,7 +490,7 @@ final class SessionController {
     /// The level to show: the draft while one is pending.
     var effort: String { effortDraft ?? summary?.effort ?? "" }
 
-    var effortLevels: [String] { conn.effortLevels(for: summary?.model ?? summary?.lastModel) }
+    var effortLevels: [String] { agentInfo?.levels(summary?.model ?? summary?.lastModel) ?? [] }
 
     /// What Default came to on the last turn, while the level is Default.
     var appliedEffort: String? { effort.isEmpty ? summary?.appliedEffort : nil }
@@ -525,7 +547,7 @@ final class SessionController {
     /// (it stays 1.3 s after the last press, see StepHUD).
     @discardableResult
     func stepModel(_ d: Int, after delay: Double = 1.35) -> String? {
-        let info = conn.info
+        let info = agentInfo
         let cur = modelDraft ?? summary?.model ?? ""
         let rows = ModelLadder.rows(models: info?.models ?? [], current: cur,
                                     defaultName: Format.modelSetting(nil, last: summary?.lastModel, info: info).text)

@@ -60,24 +60,7 @@ struct ProjectEditor: View {
                     gitNote
                 }
                 Section {
-                    let models = (conn?.info?.models ?? []).filter { $0.value != "default" }
-                    Picker(tr("Model"), selection: $draft.model) {
-                        Text(tr("Default")).tag("")
-                        ForEach(models) { m in Text(m.displayName).tag(m.value) }
-                        if !draft.model.isEmpty, !models.contains(where: { $0.value == draft.model }) {
-                            Text(draft.model).tag(draft.model)
-                        }
-                    }
-                    Picker("Effort", selection: $draft.effort) {
-                        Text(tr("Default")).tag("")
-                        ForEach(conn?.effortLevels(for: draft.model.isEmpty ? nil : draft.model) ?? [], id: \.self) { l in
-                            Text(Format.effort(l)).tag(l)
-                        }
-                    }
-                    Picker(tr("Permission Mode"), selection: $draft.permissionMode) {
-                        Text(tr("Default")).tag("")
-                        ForEach(conn?.info?.permissionModes ?? Format.modeKeys, id: \.self) { m in Text(Format.mode(m)).tag(m) }
-                    }
+                    if let conn { AgentDefaults(conn: conn, project: $draft) }
                 } header: {
                     Text(tr("New sessions"))
                 } footer: {
@@ -161,7 +144,7 @@ struct ProjectEditor: View {
             if !git.isRepo {
                 Text(tr("Not a git repository: branch and worktree are off."))
             } else if draft.worktree {
-                Text(tr("Each session gets .claude/worktrees/<name> on branch claude/<name>, cut from \(draft.branch ?? git.current ?? "HEAD")."))
+                Text(draft.startConfig.provider.worktreeHint(base: draft.branch ?? git.current ?? "HEAD"))
             } else if let b = draft.branch, b != git.current {
                 let dirty = git.dirty == true ? tr("; it has uncommitted changes, so that will fail") : ""
                 Text(tr("Sessions switch the folder to \(b) first\(dirty)."))

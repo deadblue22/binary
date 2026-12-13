@@ -32,6 +32,12 @@ export interface SessionRecord {
   createdAt: string;
   /** True for sessions started from Binary. */
   created?: boolean;
+  agentSource?: string;
+  requiresHandoff?: boolean;
+  /** Native choices before applying Binary's overrides, for restoring Default. */
+  initialModel?: string;
+  initialEffort?: string;
+  updatedAt?: string;
 }
 
 /**

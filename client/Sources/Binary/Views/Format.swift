@@ -121,6 +121,7 @@ enum Format {
 
     static let effortNames: [String: String] = [
         "low": "Low", "medium": "Medium", "high": "High", "xhigh": "XHigh", "max": "Max",
+        "ultra": "Ultra", "persistent": "Persistent",
     ]
 
     static func effort(_ value: String?) -> String {
@@ -153,7 +154,13 @@ enum Format {
     static func modeName(_ value: String) -> String? {
         switch value {
         case "default": return tr("Ask every time")
-        case "acceptEdits": return tr("Accept edits")
+        case "on-request": return tr("Ask for approval")
+        case "auto-review": return tr("Approve for me")
+        case "full-access": return tr("Full access")
+        case "turbo": return "Turbo"
+        case "untrusted": return tr("Strict approval")
+        case "read-only": return tr("Read only")
+        case "accept-edits", "acceptEdits": return tr("Accept edits")
         case "plan": return tr("Plan mode")
         case "auto": return tr("Auto-approve (classifier)")
         case "dontAsk": return tr("Don't ask (deny unless allowed)")
@@ -162,7 +169,13 @@ enum Format {
         }
     }
 
-    static func mode(_ value: String?) -> String {
+    static func unrestricted(_ mode: String) -> Bool {
+        ["bypassPermissions", "full-access", "turbo"].contains(mode)
+    }
+
+    static func mode(_ value: String?, agent: AgentKind? = nil) -> String {
+        if agent == .agy && value == "default" { return tr("Request Review") }
+        if agent == .agy && value == "auto" { return "Auto" }
         guard let value, !value.isEmpty else { return tr("Default") }
         return modeName(value) ?? value
     }
@@ -352,7 +365,7 @@ struct StatusPill: View {
     @Environment(\.theme) private var theme
 
     private var label: String {
-        if let text, state != .idle { return text }
+        if let text, state != .idle || (!live && !background) { return text }
         if state == .external, let h = hold {
             return tr("Working in \(h.shortName)")
         }

@@ -1,7 +1,6 @@
 // Git operations for starting a session on a branch or in a fresh worktree.
-// Worktrees follow the layout Claude Code's own tools use:
-// <repo>/.claude/worktrees/<name> on branch claude/<name>, with
-// .claude/worktrees/ excluded locally (.git/info/exclude).
+// Keep Claude's worktree layout for existing clients. Codex and agy
+// use .binary/worktrees and their own branch prefixes.
 
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -18,10 +17,9 @@ function git(dir: string, args: string[], timeoutMs = 20_000): Promise<string> {
   });
 }
 
-const WORKTREE_BRANCH_PREFIX = 'claude/';
 const BRANCH_LIMIT = 10;
 /** Branches agents make for their own work, left out of the picker. */
-const AGENT_BRANCH = /^(claude|codex)/;
+const AGENT_BRANCH = /^(claude|codex|agy\/)/;
 
 export interface GitInfo {
   isRepo: boolean;
@@ -106,27 +104,28 @@ function checkName(name: string): string {
 }
 
 /**
- * Creates <repo>/.claude/worktrees/<name> on a new branch claude/<name>,
+ * Creates a worktree on a new branch <agent>/<name>,
  * starting from base (default: the folder's HEAD). Returns the folder to run
  * in: the same subfolder of the new worktree that dir was of its repository.
  */
-export async function createWorktree(dir: string, name: string, base?: string): Promise<{ cwd: string; branch: string; path: string }> {
+export async function createWorktree(dir: string, name: string, base?: string, agent: 'claude' | 'codex' | 'agy' = 'claude'): Promise<{ cwd: string; branch: string; path: string }> {
   const info = await gitInfo(dir);
   if (!info.isRepo || !info.root) throw new LocalizedError(T('notGitRepo', { path: dir }));
   checkName(name);
   // Worktrees hang off the main checkout even when dir is itself a worktree.
   const commonDir = resolve(dir, (await git(dir, ['rev-parse', '--git-common-dir'])).trim());
   const mainRoot = dirname(commonDir);
-  const path = join(mainRoot, '.claude', 'worktrees', name);
-  const branch = `${WORKTREE_BRANCH_PREFIX}${name}`;
+  const folder = agent === 'claude' ? '.claude/worktrees/' : '.binary/worktrees/';
+  const path = join(mainRoot, folder, name);
+  const branch = agent + '/' + name;
   if (existsSync(path)) throw new LocalizedError(T('worktreeExists', { path }));
 
   const exclude = join(commonDir, 'info', 'exclude');
   try {
     const current = existsSync(exclude) ? readFileSync(exclude, 'utf8') : '';
-    if (!current.split('\n').some((l) => l.trim() === '.claude/worktrees/')) {
+    if (!current.split('\n').some((l) => l.trim() === folder)) {
       mkdirSync(dirname(exclude), { recursive: true });
-      appendFileSync(exclude, `${current && !current.endsWith('\n') ? '\n' : ''}.claude/worktrees/\n`);
+      appendFileSync(exclude, `${current && !current.endsWith('\n') ? '\n' : ''}${folder}\n`);
     }
   } catch {
     // Not fatal: the worktree still works, it just shows up as untracked.

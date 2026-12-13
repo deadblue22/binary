@@ -63,9 +63,10 @@ function linkedMain(gitFile: string): string | undefined {
  * worktree keeps its subfolder when the main checkout has it too.
  */
 export function mainCheckout(dir: string): string {
-  const marker = `${sep}.claude${sep}worktrees${sep}`;
-  const i = dir.indexOf(marker);
-  if (i > 0) return dir.slice(0, i);
+  for (const folder of ['.claude', '.binary']) {
+    const i = dir.indexOf(sep + folder + sep + 'worktrees' + sep);
+    if (i > 0) return dir.slice(0, i);
+  }
   if (!isDir(dir)) return dir;
   // Up to the repository top: the first folder with a .git entry.
   for (let d = dir; ; ) {

@@ -1,4 +1,9 @@
 {
+ "unknownAgent": "不支持此助手",
+ "agentUnavailable": "{agent} 已停用、不可用或需要登录",
+ "handoffRequired": "请确认原端已停止，或在副本中继续",
+ "agentBusy": "请先等待当前任务结束或中断任务",
+ "unsupportedAttachment": "此助手不支持该附件",
  "starting": "正在启动 claude…",
  "thinking": "思考中…",
  "replying": "回复中…",

@@ -2,6 +2,8 @@
 // updates. Wire-compatible with the original Go server. Human-readable text
 // in responses and events follows the client's Accept-Language (zh or en).
 
+import { AgentSession, checkFiles } from './agent-session.js';
+import { asAgent } from './agents.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { timingSafeEqual } from 'node:crypto';
@@ -122,8 +124,23 @@ export function createHandler(o: ApiOptions): (req: IncomingMessage, res: Server
     return s;
   };
 
-  route('GET', '/api/v1/info', () =>
+  const multi = (req: IncomingMessage) => {
+    if (req.headers['x-binary-agents'] !== '1') return false;
+    m.registry.start();
+    return true;
+  };
+  route('PUT', '/api/v1/agents/{agent}', async ({ req, params }) => {
+    const { enabled } = await readJSON<{ enabled: boolean }>(req);
+    return ok({ agents: await m.configureAgent(params.agent, enabled) });
+  });
+  route('POST', '/api/v1/agents/{agent}/refresh', async ({ params }) => {
+    const a = asAgent(params.agent);
+    if (a !== 'claude') await m.registry.refresh(a, true);
+    return ok({ agents: m.agentInfo() });
+  });
+  route('GET', '/api/v1/info', ({ req }) =>
     ok({
+      ...(multi(req) && { agents: m.agentInfo() }),
       name: o.name,
       githubIssueDetails: true,
       hostname: hostname(),
@@ -161,7 +178,7 @@ export function createHandler(o: ApiOptions): (req: IncomingMessage, res: Server
     }
   });
 
-  route('GET', '/api/v1/sessions', () => ok({ sessions: m.summaries() }));
+  route('GET', '/api/v1/sessions', ({ req }) => ok({ sessions: m.summaries(multi(req)) }));
 
   // Full-text search of what was said in each session (see search.ts).
   route('GET', '/api/v1/search', async ({ url }) => {
@@ -201,12 +218,22 @@ export function createHandler(o: ApiOptions): (req: IncomingMessage, res: Server
 
   route('POST', '/api/v1/sessions/{id}/messages', async ({ req, params }) => {
     const s = sessionOr404(params.id);
-    const body = await readJSON<{ text?: string; images?: unknown }>(req);
+    const body = await readJSON<{ text?: string; images?: unknown; steer?: boolean }>(req);
     const images = checkImages(body.images);
     const text = body.text ?? '';
     if (!text.trim() && !images.length) throw new HttpError(400, T('emptyMessage'));
     const why = s.live ? undefined : m.cannotRun(s.id);
     if (why) throw new HttpError(409, why);
+    if (s instanceof AgentSession) {
+      if (!s.owned) throw new HttpError(409, T('handoffRequired'));
+      checkFiles(s.agent, images);
+      if (body.steer === true) {
+        if (s.state !== 'running') throw new HttpError(409, T('notLive'));
+        await s.steer(text, images);
+        return ok({ ok: true }, 202);
+      }
+      if (s.busy || s.queued.length && s.state !== 'error') return ok({ ok: true, queued: m.enqueue(s.id, text, images) }, 202);
+    }
     // Another program is mid-turn on it, or binaryd is restarting: hold the
     // message until that turn ends or the next binaryd starts.
     if (m.closing || m.busyElsewhere(s.id)) return ok({ ok: true, queued: m.enqueue(s.id, text, images) }, 202);
@@ -350,7 +377,7 @@ export function createHandler(o: ApiOptions): (req: IncomingMessage, res: Server
 
   route('GET', '/api/v1/events', ({ req, res, url, lang }) => {
     const stream = openStream(req, res, url);
-    keepAlive(req, res, stream, m.subscribeGlobal(endOnFailure(stream), lang));
+    keepAlive(req, res, stream, m.subscribeGlobal(endOnFailure(stream), lang, multi(req)));
     return undefined;
   });
 
@@ -359,6 +386,7 @@ export function createHandler(o: ApiOptions): (req: IncomingMessage, res: Server
   // tail caps the snapshot.
   route('GET', '/api/v1/sessions/{id}/events', async ({ req, res, params, url, lang }) => {
     const s = sessionOr404(params.id);
+    if (s instanceof AgentSession) await s.ensureLoaded();
     const since = Number(url.searchParams.get('since')) || 0;
     const gen = url.searchParams.get('gen') ?? '';
     const tail = Number(url.searchParams.get('tail')) || undefined;

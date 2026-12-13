@@ -77,7 +77,7 @@ struct EffortPanel: View {
                         ModelMenuItems(controller: controller, onCustom: onCustomModel)
                     } label: {
                         HStack(spacing: 4) {
-                            Text(Format.modelSetting(summary?.model, last: summary?.lastModel, info: controller.conn.info).text)
+                            Text(Format.modelSetting(summary?.model, last: summary?.lastModel, info: controller.agentInfo).text)
                             Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).opacity(0.7)
                         }
                         .font(theme.font(.caption).weight(.medium))
@@ -95,7 +95,7 @@ struct EffortPanel: View {
                 }
                 .buttonStyle(.icon(size: 24))
                 .disabled(level.isEmpty)
-                .help(tr("Back to Default (Claude Code's own setting)"))
+                .help(tr("Back to Default"))
             }
             EffortSlider(levels: levels, level: level, applied: controller.appliedEffort,
                          onDrag: { controller.previewEffort($0) },
@@ -110,6 +110,12 @@ struct EffortPanel: View {
             .foregroundStyle(theme.c.textFaint)
             .padding(.horizontal, 4)
             .padding(.top, -6)
+            if levels.contains("persistent") {
+                Picker(tr("Effort"), selection: Binding(get: { level }, set: { controller.setEffort($0, after: 0) })) {
+                    Text(tr("Default")).tag("")
+                    ForEach(levels, id: \.self) { Text(Format.effort($0)).tag($0) }
+                }.pickerStyle(.menu)
+            }
             Text(footnote)
                 .font(theme.font(.small))
                 .foregroundStyle(theme.c.textFaint)
@@ -124,6 +130,8 @@ struct EffortPanel: View {
 
     private var footnote: String {
         let level = controller.effort
+        if level == "persistent" { return tr("Keep working on long-running tasks.") }
+        if summary?.agent != nil { return tr("Applies to the next turn.") }
         if summary?.live == true, level == "max" {
             return tr("Restarts the process before the next turn.")
         }

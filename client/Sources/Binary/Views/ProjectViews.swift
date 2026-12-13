@@ -556,7 +556,7 @@ struct ProjectEditor: View {
                 .toggleStyle(.checkbox)
                 .font(theme.font(.callout))
                 .disabled(!isRepo)
-                .help(tr("Start each session in its own worktree under .claude/worktrees"))
+                .help(tr("Start each session in its own worktree"))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
@@ -569,7 +569,7 @@ struct ProjectEditor: View {
             if !git.isRepo {
                 note(tr("Not a git repository: branch and worktree are off."), color: theme.c.textFaint)
             } else if draft.worktree {
-                note(tr("Each session gets .claude/worktrees/<name> on branch claude/<name>, cut from \(draft.branch ?? git.current ?? "HEAD")."), color: theme.c.textFaint)
+                note(draft.startConfig.provider.worktreeHint(base: draft.branch ?? git.current ?? "HEAD"), color: theme.c.textFaint)
             } else if let b = draft.branch, b != git.current {
                 let dirty = git.dirty == true ? tr("; it has uncommitted changes, so that will fail") : ""
                 note(tr("Sessions switch the folder to \(b) first\(dirty)."),
@@ -591,46 +591,8 @@ struct ProjectEditor: View {
             Text(tr("New sessions"))
                 .font(theme.font(.callout).weight(.semibold))
                 .foregroundStyle(theme.c.text)
-            HStack(spacing: 6) {
-                let models = (conn?.info?.models ?? []).filter { $0.value != "default" }
-                Menu {
-                    Picker(tr("Model"), selection: $draft.model) {
-                        Text(tr("Default")).tag("")
-                        ForEach(models) { m in Text(m.displayName).tag(m.value) }
-                        if !draft.model.isEmpty, !models.contains(where: { $0.value == draft.model }) {
-                            Text(draft.model).tag(draft.model)
-                        }
-                    }
-                    .pickerStyle(.inline)
-                } label: {
-                    ControlLabel(icon: "cpu", text: models.first { $0.value == draft.model }?.displayName
-                                 ?? (draft.model.isEmpty ? tr("Default") : draft.model), note: tr("Model"))
-                }
-                .plainMenu()
-                Menu {
-                    Picker("Effort", selection: $draft.effort) {
-                        Text(tr("Default")).tag("")
-                        ForEach(conn?.effortLevels(for: draft.model.isEmpty ? nil : draft.model) ?? [], id: \.self) { l in Text(Format.effort(l)).tag(l) }
-                    }
-                    .pickerStyle(.inline)
-                } label: {
-                    ControlLabel(icon: "gauge.with.dots.needle.50percent",
-                                 text: draft.effort.isEmpty ? tr("Default") : Format.effort(draft.effort), note: "Effort")
-                }
-                .plainMenu()
-                Menu {
-                    Picker(tr("Permission Mode"), selection: $draft.permissionMode) {
-                        Text(tr("Default")).tag("")
-                        ForEach(conn?.info?.permissionModes ?? Format.modeKeys, id: \.self) { m in Text(Format.mode(m)).tag(m) }
-                    }
-                    .pickerStyle(.inline)
-                } label: {
-                    ControlLabel(icon: "lock.shield",
-                                 text: draft.permissionMode.isEmpty ? tr("Default") : Format.mode(draft.permissionMode),
-                                 note: tr("Permissions"))
-                }
-                .plainMenu()
-                Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 8) {
+                if let conn { AgentDefaults(conn: conn, project: $draft) }
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 4)

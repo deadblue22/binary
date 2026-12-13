@@ -8,6 +8,7 @@ struct ComposerView: View {
     /// The draft; on a Mac its text stays in the text view.
     @State private var buffer = ComposerBuffer()
     @State private var sending = false
+    @State private var steer = false
     @State private var paste = PasteCatcher()
     /// An input method is composing text the box hasn't reported yet.
     @State private var composing = false
@@ -45,6 +46,16 @@ struct ComposerView: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: theme.isPrimary ? 10 : 16, style: .continuous)
         VStack(alignment: .leading, spacing: 7) {
+            if summary?.agent != nil && summary?.status == .running {
+                Menu {
+                    Button(tr("Queue for next turn")) { steer = false }
+                    Button(tr("Add to current turn")) { steer = true }
+                } label: {
+                    Label(steer ? tr("Add to current turn") : tr("Queue for next turn"),
+                          systemImage: steer ? "arrow.turn.down.right" : "clock")
+                        .font(theme.font(.caption)).foregroundStyle(theme.c.textMuted)
+                }.plainMenu().onDisappear { steer = false }
+            }
             if let hold {
                 Label(heldHint(hold), systemImage: hold.icon)
                     .font(theme.font(.caption))
@@ -154,7 +165,7 @@ struct ComposerView: View {
             .overlay(shape.strokeBorder(focused ? theme.c.focus.opacity(0.8) : theme.c.border, lineWidth: focused ? 1.5 : 1))
             .contentShape(shape)
             .onTapGesture { focused = true }
-            .slashCommands(buffer: buffer, focused: focused, conn: controller.conn, session: controller.id, mcp: $mcpOpen)
+            .slashCommands(buffer: buffer, focused: focused, conn: summary?.agent == nil ? controller.conn : nil, session: controller.id, mcp: $mcpOpen)
             SessionControls(controller: controller)
                 .padding(.horizontal, 4)
         }
@@ -162,7 +173,7 @@ struct ComposerView: View {
         .padding(.top, 6)
         .padding(.bottom, 10)
         .frame(maxWidth: theme.readingWidth)
-        .stepHUD(hud, levels: controller.effortLevels, info: controller.conn.info, lastModel: summary?.lastModel)
+        .stepHUD(hud, levels: controller.effortLevels, info: controller.agentInfo, lastModel: summary?.lastModel)
         .frame(maxWidth: .infinity)
         .background(theme.c.background)
         // Sending, attaching and the controls below leave the keyboard up.
@@ -230,6 +241,10 @@ struct ComposerView: View {
     }
 
     private var placeholder: String {
+        if let s = summary, s.provider != .claude {
+            if busy { return steer ? tr("Add to current turn") : tr("Queue for next turn") }
+            return tr("Message \(s.provider.name)…")
+        }
         if heldBusy, let h = hold { return tr("Message… sent when \(h.shortName) finishes this turn") }
         if busy { return tr("Claude is working — keep typing, messages queue up…") }
         if let s = summary, !s.live { return tr("Message Claude… (resumes the session)") }
@@ -242,7 +257,7 @@ struct ComposerView: View {
     /// forks and continues in the fork.
     private func submit(fork: Bool) {
         let msg = buffer.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if msg == "/mcp" && images.isEmpty && !fork {
+        if summary?.agent == nil && msg == "/mcp" && images.isEmpty && !fork {
             // Binary runs /mcp itself: the session's MCP servers, above the box.
             buffer.replace(with: "")
             mcpOpen = true
@@ -251,6 +266,8 @@ struct ComposerView: View {
         guard (!msg.isEmpty || !images.isEmpty), !sending else { return }
         sending = true
         let sent = images
+        let steerNow = steer && summary?.status == .running
+        steer = false
         buffer.replace(with: "")
         images = []
         limitNotice = false
@@ -263,7 +280,7 @@ struct ComposerView: View {
                     images = sent
                 }
             } else {
-                switch await controller.send(msg, images: sent.map(\.wire), previews: sent.compactMap(\.thumbnail), fileNames: sent.compactMap(\.name)) {
+                switch await controller.send(msg, images: sent.map(\.wire), previews: sent.compactMap(\.thumbnail), fileNames: sent.compactMap(\.name), steer: steerNow) {
                 case .sent:
                     break
                 case .queued(let id):
@@ -358,7 +375,7 @@ struct SessionControls: View {
     @State private var customModelText = ""
 
     private var summary: SessionSummary? { controller.summary }
-    private var info: ServerInfo? { controller.conn.info }
+    private var info: ServerInfo? { controller.agentInfo }
 
     /// How much the bar shows; it drops detail as the window narrows.
     private enum Density { case full, compact, icons }
@@ -376,7 +393,7 @@ struct SessionControls: View {
             #endif
         }
         .alert(tr("Custom Model"), isPresented: $customModel) {
-            TextField(tr("Model ID or alias, e.g. claude-opus-5-5"), text: $customModelText)
+            TextField(summary?.agent == nil ? tr("Model ID or alias, e.g. claude-opus-5-5") : tr("Model ID"), text: $customModelText)
             Button(tr("Cancel"), role: .cancel) {}
             Button(tr("Use")) { setModel(customModelText.trimmingCharacters(in: .whitespaces)) }
         }
@@ -384,6 +401,13 @@ struct SessionControls: View {
 
     private func bar(_ d: Density) -> some View {
         HStack(spacing: 4) {
+            if let s = summary {
+                AgentIcon(kind: s.provider, size: 15)
+                if d == .full {
+                    Text(s.provider.name).font(theme.font(.caption).weight(.medium)).foregroundStyle(theme.c.textMuted)
+                    Image(systemName: "lock").font(theme.font(.small)).foregroundStyle(theme.c.textFaint)
+                }
+            }
             modeMenu(text: d != .icons)
             Spacer(minLength: 8)
             if let s = summary, s.shownState != .idle || s.live || !s.busyTasks.isEmpty {
@@ -430,7 +454,9 @@ struct SessionControls: View {
                 .padding(.trailing, 4)
             }
             modelMenu(text: d != .icons)
-            EffortButton(controller: controller, showText: d != .icons, onCustomModel: askCustomModel)
+            if !controller.effortLevels.isEmpty {
+                EffortButton(controller: controller, showText: d != .icons, onCustomModel: askCustomModel)
+            }
         }
         .lineLimit(1)
     }
@@ -438,18 +464,18 @@ struct SessionControls: View {
     private func modeMenu(text showText: Bool) -> some View {
         let current = summary?.permissionMode ?? ""
         let modes = info?.permissionModes ?? Format.modeKeys
-        let risky = current == "bypassPermissions"
+        let risky = Format.unrestricted(current)
         return Menu {
             Picker(tr("Permission Mode"), selection: Binding(get: { current }, set: { v in
                 Task { await controller.update(SettingsUpdate(permissionMode: v)) }
             })) {
                 ForEach(modes, id: \.self) { m in
-                    Text(Format.mode(m)).tag(m)
+                    Text(Format.mode(m, agent: summary?.provider)).tag(m)
                 }
             }
             .pickerStyle(.inline)
         } label: {
-            ControlLabel(icon: risky ? "exclamationmark.shield" : "lock.shield", text: Format.mode(current),
+            ControlLabel(icon: risky ? "exclamationmark.shield" : "lock.shield", text: Format.mode(current, agent: summary?.provider),
                          showText: showText, tint: risky ? theme.c.warning : nil)
         }
         .plainMenu()
@@ -484,7 +510,7 @@ struct ModelMenuItems: View {
 
     var body: some View {
         let summary = controller.summary
-        let info = controller.conn.info
+        let info = controller.agentInfo
         let current = summary?.model ?? ""
         let models = (info?.models ?? []).filter { $0.value != "default" }
         Picker(tr("Model"), selection: Binding(get: { current == "default" ? "" : current }, set: { v in
@@ -499,8 +525,10 @@ struct ModelMenuItems: View {
             }
         }
         .pickerStyle(.inline)
-        Divider()
-        Button(tr("Custom…"), action: onCustom)
+        if summary?.provider != .agy {
+            Divider()
+            Button(tr("Custom…"), action: onCustom)
+        }
     }
 }
 

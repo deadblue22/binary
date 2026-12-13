@@ -12,7 +12,7 @@ struct PermissionCard: View {
             switch req.toolName {
             case "AskUserQuestion":
                 QuestionCard(req: req, controller: controller)
-            case "ExitPlanMode":
+            case "ExitPlanMode" where controller.summary?.agent == nil:
                 PlanCard(req: req, controller: controller)
             default:
                 ToolPermissionCard(req: req, controller: controller)
@@ -57,6 +57,14 @@ struct ToolPermissionCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if let s = controller.summary, s.provider != .claude {
+                HStack {
+                    AgentIcon(kind: s.provider)
+                    Text(s.provider.name).fontWeight(.semibold)
+                    Text(controller.conn.displayName).foregroundStyle(theme.c.textMuted)
+                }.font(theme.font(.callout))
+                Text(s.cwd).font(theme.mono(theme.size(.caption))).lineLimit(1).truncationMode(.head)
+            }
             CardHeader(icon: "hand.raised.fill", title: tr("\(req.displayName ?? req.toolName) wants permission"), date: req.createdAt)
             if let t = req.title ?? req.description, !t.isEmpty,
                !(req.input["file_path"]?.string?.hasSuffix("/" + t) ?? false) {
@@ -72,18 +80,22 @@ struct ToolPermissionCard: View {
                 Label(p, systemImage: "folder.badge.minus").font(theme.font(.caption)).foregroundStyle(theme.c.textMuted)
             }
             FieldAndButtons {
-                ThemedField(placeholder: tr("Reason (optional, told to Claude)"), text: $reason)
-                    .frame(maxWidth: 300)
+                if controller.summary?.agent == nil {
+                    ThemedField(placeholder: tr("Reason (optional, told to Claude)"), text: $reason)
+                        .frame(maxWidth: 300)
+                } else {
+                    Text(req.toolName == "Permissions" ? tr("This turn only") : tr("This request only")).font(theme.font(.caption))
+                }
             } buttons: {
                 Button(tr("Deny")) { decide(PermissionDecision(behavior: "deny", message: reason.isEmpty ? nil : reason)) }
                     .buttonStyle(.themed(.secondary))
                 Spacer(minLength: 0)
-                if let suggestions = req.suggestions, !suggestions.isEmpty {
+                if controller.summary?.agent == nil, let suggestions = req.suggestions, !suggestions.isEmpty {
                     Button(tr("Always Allow")) { decide(PermissionDecision(behavior: "allow", remember: true)) }
                         .buttonStyle(.themed(.secondary))
                         .help(Suggestions.describe(suggestions))
                 }
-                Button(tr("Allow")) { decide(PermissionDecision(behavior: "allow")) }
+                Button(controller.summary?.agent == nil ? tr("Allow") : req.toolName == "Permissions" ? tr("Allow for this turn") : tr("Allow once")) { decide(PermissionDecision(behavior: "allow")) }
                     .buttonStyle(.themed(.primary))
                     .keyboardShortcut(.return, modifiers: .command)
                     .help(tr("Allow (⌘↩)"))
@@ -148,7 +160,7 @@ struct QuestionCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            CardHeader(icon: "questionmark.bubble.fill", title: tr("Claude has a question for you"), date: req.createdAt)
+            CardHeader(icon: "questionmark.bubble.fill", title: tr("Question from \(controller.summary?.provider.name ?? "Claude Code")"), date: req.createdAt)
             ForEach(Array(questions.enumerated()), id: \.offset) { qi, q in
                 questionView(qi, q)
             }

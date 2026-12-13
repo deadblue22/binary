@@ -49,7 +49,7 @@ struct ProjectGroup: Identifiable {
     static func folder(of cwd: String) -> String {
         if isScratch(cwd) { return scratchFolder }
         var f = cwd
-        if let r = f.range(of: "/.claude/worktrees/") { f = String(f[..<r.lowerBound]) }
+        if let r = f.range(of: "/.claude/worktrees/") ?? f.range(of: "/.binary/worktrees/") { f = String(f[..<r.lowerBound]) }
         while f.count > 1 && f.hasSuffix("/") { f.removeLast() }
         return f
     }
@@ -219,10 +219,12 @@ enum SidebarBuilder {
     /// `hits`: sessions whose messages match `query` (ContentSearch), by id.
     /// `projects`: the server's saved projects, for grouping by project.
     static func build(_ conn: ServerConnection, org: SessionOrganizer, query: String, projects: SidebarProjects = SidebarProjects(),
-                      mirrors: MirrorIndex = MirrorIndex(), hits: [String: ContentHit] = [:]) -> SidebarSection {
+                      mirrors: MirrorIndex = MirrorIndex(), hits: [String: ContentHit] = [:], agent: AgentKind? = nil, pendingOnly: Bool = false) -> SidebarSection {
         let layout = org.layout(conn.id)
         let hidden = org.showMirrors ? [] : mirrors.hidden(on: conn.id)
-        let all = hidden.isEmpty ? conn.sessions : conn.sessions.filter { !hidden.contains($0.key) }
+        let all = hidden.isEmpty && agent == nil && !pendingOnly ? conn.sessions : conn.sessions.filter {
+            !hidden.contains($0.key) && (agent == nil || $0.value.provider == agent) && (!pendingOnly || $0.value.pending > 0)
+        }
         let extraParents = mirrors.parents[conn.id] ?? [:]
         func parent(_ s: SessionSummary) -> String? { s.parentId ?? extraParents[s.id] }
         let order = sorter(org.sort)
@@ -241,6 +243,10 @@ enum SidebarBuilder {
                 n.hit = hits[$0.id]
                 return n
             }
+            return section
+        }
+        if pendingOnly {
+            section.flat = all.values.sorted(by: order).map(node)
             return section
         }
         if org.filter == .archived {
@@ -388,8 +394,8 @@ enum SidebarBuilder {
     }
 
     static func matches(_ s: SessionSummary, _ q: String) -> Bool {
-        s.title.lowercased().contains(q) || s.cwd.lowercased().contains(q)
-            || (s.preview?.lowercased().contains(q) ?? false) || s.id.hasPrefix(q)
+        s.title.lowercased().contains(q) || s.cwd.lowercased().contains(q) || s.provider.name.lowercased().contains(q)
+            || (s.preview?.lowercased().contains(q) ?? false) || s.id.hasPrefix(q) || s.nativeID.hasPrefix(q)
             || (s.group?.lowercased().contains(q) ?? false)
     }
 

@@ -9,6 +9,8 @@ struct SidebarView: View {
     @Environment(\.theme) private var theme
     /// Drop zones (group rows) currently under a drag, as "group|row" keys.
     @State private var dropHover: Set<String> = []
+    @State private var agentFilter: AgentKind?
+    @State private var pendingOnly = false
     @State private var query = ""
     @State private var content = ContentSearch()
     @FocusState private var searchFocused: Bool
@@ -34,12 +36,15 @@ struct SidebarView: View {
     var body: some View {
         let mirrors = MirrorIndex(store.orderedConnections)
         let sections = store.orderedConnections.map {
-            SidebarBuilder.build($0, org: org, query: query, projects: projects.sidebarProjects(on: $0.id), mirrors: mirrors, hits: content.hits(for: $0.id, query: query))
+            SidebarBuilder.build($0, org: org, query: query, projects: projects.sidebarProjects(on: $0.id), mirrors: mirrors, hits: content.hits(for: $0.id, query: query), agent: agentFilter, pendingOnly: pendingOnly)
         }
         let merged = SidebarBuilder.merge(sections, org: org)
         let order = SidebarBuilder.visibleOrder(sections, merged: merged, org: org, showAll: showAllAgents)
         let sidebar = VStack(spacing: 0) {
             topBar(sections)
+            AgentFilterBar(connections: store.orderedConnections, selected: $agentFilter, pendingOnly: $pendingOnly)
+                .onChange(of: agentFilter) { _, _ in batch.removeAll() }
+                .onChange(of: pendingOnly) { _, _ in batch.removeAll() }
             ScrollViewReader { proxy in
                 ScrollView {
                     // Not lazy: a LazyVStack of these rows could keep placing
@@ -363,6 +368,7 @@ struct SidebarView: View {
         ServerHeader(conn: conn, collapsed: org.isServerCollapsed(conn.id), searching: section.flat != nil && !query.isEmpty,
                      hidden: hiddenMirrors,
                      multipleServers: all.count > 1,
+                     onPending: { query = ""; agentFilter = nil; pendingOnly.toggle() },
                      onToggle: {
                          if NSEvent.modifierFlags.contains(.option) {
                              // As in Finder: ⌥-click folds every other server.
@@ -380,7 +386,7 @@ struct SidebarView: View {
         } else if let flat = section.flat {
             if flat.isEmpty {
                 emptyLine(!query.isEmpty ? tr("No matches")
-                          : tr("No archived sessions"))
+                          : pendingOnly ? tr("No pending approvals") : tr("No archived sessions"))
             }
             ForEach(flat) { n in tree(n, conn: conn) }
         } else {
@@ -635,7 +641,7 @@ struct SidebarView: View {
         // pinned or grouped apart from its parent isn't under that parent.
         let mirrors = MirrorIndex(store.orderedConnections)
         let sections = store.orderedConnections.map {
-            SidebarBuilder.build($0, org: org, query: query, projects: projects.sidebarProjects(on: $0.id), mirrors: mirrors, hits: content.hits(for: $0.id, query: query))
+            SidebarBuilder.build($0, org: org, query: query, projects: projects.sidebarProjects(on: $0.id), mirrors: mirrors, hits: content.hits(for: $0.id, query: query), agent: agentFilter, pendingOnly: pendingOnly)
         }
         let place = SidebarBuilder.place(of: ref.sessionOnly, sections: sections, merged: SidebarBuilder.merge(sections, org: org))
         switch place?.area {
@@ -768,7 +774,7 @@ struct SidebarView: View {
             Divider()
             Button(tr("Rename…")) { ask(.renameSession(n.ref, s.title)) }
             Button(tr("New Child Session")) { nav.newChildSession(of: n.ref) }
-            Button(tr("Copy Session ID")) { copy(s.id) }
+            Button(tr("Copy Session ID")) { copy(s.nativeID) }
             Button(tr("Copy Resume Command")) { copy(s.resumeCommand) }
             Button(tr("Copy Working Directory")) { copy(s.cwd) }
             if conn.isLocal {

@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { mainCheckout } from '../src/recent.js';
 import { createWorktree, gitInfo, switchBranch, worktreeName } from '../src/git.js';
 
 function repo(): string {
@@ -84,4 +85,16 @@ test('switching branches refuses uncommitted changes', async () => {
 test('worktreeName', () => {
   assert.match(worktreeName('Fix the Login Bug, please!'), /^fix-the-login-bug-please-[0-9a-f]{6}$/);
   assert.match(worktreeName('Исправить вход'), /^session-[0-9a-f]{6}$/);
+});
+
+test('Codex and agy worktrees use distinct prefixes and stay grouped with the repository', async () => {
+  const dir = repo();
+  for (const agent of ['codex', 'agy'] as const) {
+    const name = agent + '-trial';
+    const wt = await createWorktree(dir, name, undefined, agent);
+    assert.equal(wt.path, join(dir, '.binary', 'worktrees', name));
+    assert.equal(wt.branch, agent + '/' + name);
+    assert.equal(mainCheckout(wt.cwd), dir);
+  }
+  assert.equal((await gitInfo(dir)).dirty, false);
 });

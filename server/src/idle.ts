@@ -33,7 +33,7 @@ function get(cfg: Config, path: string): Promise<unknown> {
   const tls = Boolean(cfg.data.tlsCert && cfg.data.tlsKey);
   return new Promise((resolve, reject) => {
     const req = (tls ? httpsRequest : httpRequest)(
-      { host: local, port, path, headers: { Authorization: `Bearer ${cfg.data.token}` }, timeout: 10_000, ...(tls && { rejectUnauthorized: false }) },
+      { host: local, port, path, headers: { 'X-Binary-Agents': '1', Authorization: `Bearer ${cfg.data.token}` }, timeout: 10_000, ...(tls && { rejectUnauthorized: false }) },
       (res) => {
         let body = '';
         res.setEncoding('utf8');

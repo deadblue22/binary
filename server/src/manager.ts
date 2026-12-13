@@ -2,6 +2,8 @@
 // ones are running elsewhere through Claude Code's session records, owns the runtime
 // Session objects and fans out list changes.
 
+import { AgentRegistry, asAgent, backend, type Agent, type AgentInfo } from './agents.js';
+import { AgentSession, checkFiles } from './agent-session.js';
 import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -75,6 +77,7 @@ export interface LayoutUpdate {
 }
 
 export interface CreateRequest {
+  agent?: Agent;
   cwd: string;
   prompt?: string;
   model?: string;
@@ -94,6 +97,10 @@ export interface CreateRequest {
 }
 
 export interface Summary {
+  agent?: Agent;
+  agentSource?: string;
+  requiresHandoff?: boolean;
+  agentOptions?: Partial<AgentInfo>;
   id: string;
   title: Msg;
   cwd: string;
@@ -396,6 +403,9 @@ export class Manager implements SessionHost, SessionToolHost {
   /** Sessions a client took over from the program running them (see takeover). */
   private takenOver = new Set<string>();
   private global = new Set<Subscriber>();
+  private multi = new Set<Subscriber>();
+  readonly registry: AgentRegistry;
+  private refreshAgentsList = false;
   private dirty = new Set<string>();
   private timers: NodeJS.Timeout[] = [];
   private listing = false;
@@ -417,9 +427,33 @@ export class Manager implements SessionHost, SessionToolHost {
     readonly opts: ManagerOptions,
   ) {
     this.logFn = opts.log ?? ((m) => console.log(`${new Date().toISOString()} ${m}`));
+    this.registry = new AgentRegistry(cfg, opts.env, () => {
+      this.refreshAgentsList = true;
+      this.broadcastGlobal(event('agents', { agents: this.agentInfo() }), true);
+    }, id => this.markDirty(id));
     this.desktop = new DesktopLinks(opts.desktopDir);
     this.tempDirs = opts.tempDirs ?? tempRoots();
     this.probe = new CommandProbe((cwd) => this.probeOptions(cwd), this.logFn);
+  }
+
+  agentInfo() {
+    return [
+      { id: 'claude', status: this.registry.enabled('claude') ? 'ready' : 'disabled', version: this.opts.claudeVersion,
+        models: this.models(), effortLevels: EFFORT_LEVELS, permissionModes: this.permissionModes(), canFork: true },
+      this.registry.info.codex, this.registry.info.agy,
+    ];
+  }
+
+  async configureAgent(value: string, enabled: boolean) {
+    const a = asAgent(value);
+    if (typeof enabled !== 'boolean') throw new HttpError(400, T('unknownAgent'));
+    const sessions = [...this.sessions.values()].filter(s => (backend(s.id) ?? 'claude') === a);
+    if (!enabled && sessions.some(s => s.queued.length || s.busyTasks || s.pendingCount || ['running','starting','waiting'].includes(s.state))) {
+      throw new HttpError(409, T('agentBusy'));
+    }
+    this.registry.configure(a, enabled);
+    if (!enabled) await Promise.all(sessions.map(s => s.stop()));
+    return this.agentInfo();
   }
 
   log(msg: string): void {
@@ -459,6 +493,7 @@ export class Manager implements SessionHost, SessionToolHost {
   async commands(id: string | undefined, cwd: string | undefined): Promise<Command[]> {
     const s = id ? this.session(id) : undefined;
     if (id && !s) throw new HttpError(404, T('sessionNotFound'));
+    if (s instanceof AgentSession) return [];
     const dir = (id && this.cwdFor(id)) || s?.cwd || (cwd && expandPath(cwd)) || homedir();
     const list = s?.slashCommands ?? (await this.probe.read(dir));
     const out = toCommands(list, this.terminalCommands);
@@ -476,7 +511,7 @@ export class Manager implements SessionHost, SessionToolHost {
   async mcpServers(id: string): Promise<{ live: boolean; servers: McpServer[] }> {
     const s = this.session(id);
     if (!s) throw new HttpError(404, T('sessionNotFound'));
-    if (!s.live) return { live: false, servers: [] };
+    if (s instanceof AgentSession || !s.live) return { live: false, servers: [] };
     const list = await s.mcpStatus();
     const servers = list
       .filter((m) => m.name !== SESSION_TOOL_SERVER)
@@ -561,7 +596,7 @@ export class Manager implements SessionHost, SessionToolHost {
         await this.applyStoredTag(info);
       }
       for (const id of removed) this.markDirty(id);
-      this.store.pruneSeen((id) => next.has(id) || this.store.get(id) !== undefined);
+      this.store.pruneSeen((id) => !!backend(id) || next.has(id) || this.store.get(id) !== undefined);
       // Counting subagents reads one directory per session; don't hold the list on it.
       if (changed.length) this.countQueue.push(...changed);
       void this.drainCounts();
@@ -756,6 +791,16 @@ export class Manager implements SessionHost, SessionToolHost {
   takeover(id: string): TakeoverResult {
     const s = this.session(id);
     if (!s) throw new HttpError(404, T('sessionNotFound'));
+    if (s instanceof AgentSession) {
+      const why = this.cannotRun(id);
+      if (why) throw new HttpError(409, why);
+      s.owned = true;
+      // Imported sessions need fresh confirmation after each daemon restart.
+      if (this.store.get(id)?.created) this.store.update(id, r => { delete r.requiresHandoff; });
+      this.markDirty(id);
+      void this.drainQueues();
+      return {};
+    }
     const agent = this.agents.get(id);
     const ours = s.live || Date.now() - s.lastExit < 10_000;
     if (!agent || ours) return {};
@@ -859,6 +904,17 @@ export class Manager implements SessionHost, SessionToolHost {
     try {
       for (const s of this.sessions.values()) {
         if (!s.queued.length || this.busyElsewhere(s.id)) continue;
+        if (s instanceof AgentSession) {
+          if (s.busy || s.state === 'error' || !s.owned || !this.registry.enabled(s.agent)) continue;
+          const item = s.queued.shift()!;
+          this.markDirty(s.id);
+          void s.send(item.text, item.images).catch(err => {
+            s.queued.unshift(item);
+            this.markDirty(s.id);
+            this.log(String(err));
+          });
+          continue;
+        }
         for (const item of s.queued.splice(0)) {
           this.markDirty(s.id);
           await s.send(item.text, item.images).catch((err) => this.log(`session ${s.id}: sending a queued message failed: ${(err as Error).message}`));
@@ -870,6 +926,10 @@ export class Manager implements SessionHost, SessionToolHost {
   }
 
   onTurnEnd(s: Session): void {
+    if (s instanceof AgentSession) {
+      if (s.queued.length) setImmediate(() => void this.drainQueues());
+      return;
+    }
     if (s.context) this.store.update(s.id, (r) => (r.context = s.context));
     // Plan usage moves with every turn; re-read it now and then.
     if (!this.usage || Date.now() - Date.parse(this.usage.at) > 120_000) void this.planUsage(true);
@@ -977,7 +1037,7 @@ export class Manager implements SessionHost, SessionToolHost {
     for (const s of this.sessions.values()) {
       // Background work (a dev server, a monitor, a subagent) keeps it open.
       if (s.live && s.state === 'idle' && s.pendingCount === 0 && s.busyTasks === 0 && Date.now() - s.lastActive > minutes * 60_000) {
-        this.log(`session ${s.id} idle for ${minutes}m, stopping claude`);
+        this.log(`session ${s.id} idle for ${minutes}m, stopping agent`);
         void s.stop();
       }
     }
@@ -992,6 +1052,7 @@ export class Manager implements SessionHost, SessionToolHost {
   async shutdown(graceMs = 0): Promise<void> {
     this.closing = true;
     for (const t of this.timers) clearInterval(t);
+    this.registry.close();
     this.lister.close();
     this.searcher.close();
     const turning = () => [...this.sessions.values()].filter((s) => s.live && (s.state === 'running' || s.state === 'starting'));
@@ -1010,7 +1071,7 @@ export class Manager implements SessionHost, SessionToolHost {
     } catch (err) {
       this.log(`could not record sessions to resume: ${(err as Error).message}`);
     }
-    await Promise.all([...this.sessions.values()].filter((s) => s.live).map((s) => s.stop()));
+    await Promise.all([...this.sessions.values()].filter((s) => s.live || s instanceof AgentSession).map((s) => s.stop()));
     for (const sub of this.global) sub.close();
     this.store.flush();
   }
@@ -1033,6 +1094,17 @@ export class Manager implements SessionHost, SessionToolHost {
       const queued = Array.isArray(r.queued) ? r.queued : [];
       const tasks = Array.isArray(r.tasks) ? r.tasks : [];
       const items = queued.filter((q) => q && typeof q.text === 'string').map((q) => ({ ...q, images: Array.isArray(q.images) ? q.images : [] }));
+      // A native turn may already have had side effects. Never synthesize a
+      // new prompt on restart, and wait for explicit handoff after a cut.
+      if (s instanceof AgentSession) {
+        if (r.turn) {
+          s.owned = false;
+          this.store.update(s.id, record => { record.requiresHandoff = true; });
+        }
+        s.queued.push(...items);
+        this.markDirty(s.id);
+        continue;
+      }
       if (r.turn || tasks.length) {
         items.unshift({ id: randomUUID(), text: resumeNote({ ...r, tasks }, prev.stoppedAt), images: [], at: new Date().toISOString() });
       }
@@ -1051,8 +1123,9 @@ export class Manager implements SessionHost, SessionToolHost {
     if (s) return s;
     const info = this.infos.get(id);
     const rec = this.store.get(id);
-    if (!info && !rec) return undefined;
-    s = new Session(id, this);
+    const a = backend(id);
+    if (!info && !rec && !this.registry.threads.has(id)) return undefined;
+    s = a ? new AgentSession(id, this, a, this.registry, this.store) : new Session(id, this);
     s.cwd = this.cwdFor(id);
     this.sessions.set(id, s);
     return s;
@@ -1142,6 +1215,7 @@ export class Manager implements SessionHost, SessionToolHost {
   cwdFor(id: string): string {
     const rec = this.store.get(id);
     if (rec?.cwd) return rec.cwd;
+    if (backend(id)) return this.registry.threads.get(id)?.cwd || '';
     const held = this.agents.get(id)?.cwd;
     if (held && this.dirExists(held)) return held;
     const desk = this.desktop.cwdOf(id);
@@ -1156,6 +1230,8 @@ export class Manager implements SessionHost, SessionToolHost {
    */
   modeFor(id: string): string {
     const rec = this.store.get(id);
+    const a = backend(id);
+    if (a) return rec?.permissionMode || (a === 'codex' ? 'on-request' : 'default');
     const desk = this.desktop.modeOf(id);
     const deskOk = desk && PERMISSION_MODES.includes(desk) ? desk : undefined;
     let mode = rec?.permissionMode && (!deskOk || rec.desktopModeAtChoice === deskOk) ? rec.permissionMode : deskOk || rec?.permissionMode || this.defaultMode;
@@ -1165,6 +1241,8 @@ export class Manager implements SessionHost, SessionToolHost {
 
   /** Why a session cannot run on this machine, if it cannot. */
   cannotRun(id: string, cwd = this.cwdFor(id) || this.sessions.get(id)?.cwd || ''): Text | undefined {
+    const agent = backend(id) ?? 'claude';
+    if (!this.registry.enabled(agent)) return T('agentUnavailable', { agent });
     const host = this.desktop.sshHostOf(id);
     if (host) return T('sshSession', { host });
     if (!cwd) return T('cwdUnknown');
@@ -1199,13 +1277,18 @@ export class Manager implements SessionHost, SessionToolHost {
   }
 
   private flushDirty(): void {
+    const refresh = this.refreshAgentsList || this.dirty.size > 50;
+    if (refresh && this.multi.size) this.broadcastGlobal(event('sessions', { sessions: this.summaries() }), true);
+    this.refreshAgentsList = false;
     if (!this.dirty.size) return;
     const ids = [...this.dirty];
     this.dirty.clear();
     for (const id of ids) {
+      if (refresh && backend(id) && !this.sessions.get(id)?.subs.size) continue;
       const sum = this.summary(id);
       const ev = sum ? event('session', { session: sum }) : event('removed', { id });
-      this.broadcastGlobal(ev);
+      if (!backend(id)) this.broadcastGlobal(ev);
+      else if (!refresh) this.broadcastGlobal(ev, true);
       if (sum) this.sessions.get(id)?.broadcast(ev);
     }
   }
@@ -1218,10 +1301,12 @@ export class Manager implements SessionHost, SessionToolHost {
     const info = this.infos.get(id);
     const rec = this.store.get(id);
     const s = this.sessions.get(id);
-    if (!info && !rec) return undefined;
+    const a = backend(id);
+    const thread = this.registry.threads.get(id);
+    if (!info && !rec && !thread) return undefined;
 
     const cwd = this.cwdFor(id) || s?.cwd || '';
-    const created = info?.createdAt ?? (rec?.createdAt ? Date.parse(rec.createdAt) : 0);
+    const created = thread?.createdAt ?? info?.createdAt ?? (rec?.createdAt ? Date.parse(rec.createdAt) : 0);
     const lastMsg = this.messageAt.get(id)?.at;
     let updated = Math.max(lastMsg || info?.lastModified || 0, created || 0, s?.listedActive ?? 0);
     // Once kept in the store the title is fixed; a changing info.summary (an
@@ -1250,6 +1335,17 @@ export class Manager implements SessionHost, SessionToolHost {
       messages: 0,
       managed: rec !== undefined,
     };
+    if (a) {
+      sum.agent = a;
+      sum.agentSource = rec?.agentSource || thread?.source || a;
+      if (thread?.title && !rec?.title) sum.title = thread.title;
+      if (thread?.model && rec?.model === undefined) sum.model = thread.model;
+      if (thread?.effort && rec?.effort === undefined) sum.effort = thread.effort;
+      if (thread?.branch) sum.gitBranch = thread.branch;
+      sum.requiresHandoff = !(s instanceof AgentSession ? s.owned : rec?.created && !rec.requiresHandoff);
+      if (s instanceof AgentSession) sum.agentOptions = s.options;
+      updated = Math.max(updated, thread?.updatedAt || 0, rec?.updatedAt ? Date.parse(rec.updatedAt) : 0);
+    }
     if (info?.gitBranch || rec?.branch) sum.gitBranch = info?.gitBranch || rec?.branch;
     if (rec?.worktree) sum.worktree = rec.worktree;
     const sshHost = this.desktop.sshHostOf(id);
@@ -1267,7 +1363,7 @@ export class Manager implements SessionHost, SessionToolHost {
     if (applied) sum.appliedEffort = applied;
     if (tag) sum.tag = tag;
     const parentId = rec?.parentId || this.desktop.parentOf(id);
-    if (parentId && (this.infos.has(parentId) || this.store.get(parentId))) sum.parentId = parentId;
+    if (parentId && (this.infos.has(parentId) || this.store.get(parentId) || this.registry.threads.has(parentId))) sum.parentId = parentId;
     const subagents = this.subagentCounts.get(id);
     if (subagents) sum.subagentCount = subagents;
 
@@ -1289,6 +1385,8 @@ export class Manager implements SessionHost, SessionToolHost {
       sum.pending = s.pendingCount;
       sum.messages = s.messageCount;
     }
+    // Handoff controls write access. An imported thread alone says nothing
+    // about whether another process has an active turn.
     if (!sum.preview && info?.firstPrompt) sum.preview = preview(info.firstPrompt, 140);
 
     // Held by a claude process in the desktop app, a terminal, tmux or an IDE, not ours.
@@ -1327,32 +1425,48 @@ export class Manager implements SessionHost, SessionToolHost {
     return found.filter((r) => this.infos.has(r.id) || this.sessions.has(r.id));
   }
 
-  summaries(): Summary[] {
+  summaries(multi = true): Summary[] {
     const ids = new Set([...this.infos.keys(), ...this.store.all().map((r) => r.id)]);
+    if (multi) for (const id of this.registry.threads.keys()) ids.add(id);
     const out: Summary[] = [];
     for (const id of ids) {
+      if (!multi && backend(id)) continue;
       const s = this.summary(id);
       if (s) out.push(s);
     }
     return out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
-  subscribeGlobal(sink: Sink, lang: Lang = DEFAULT_LANG): Subscriber {
-    const sub: Subscriber = new Subscriber(sink, () => this.global.delete(sub), lang);
-    sub.send(event('sessions', { sessions: this.summaries() }));
+  subscribeGlobal(sink: Sink, lang: Lang = DEFAULT_LANG, multi = false): Subscriber {
+    const sub: Subscriber = new Subscriber(sink, () => { this.global.delete(sub); this.multi.delete(sub); }, lang);
+    sub.send(event('sessions', { sessions: this.summaries(multi) }));
+    if (multi) {
+      this.registry.start();
+      sub.send(event('agents', { agents: this.agentInfo() }));
+      if (!sub.closed) this.multi.add(sub);
+    }
     sub.send(event('layout', { layout: this.store.layout() }));
     sub.send(event('models', { models: this.models() }));
     if (!sub.closed) this.global.add(sub);
     return sub;
   }
 
-  private broadcastGlobal(ev: Event): void {
-    for (const sub of [...this.global]) sub.send(ev);
+  private broadcastGlobal(ev: Event, multiOnly = false): void {
+    for (const sub of [...(multiOnly ? this.multi : this.global)]) sub.send(ev);
   }
 
   // ------------------------------------------------------------ mutations
 
-  private validate(effort?: string, mode?: string): void {
+  private validate(effort?: string, mode?: string, a: Agent = 'claude', s?: AgentSession, model?: string): void {
+    if (a !== 'claude') {
+      const desc = this.registry.info[a];
+      const target = model ?? (s ? this.store.get(s.id)?.model || s.lastModel : undefined);
+      const levels = desc.models.find(m => m.value === target)?.supportedEffortLevels ?? s?.options?.effortLevels ?? desc.effortLevels;
+      const modes = s?.options?.permissionModes ?? desc.permissionModes;
+      if (effort && !levels.includes(effort)) throw new HttpError(400, T('unknownEffort', { value: effort }));
+      if (mode && !modes.includes(mode)) throw new HttpError(400, T('modeNotAllowed', { value: mode }));
+      return;
+    }
     if (effort && !EFFORT_LEVELS.includes(effort)) throw new HttpError(400, T('unknownEffort', { value: effort }));
     if (mode && !this.permissionModes().includes(mode)) throw new HttpError(400, T('modeNotAllowed', { value: mode }));
   }
@@ -1362,17 +1476,22 @@ export class Manager implements SessionHost, SessionToolHost {
     if (!isDir(given)) throw new HttpError(400, T('dirMissing', { path: given }));
     // Claude Code records (and names project folders after) the resolved path.
     let cwd = realpathSync(given);
-    this.validate(req.effort, req.permissionMode);
+    const a = asAgent(req.agent);
+    if (!this.registry.enabled(a)) throw new HttpError(409, T('agentUnavailable', { agent: a }));
+    if (a !== 'claude') await this.registry.ready(a);
+    this.validate(req.effort, req.permissionMode, a, undefined, req.model);
+    if (req.parentId && (backend(req.parentId) ?? 'claude') !== a) throw new HttpError(400, T('unknownAgent'));
     if (req.parentId && !this.summary(req.parentId)) throw new HttpError(400, T('parentNotFound', { id: req.parentId }));
     const images = checkImages(req.images);
     const env = checkEnv(req.env);
+    if (a !== 'claude') checkFiles(a, images);
 
     // Git setup last, once everything else is known to be valid.
     let branch = req.branch?.trim() || undefined;
     let worktree: string | undefined;
     if (req.worktree) {
       const name = typeof req.worktree === 'string' && req.worktree.trim() ? req.worktree.trim() : worktreeName(req.title || req.prompt || basename(cwd));
-      const wt = await createWorktree(cwd, name, branch);
+      const wt = await createWorktree(cwd, name, branch, a);
       cwd = wt.cwd;
       branch = wt.branch;
       worktree = wt.path;
@@ -1381,10 +1500,15 @@ export class Manager implements SessionHost, SessionToolHost {
       await switchBranch(cwd, branch);
     }
 
-    const id = randomUUID();
+    const created = a === 'claude' ? undefined : await AgentSession.create(this.registry, a, cwd, env, req);
+    const id = created?.id ?? randomUUID();
     this.store.update(id, (r) => {
       r.cwd = cwd;
       r.created = true;
+      if (created) {
+        r.agentSource = 'Binary';
+        r.title = titleFromPrompt(req.prompt || '');
+      }
       if (req.title?.trim()) r.title = req.title.trim();
       if (req.model) r.model = req.model;
       if (req.effort) r.effort = req.effort;
@@ -1396,10 +1520,13 @@ export class Manager implements SessionHost, SessionToolHost {
       if (worktree) r.worktree = worktree;
     });
     const s = this.session(id)!;
+    if (created && s instanceof AgentSession) s.bind(created.rpc, created.result);
     s.loaded = true; // nothing stored yet
     if (req.prompt?.trim() || images.length) {
-      s.state = 'starting';
-      s.activity = T('starting');
+      if (!created) {
+        s.state = 'starting';
+        s.activity = T('starting');
+      }
       s.send(req.prompt ?? '', images).catch((err) => this.log(`session ${id}: ${(err as Error).message}`));
     }
     this.markDirty(id);
@@ -1419,6 +1546,31 @@ export class Manager implements SessionHost, SessionToolHost {
     const images = checkImages(req.images);
     const src = this.store.get(id);
     const info = this.infos.get(id);
+    if (s instanceof AgentSession) {
+      if (s.busy) throw new HttpError(409, T('agentBusy'));
+      await this.registry.ready(s.agent);
+      if (!this.registry.info[s.agent].canFork) throw new HttpError(409, T('agentUnavailable', { agent: s.agent }));
+      checkFiles(s.agent, images);
+      const { id: newId, rpc } = await AgentSession.create(this.registry, s.agent, s.cwd, src?.env, src ?? {}, s.native);
+      rpc.close();
+      const summary = this.summary(id)!;
+      this.store.update(newId, r => {
+        r.created = true;
+        r.agentSource = 'Binary';
+        r.cwd = s.cwd;
+        r.title = req.title?.trim() || (typeof summary.title === 'string' ? summary.title : '');
+        r.parentId = id;
+        r.model = summary.model;
+        r.effort = summary.effort;
+        r.permissionMode = summary.permissionMode;
+        r.env = src?.env;
+        r.tag = src?.tag;
+      });
+      this.markDirty(newId);
+      const copy = this.session(newId)!;
+      if (req.text?.trim() || images.length) await copy.send(req.text ?? '', images);
+      return this.summary(newId)!;
+    }
     let forked: string;
     try {
       forked = (await forkSession(id, req.title?.trim() ? { title: req.title.trim() } : {})).sessionId;
@@ -1452,6 +1604,28 @@ export class Manager implements SessionHost, SessionToolHost {
   async update(id: string, u: SettingsUpdate): Promise<{ session: Summary; warnings: Msg[] }> {
     const s = this.session(id);
     if (!s) throw new HttpError(404, T('sessionNotFound'));
+    if (s instanceof AgentSession) {
+      const configure = u.model !== undefined || u.effort !== undefined || u.permissionMode !== undefined;
+      if (u.permissionMode !== undefined && s.busy && (u.permissionMode === 'turbo' || this.modeFor(id) === 'turbo' ||
+          u.permissionMode === 'full-access' || this.modeFor(id) === 'full-access')) throw new HttpError(409, T('agentBusy'));
+      if (configure && !s.owned) throw new HttpError(409, T('handoffRequired'));
+      this.validate(u.effort, u.permissionMode, s.agent, s, u.model);
+      if (u.title?.trim() && s.owned) await s.rename(u.title.trim());
+      this.store.update(id, r => {
+        if (!r.cwd) r.cwd = s.cwd;
+        if (u.title?.trim()) r.title = u.title.trim();
+        if (u.tag !== undefined) r.tag = u.tag.trim() || undefined;
+        if (u.model !== undefined) {
+          r.model = u.model;
+          const levels = this.registry.info[s.agent].models.find(m => m.value === u.model)?.supportedEffortLevels;
+          if (r.effort && levels && !levels.includes(r.effort)) r.effort = '';
+        }
+        if (u.effort !== undefined) r.effort = u.effort;
+        if (u.permissionMode !== undefined) r.permissionMode = u.permissionMode || undefined;
+      });
+      this.markDirty(id);
+      return { session: this.summary(id)!, warnings: [] };
+    }
     this.validate(u.effort, u.permissionMode);
     const info = this.infos.get(id);
     this.store.update(id, (r) => {
@@ -1510,6 +1684,7 @@ export class Manager implements SessionHost, SessionToolHost {
   async subagents(id: string): Promise<SubagentInfo[]> {
     const s = this.session(id);
     if (!s) throw new HttpError(404, T('sessionNotFound'));
+    if (s instanceof AgentSession) return [];
     const ids = await listSubagents(id).catch(() => [] as string[]);
     const metas = ids.length ? subagentMetas(id, this.cwdFor(id) || s.cwd) : new Map<string, SubagentMeta>();
     // Only a claude process on the session (ours or another program's) runs its subagents.
@@ -1544,6 +1719,7 @@ export class Manager implements SessionHost, SessionToolHost {
   async subagentEntries(id: string, agentId: string): Promise<Entry[]> {
     const s = this.session(id);
     if (!s) throw new HttpError(404, T('sessionNotFound'));
+    if (s instanceof AgentSession) return [];
     const msgs = (await getSubagentMessages(id, agentId)) as unknown as RawMessage[];
     return toEntries(msgs, { subagent: true }).map((e, i) => ({ ...e, seq: i + 1 }));
   }
@@ -1564,6 +1740,9 @@ export class Manager implements SessionHost, SessionToolHost {
     }
     for (const i of this.infos.values()) {
       if (i.cwd && !archived.has(i.sessionId)) items.push({ cwd: i.cwd, at: i.lastModified });
+    }
+    for (const [id, t] of this.registry.threads) {
+      if (t.cwd && !archived.has(id)) items.push({ cwd: t.cwd, at: t.updatedAt });
     }
     items.sort((a, b) => b.at - a.at);
     const seen = new Set<string>();

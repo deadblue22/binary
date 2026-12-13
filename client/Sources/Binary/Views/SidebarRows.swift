@@ -8,6 +8,7 @@ struct ServerHeader: View {
     /// Mirror copies hidden on this server; left out of the counts.
     var hidden: Set<String> = []
     var multipleServers = false
+    var onPending: () -> Void = {}
     var onToggle: () -> Void = {}
     var onCollapseOthers: () -> Void = {}
     var onExpandAll: () -> Void = {}
@@ -54,7 +55,9 @@ struct ServerHeader: View {
             }
             Spacer(minLength: 4)
             if conn.pendingCount > 0 {
-                Chip(text: tr("\(conn.pendingCount) pending"), icon: "hand.raised.fill", tint: theme.c.warning)
+                Button(action: onPending) {
+                    Chip(text: tr("\(conn.pendingCount) pending"), icon: "hand.raised.fill", tint: theme.c.warning)
+                }.buttonStyle(.plain)
             }
             Menu {
                 menuItems
@@ -163,18 +166,19 @@ struct GroupHeader<MenuContent: View>: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Chevron(expanded: !collapsed)
-                .frame(width: 14)
+            Image(systemName: "folder")
+                .foregroundStyle(theme.c.textMuted).frame(width: 18)
             Text(name)
                 .font(theme.font(.callout).weight(.semibold))
                 .foregroundStyle(theme.c.text)
                 .lineLimit(1)
+            CountBadge(count: count)
             Spacer(minLength: 4)
             if let onNew {
                 AddButton(action: onNew, rowHover: hover)
                     .help(tr("New Session in \(name)"))
             }
-            CountBadge(count: count)
+            Chevron(expanded: !collapsed).frame(width: 14)
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
@@ -238,12 +242,13 @@ struct ProjectHeader<MenuContent: View>: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Chevron(expanded: !collapsed)
-                .frame(width: 14)
+            Image(systemName: "folder")
+                .foregroundStyle(theme.c.textMuted).frame(width: 18)
             Text(name)
                 .font(theme.font(.callout).weight(.semibold))
                 .foregroundStyle(theme.c.text)
                 .lineLimit(1)
+            CountBadge(count: count)
             Spacer(minLength: 4)
             // Only on hover, and muted: where a section sits already says
             // whether it's starred, and a star on every header is noise.
@@ -271,7 +276,7 @@ struct ProjectHeader<MenuContent: View>: View {
                 .foregroundStyle(theme.c.running)
                 .help(tr("\(busy) running"))
             }
-            CountBadge(count: count)
+            Chevron(expanded: !collapsed).frame(width: 14)
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
@@ -293,7 +298,7 @@ struct ProjectHeader<MenuContent: View>: View {
 /// Geometry shared by rows so nested rows line up under their parent.
 enum TreeMetrics {
     /// A top-level row's title starts here (padding + chevron + dot).
-    static let titleX: CGFloat = 42
+    static let titleX: CGFloat = 46
     /// Each level indents the title this much, like Claude desktop's sidebar.
     static let step: CGFloat = 24
     /// x of the connector line for rows at `depth` (1 = child of a top-level
@@ -369,9 +374,7 @@ struct SessionRow: View {
                 Color.clear.frame(width: TreeMetrics.contentX(position.depth) - 6, height: 1)
             }
             disclosure
-            if !nested {
-                StatusDot(state: s.shownState, live: s.live, background: s.hasBackgroundWork)
-            }
+            if !nested { AgentIcon(kind: s.provider).frame(width: 18) }
             if let status = titleStatus {
                 StatusChip(status: status, lit: lit)
             }
@@ -407,24 +410,29 @@ struct SessionRow: View {
                     .overlay(Capsule().strokeBorder(lit ? theme.c.selectionText.opacity(0.35) : theme.c.border))
                     .fixedSize()
             }
+            if unseen && pending > 0 { UnseenDot(lit: lit) }
+            Group {
+                if pending > 0 {
+                    CountBadge(count: pending, tint: theme.c.warning)
+                } else if unseen {
+                    UnseenDot(lit: lit)
+                } else if s.requiresHandoff == true && !viewOnly {
+                    HandoffIcon(session: s)
+                        .foregroundStyle(lit ? theme.c.selectionText.opacity(0.72) : theme.c.textMuted)
+                } else if s.shownState != .idle || s.live || s.hasBackgroundWork {
+                    StatusDot(state: s.shownState, live: s.live, background: s.hasBackgroundWork)
+                } else {
+                    Color.clear.frame(height: 1)
+                }
+            }
+            .frame(width: 18)
+            .help(s.statusText)
             Text(Format.relative(s.updatedAt, short: true))
-                .font(theme.font(.rowMeta))
-                .foregroundStyle(lit ? theme.c.selectionText.opacity(0.72) : (nested ? theme.c.textFaint : theme.c.textMuted))
-                .fixedSize()
-            if unseen {
-                UnseenDot(lit: lit)
-            }
-            if pending > 0 {
-                CountBadge(count: pending, tint: theme.c.warning)
-            } else if nested {
-                // Nested rows: a small, quiet dot at the end.
-                Circle().fill(nestedDotColor)
-                    .frame(width: 6, height: 6)
-                    .padding(.trailing, 2)
-                    .help(s.shownState != .idle ? s.statusText
-                          : s.hasBackgroundWork ? tr("Idle · background tasks running")
-                          : s.live ? tr("Idle · process running") : s.statusText)
-            }
+                .font(theme.font(.rowMeta).monospacedDigit())
+                .foregroundStyle(lit ? theme.c.selectionText.opacity(0.72) : theme.c.textMuted)
+                .lineLimit(1).minimumScaleFactor(0.72)
+                .frame(width: theme.size(.rowMeta) * 4, alignment: .trailing)
+                .layoutPriority(2)
         }
         .padding(.vertical, nested ? 4 : 6)
         .padding(.trailing, 8)
@@ -463,18 +471,6 @@ struct SessionRow: View {
         TreeLines(position: position, color: lit ? theme.c.selectionText.opacity(0.45) : theme.c.borderStrong)
     }
 
-    private var nestedDotColor: Color {
-        switch s.shownState {
-        case .running, .starting: return theme.c.running.opacity(0.8)
-        case .waiting: return theme.c.warning
-        case .error: return theme.c.danger.opacity(0.8)
-        case .external: return theme.c.external.opacity(0.85)
-        default:
-            if s.hasBackgroundWork { return theme.c.success.opacity(0.85) }
-            return lit ? theme.c.selectionText.opacity(0.6) : theme.c.textFaint.opacity(s.live ? 0.9 : 0.55)
-        }
-    }
-
     private var background: Color {
         if selected { return theme.c.selection }
         if batched { return theme.c.selection.opacity(0.6) }
@@ -484,12 +480,16 @@ struct SessionRow: View {
 
     /// Details that no longer take a line in the row.
     private var tooltip: String {
-        var lines = [s.title, Format.path(s.cwd, cwd: nil)]
+        var lines = [s.title, s.provider.name, Format.path(s.cwd, cwd: nil)]
         if viewOnly {
             lines.append(s.sshHost.map { tr("View only · SSH on \($0)") } ?? tr("View only · folder no longer exists"))
         }
         if let held = s.holdText { lines.append(held) }
-        if let a = s.activity, !a.isEmpty { lines.append(a) } else if s.status == .external && s.hold == nil { lines.append(s.statusText) }
+        if let a = s.activity, !a.isEmpty {
+            lines.append(a)
+        } else if s.requiresHandoff == true || (s.status == .external && s.hold == nil) {
+            lines.append(s.statusText)
+        }
         if s.status == .error, let e = s.error, !e.isEmpty { lines.append(e) }
         if let n = s.subagentCount, n > 0 { lines.append(tr("\(n) subagents")) }
         if !node.children.isEmpty { lines.append(tr("\(node.children.count) child sessions")) }
