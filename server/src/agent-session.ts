@@ -70,7 +70,8 @@ export class AgentSession extends Session {
 
   static async create(registry: AgentRegistry, a: RemoteAgent, cwd: string, env: Record<string,string> | undefined,
       settings: { model?: string; permissionMode?: string }, from?: string) {
-    const rpc = registry.connect(a, cwd, env);
+    registry.checkMode(a, settings.permissionMode);
+    const rpc = registry.connect(a, cwd, env, a === 'agy' && settings.permissionMode === 'turbo');
     try {
       await rpc.initialize();
       const result = a === 'codex'
@@ -118,12 +119,12 @@ export class AgentSession extends Session {
     this.host.markDirty(this.id);
   }
 
-  private async connect() {
+  private async connect(turbo = false) {
     if (this.opening) await this.opening;
     if (!this.rpc) {
       // Reading a saved Codex thread does not require a surviving checkout.
       const dir = this.agent === 'codex' && !existsSync(this.cwd) && !this.busy ? homedir() : this.cwd;
-      const rpc = this.registry.connect(this.agent, dir, this.store.get(this.id)?.env);
+      const rpc = this.registry.connect(this.agent, dir, this.store.get(this.id)?.env, turbo);
       this.bind(rpc);
       this.opening = rpc.initialize().then(() => {}).catch(err => { rpc.close(); throw err; }).finally(() => this.opening = undefined);
       await this.opening;
@@ -133,9 +134,19 @@ export class AgentSession extends Session {
   }
 
   private async attach() {
-    const rpc = await this.connect();
+    const opts = this.store.get(this.id);
+    this.registry.checkMode(this.agent, opts?.permissionMode);
+    // Turbo is an ACP process flag. Change processes only between turns.
+    const turbo = this.agent === 'agy' && opts?.permissionMode === 'turbo';
+    if (this.rpc && this.rpc.turbo !== turbo) {
+      const previous = this.rpc;
+      this.rpc = undefined;
+      this.attached = false;
+      this.settings = undefined;
+      previous.close();
+    }
+    const rpc = await this.connect(turbo);
     if (!this.attached) {
-      const opts = this.store.get(this.id);
       const result = this.agent === 'codex'
         ? await rpc.call('thread/resume', { threadId: this.native, cwd: this.cwd, excludeTurns: true, ...codexPolicy(opts?.permissionMode) })
         : await rpc.call('session/resume', { sessionId: this.native, cwd: this.cwd, mcpServers: [] });
@@ -397,7 +408,9 @@ export class AgentSession extends Session {
     if (this.agent === 'agy') {
       const model = r?.model === '' ? r.initialModel : r?.model;
       const effort = r?.effort === '' ? r.initialEffort : r?.effort;
-      for (const [configId, value] of [['mode',r?.permissionMode || 'default'],['model',model],['thought_level',effort]]) {
+      const mode = r?.permissionMode || 'default';
+      if ((mode === 'turbo') !== rpc.turbo) throw new LocalizedError(T('agentBusy'));
+      for (const [configId, value] of [['mode',rpc.turbo ? 'default' : mode],['model',model],['thought_level',effort]]) {
         if (!value) continue;
         if (configId === 'thought_level' && r?.effort === '' && !this.options?.effortLevels?.includes(value)) continue;
         const reply = await rpc.call('session/set_config_option', { sessionId: this.native, configId, value });
@@ -474,8 +487,9 @@ export class AgentSession extends Session {
         const started = this.startedAt;
         const result = await rpc.call('turn/start', {
           threadId: this.native, input, model, effort,
-          approvalPolicy: policy.approvalPolicy, approvalsReviewer: 'user',
-          sandboxPolicy: policy.sandbox === 'read-only' ? { type: 'readOnly', networkAccess: false } :
+          approvalPolicy: policy.approvalPolicy, approvalsReviewer: policy.approvalsReviewer,
+          sandboxPolicy: policy.sandbox === 'danger-full-access' ? { type: 'dangerFullAccess' } :
+            policy.sandbox === 'read-only' ? { type: 'readOnly', networkAccess: false } :
             { type: 'workspaceWrite', networkAccess: false, writableRoots: [this.cwd] },
         });
         if (this.busy && this.startedAt === started) this.turn = result.turn.id;

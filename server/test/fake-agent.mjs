@@ -15,6 +15,7 @@ const emit = o => console.log(JSON.stringify({ jsonrpc: '2.0', ...o }));
 const reply = (id, result = {}) => emit({ id, result });
 const notify = (method, params) => emit({ method, params });
 const options = [
+  { id: 'mode', currentValue: 'default', options: [{ value: 'default' }, { value: 'plan' }] },
   { id: 'model', currentValue: 'gemini', options: [{ value: 'gemini', name: 'Gemini' }] },
   { id: 'thought_level', currentValue: 'low', options: [{ value: 'low' }, { value: 'high' }] },
 ];
@@ -46,7 +47,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       break;
     case 'initialized': break;
     case 'account/read': reply(id, { requiresOpenaiAuth: existsSync(join(cwd, 'signed-out')) }); break;
-    case 'model/list': reply(id, { data: [{ model: 'gpt', supportedReasoningEfforts: [{ reasoningEffort: 'high' }] }] }); break;
+    case 'model/list': reply(id, { data: [{ model: 'gpt', supportedReasoningEfforts: [{ reasoningEffort: 'high' }] }, { model: 'gpt-6.3-astra', isDefault: true, supportedReasoningEfforts: [{ reasoningEffort: 'high' }, { reasoningEffort: 'persistent' }] }] }); break;
     case 'thread/list': reply(id, { data: [{ id: 'shared', name: 'Terminal', cwd, updatedAt: 1000, source: 'exec' }] }); break;
     case 'session/list': reply(id, { sessions: [{ sessionId: 'shared', title: 'CLI', cwd, updatedAt: new Date(1000000).toISOString() }] }); break;
     case 'thread/turns/list': {
@@ -73,7 +74,10 @@ for await (const line of createInterface({ input: process.stdin })) {
         notify('turn/started', { threadId: p.threadId, turn: { id: turnId } });
         notify('item/completed', { threadId: p.threadId, turnId, item: { id: 'prompt', type: 'userMessage', content: p.input } });
       }
-      if (text === 'ask') {
+      if (text === 'report mode') {
+        finish(acp ? String(process.argv.includes('--dangerously-skip-permissions')) :
+          [p.approvalsReviewer, p.approvalPolicy, p.sandboxPolicy.type, p.effort].join('/'));
+      } else if (text === 'ask') {
         // Both processes use ID zero. They also offer a wider permission first.
         emit(acp ? { method: 'session/request_permission', id: 0, params: {
           sessionId: p.sessionId, toolCall: { title: 'Test', kind: 'execute' }, options: [

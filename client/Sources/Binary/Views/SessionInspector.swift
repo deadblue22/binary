@@ -330,7 +330,7 @@ struct SessionInspector: View {
             ContextRow(context: s.context)
             InfoRow(icon: "cpu", label: tr("Model"), value: Format.modelSetting(s.model, last: s.lastModel, info: conn.info?.scoped(s.provider, s.agentOptions)).text)
             InfoRow(icon: "gauge.with.dots.needle.50percent", label: tr("Effort"), value: Format.effortSetting(s.effort, applied: s.appliedEffort).text)
-            InfoRow(icon: "lock.shield", label: tr("Permissions"), value: Format.mode(s.permissionMode))
+            InfoRow(icon: "lock.shield", label: tr("Permissions"), value: Format.mode(s.permissionMode, agent: s.provider))
             InfoRow(icon: "calendar", label: tr("Created"), value: s.createdAt.formatted(Date.FormatStyle().month().day().hour().minute().locale(Format.locale)))
             InfoRow(icon: "clock", label: tr("Updated"), value: Format.relative(s.updatedAt))
         }

@@ -21,8 +21,9 @@ export class AgentRPC {
   onRequest?: (method: string, params: Payload, id: string | number) => Promise<Payload>;
   onClose?: (err: Error) => void;
 
-  constructor(readonly agent: RemoteAgent, executable: string, env: NodeJS.ProcessEnv, cwd: string) {
+  constructor(readonly agent: RemoteAgent, executable: string, env: NodeJS.ProcessEnv, cwd: string, readonly turbo = false) {
     const args = agent === 'codex' ? ['app-server', '--stdio'] : ['acp', '--stdio'];
+    if (agent === 'agy' && turbo) args.push('--dangerously-skip-permissions');
     const child = this.child = spawn(executable, args, { cwd, env, stdio: 'pipe' });
     child.stderr.resume();
     child.on('error', err => this.close(err));

@@ -1460,7 +1460,7 @@ export class Manager implements SessionHost, SessionToolHost {
   private validate(effort?: string, mode?: string, a: Agent = 'claude', s?: AgentSession, model?: string): void {
     if (a !== 'claude') {
       const desc = this.registry.info[a];
-      const target = model || this.store.get(s?.id ?? '')?.model || s?.lastModel;
+      const target = model ?? (s ? this.store.get(s.id)?.model || s.lastModel : undefined);
       const levels = desc.models.find(m => m.value === target)?.supportedEffortLevels ?? s?.options?.effortLevels ?? desc.effortLevels;
       const modes = s?.options?.permissionModes ?? desc.permissionModes;
       if (effort && !levels.includes(effort)) throw new HttpError(400, T('unknownEffort', { value: effort }));
@@ -1606,6 +1606,8 @@ export class Manager implements SessionHost, SessionToolHost {
     if (!s) throw new HttpError(404, T('sessionNotFound'));
     if (s instanceof AgentSession) {
       const configure = u.model !== undefined || u.effort !== undefined || u.permissionMode !== undefined;
+      if (u.permissionMode !== undefined && s.busy && (u.permissionMode === 'turbo' || this.modeFor(id) === 'turbo' ||
+          u.permissionMode === 'full-access' || this.modeFor(id) === 'full-access')) throw new HttpError(409, T('agentBusy'));
       if (configure && !s.owned) throw new HttpError(409, T('handoffRequired'));
       this.validate(u.effort, u.permissionMode, s.agent, s, u.model);
       if (u.title?.trim() && s.owned) await s.rename(u.title.trim());
@@ -1616,7 +1618,7 @@ export class Manager implements SessionHost, SessionToolHost {
         if (u.model !== undefined) {
           r.model = u.model;
           const levels = this.registry.info[s.agent].models.find(m => m.value === u.model)?.supportedEffortLevels;
-          if (r.effort && levels && !levels.includes(r.effort)) delete r.effort;
+          if (r.effort && levels && !levels.includes(r.effort)) r.effort = '';
         }
         if (u.effort !== undefined) r.effort = u.effort;
         if (u.permissionMode !== undefined) r.permissionMode = u.permissionMode || undefined;

@@ -45,12 +45,13 @@ const remote: RemoteAgent[] = ['codex', 'agy'];
 const defaults = (id: RemoteAgent): AgentInfo => ({
   id, status: 'checking', models: [], canFork: id === 'codex',
   effortLevels: id === 'codex' ? ['low', 'medium', 'high', 'xhigh'] : [],
-  permissionModes: id === 'codex' ? ['on-request', 'untrusted', 'read-only'] : ['default', 'accept-edits', 'plan'],
+  permissionModes: id === 'codex' ? ['on-request', 'auto-review', 'untrusted', 'read-only'] : ['default', 'accept-edits', 'plan'],
 });
 
 export function codexPolicy(mode?: string) {
+  if (mode === 'full-access') return { sandbox: 'danger-full-access', approvalPolicy: 'never', approvalsReviewer: 'user' };
   return { sandbox: mode === 'read-only' ? 'read-only' : 'workspace-write',
-    approvalPolicy: mode === 'read-only' ? 'never' : mode === 'untrusted' ? 'untrusted' : 'on-request', approvalsReviewer: 'user' };
+    approvalPolicy: mode === 'read-only' ? 'never' : mode === 'untrusted' ? 'untrusted' : 'on-request', approvalsReviewer: mode === 'auto-review' ? 'auto_review' : 'user' };
 }
 
 export class AgentRegistry {
@@ -65,6 +66,10 @@ export class AgentRegistry {
 
   constructor(private cfg: Config, private env: Record<string, string>,
     private changed: () => void, private dirty: (id: string) => void) {
+    if (this.cfg.data.allowBypassPermissions) {
+      this.info.codex.permissionModes.push('full-access');
+      this.info.agy.permissionModes.push('turbo');
+    }
     for (const agent of remote) if (!this.enabled(agent)) this.info[agent].status = 'disabled';
   }
 
@@ -98,12 +103,18 @@ export class AgentRegistry {
     for (const c of this.catalogs.values()) c.close();
   }
 
-  connect(a: RemoteAgent, cwd: string, env?: Record<string, string>) {
+  checkMode(a: RemoteAgent, mode?: string) {
+    if ((mode === 'full-access' || mode === 'turbo') && (!this.cfg.data.allowBypassPermissions || !this.info[a].permissionModes.includes(mode)))
+      throw new LocalizedError(T('modeNotAllowed', { value: mode }));
+  }
+
+  connect(a: RemoteAgent, cwd: string, env?: Record<string, string>, turbo = false) {
+    if (turbo) this.checkMode(a, 'turbo');
     if (this.stopped || !this.enabled(a)) throw new LocalizedError(T('agentUnavailable', { agent: a }));
     const vars = { ...this.env, ...env };
     delete vars.CODEX_THREAD_ID;
     delete vars.CLAUDE_AGENT_SDK_CLIENT_APP;
-    return new AgentRPC(a, this.cfg.data.agentPaths?.[a] || a, vars, cwd);
+    return new AgentRPC(a, this.cfg.data.agentPaths?.[a] || a, vars, cwd, turbo);
   }
 
   async ready(a: RemoteAgent) {
@@ -163,6 +174,13 @@ export class AgentRegistry {
       if (opt.id === 'mode') result.permissionModes = values.filter((v: string) => ['default','plan','accept-edits','auto'].includes(v));
       if (opt.id === 'thought_level') result.effortLevels = values;
     }
+    if (result.permissionModes) {
+      if (this.cfg.data.allowBypassPermissions) result.permissionModes.push('turbo');
+      if (result.permissionModes.join() !== this.info.agy.permissionModes.join()) {
+        this.info.agy.permissionModes = result.permissionModes;
+        this.changed();
+      }
+    }
     const current = options.find(o => o.id === 'model')?.currentValue;
     for (const m of result.models ?? []) {
       m.supportedEffortLevels = m.value === current && result.effortLevels
@@ -197,7 +215,8 @@ export class AgentRegistry {
             isDefault: m.isDefault, defaultEffort: m.defaultReasoningEffort,
             supportedEffortLevels: m.supportedReasoningEfforts?.map((e: Payload) => e.reasoningEffort),
           }));
-          info.effortLevels = [...new Set(info.models.flatMap(m => m.supportedEffortLevels ?? []))];
+          info.effortLevels = info.models.find(m => m.isDefault)?.supportedEffortLevels
+            ?? [...new Set(info.models.flatMap(m => m.supportedEffortLevels ?? []))];
         } else {
           info.version = hello.agentInfo?.version;
           const caps = hello.agentCapabilities?.sessionCapabilities;

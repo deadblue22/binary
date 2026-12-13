@@ -236,7 +236,7 @@ struct AgentDefaults: View {
         }
         Picker(tr("Permissions"), selection: $project.startConfig.permissionMode) {
             Text(tr("Default")).tag("")
-            ForEach(info?.permissionModes ?? [], id: \.self) { Text(Format.mode($0)).tag($0) }
+            ForEach(info?.permissionModes ?? [], id: \.self) { Text(Format.mode($0, agent: config.provider)).tag($0) }
         }
     }
 }

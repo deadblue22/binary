@@ -18,7 +18,9 @@ Select an agent before sending the first message on Mac, iPhone or iPad. The sid
 | Codex | Install `codex` on the server and run `codex login` if needed. | Threads in the current account returned by the Codex App Server, including CLI, IDE, App Server and `exec` threads. |
 | Antigravity | Install `agy` on the server and sign in with `agy login --no-browser` if needed. | CLI and ACP sessions. Antigravity App and IDE conversations stay in their original applications. |
 
-After installing or signing in, refresh the agent in settings. If a service starts with a limited `PATH`, set absolute executable paths in `agentPaths` in `~/.binary/server.json` before starting the server. CLI versions used for integration tests were Codex 0.169.0 and agy 1.5.30. Options depend on the local CLI and account.
+After installing or signing in, refresh the agent in settings. If a service starts with a limited `PATH`, set absolute executable paths in `agentPaths` in `~/.binary/server.json` before starting the server. CLI versions used for integration tests were Codex 0.177.4 and agy 1.5.30. Options depend on the local CLI and account.
+
+Codex lists reasoning levels per model. Persistent appears when the server advertises it for the selected model. **Approve for me** delegates approvals to Codex’s reviewer. **Full access** removes the Codex sandbox and approval prompts. Antigravity **Turbo** starts an ACP process that skips tool approval prompts. Switching back to **Request Review** uses a fresh process for the next turn. **Auto** appears when ACP advertises it for that session. Projects remember the selected permissions for future sessions.
 
 A Mac and phone connected to the same binaryd can send, approve and interrupt turns. The first approval decision resolves the request for both clients. While a native turn runs, sending queues the message for the next turn. Choose **Add to current turn** to steer it instead.
 
@@ -297,7 +299,7 @@ When connected to an older server (without the groups, child sessions or subagen
 | `agents` | all enabled | Server-wide switches for `claude`, `codex` and `agy`. Set a key to `false` to disable it. |
 | `claudePath` | bundled with the SDK | Use your own Claude Code install instead (compatibility not guaranteed if versions don't match) |
 | `idleTimeoutMinutes` | `30` | How long a claude process may stay idle before it is reclaimed; `0` never reclaims; processes with background tasks running are not reclaimed |
-| `allowBypassPermissions` | `true` | Whether `bypassPermissions` mode is allowed |
+| `allowBypassPermissions` | `true` | Allow Claude bypass permissions, Codex Full access and Antigravity Turbo |
 | `defaultPermissionMode` | `auto` | Permission mode used when none is set for a session |
 | `tlsCert` / `tlsKey` | empty | Enables HTTPS when both are set |
 | `keepEnv` | empty | Extra `CLAUDE_CODE_*` environment variables passed through to claude |

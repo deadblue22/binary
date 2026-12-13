@@ -462,14 +462,14 @@ struct NewSessionView: View {
 
     private func modeMenu(_ showText: Bool) -> some View {
         let mode = effectiveMode
-        let risky = mode == "bypassPermissions"
+        let risky = Format.unrestricted(mode)
         return Menu {
             Picker(tr("Permission Mode"), selection: Binding(get: { mode }, set: { config.permissionMode = $0 })) {
-                ForEach(scoped?.permissionModes ?? Format.modeKeys, id: \.self) { m in Text(Format.mode(m)).tag(m) }
+                ForEach(scoped?.permissionModes ?? Format.modeKeys, id: \.self) { m in Text(Format.mode(m, agent: config.provider)).tag(m) }
             }
             .pickerStyle(.inline)
         } label: {
-            ControlLabel(icon: risky ? "exclamationmark.shield" : "lock.shield", text: Format.mode(mode),
+            ControlLabel(icon: risky ? "exclamationmark.shield" : "lock.shield", text: Format.mode(mode, agent: config.provider),
                          showText: showText, tint: risky ? theme.c.warning : nil)
         }
         .plainMenu()

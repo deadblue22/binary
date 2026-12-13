@@ -172,3 +172,42 @@ test('ACP steering keeps the turn open until the last prompt completes', async t
   assert.deepEqual(s.log.entries.map(e => e.kind === 'result' ? 'end' : e.blocks?.[0]?.text),
     ['hold', 'supplement', 'reply supplement', 'end', 'queued', 'reply queued', 'end']);
 });
+
+test('Codex effort is model-specific and approval presets reach the turn', async t => {
+  const { h, m } = await setup(t);
+  await assert.rejects(m.create({ cwd: h.cwd, agent: 'codex', model: 'gpt', effort: 'persistent' }));
+  const { id } = await m.create({ cwd: h.cwd, agent: 'codex', model: 'gpt-6.3-astra', effort: 'persistent' });
+  const s = m.session(id)!;
+  for (const [permissionMode, expected] of [
+    ['auto-review', 'auto_review/on-request/workspaceWrite/persistent'],
+    ['full-access', 'user/never/dangerFullAccess/persistent'],
+    ['on-request', 'user/on-request/workspaceWrite/persistent'],
+  ]) {
+    await m.update(id, { permissionMode });
+    await s.send('report mode');
+    await waitFor('turn settled', () => s.state === 'idle');
+    assert.equal(s.preview, expected);
+  }
+  await m.update(id, { model: 'gpt' });
+  assert.equal(m.summary(id)?.effort, undefined);
+});
+
+test('ACP Turbo stays session-local and is removed on returning to review', async t => {
+  const { h, m } = await setup(t);
+  const { id } = await m.create({ cwd: h.cwd, agent: 'agy' });
+  const s = m.session(id)!;
+  assert.ok(m.summary(id)?.agentOptions?.permissionModes?.includes('turbo'));
+  for (const permissionMode of ['default', 'turbo', 'default']) {
+    await m.update(id, { permissionMode });
+    await s.send('report mode');
+    await waitFor('prompt settled', () => s.state === 'idle');
+    assert.equal(s.preview, String(permissionMode === 'turbo'));
+  }
+  m.cfg.data.allowBypassPermissions = false;
+  m.cfg.save();
+  await h.restart();
+  for (const [agent, permissionMode] of [['agy','turbo'], ['codex','full-access']] as const) {
+    assert.ok(!h.manager.registry.info[agent].permissionModes.includes(permissionMode));
+    await assert.rejects(h.manager.create({ cwd: h.cwd, agent, permissionMode }));
+  }
+});
