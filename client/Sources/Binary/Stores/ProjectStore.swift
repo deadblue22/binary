@@ -30,6 +30,8 @@ struct Project: Codable, Hashable, Identifiable, Sendable {
     var model = ""
     var effort = ""
     var permissionMode = ""
+    var preferredAgent: String?
+    var agentDefaults: [String: AgentPreferences]?
     var starred = false
     var lastUsed: Date?
 
@@ -51,18 +53,29 @@ struct Project: Codable, Hashable, Identifiable, Sendable {
         model = try c.decodeIfPresent(String.self, forKey: .model) ?? ""
         effort = try c.decodeIfPresent(String.self, forKey: .effort) ?? ""
         permissionMode = try c.decodeIfPresent(String.self, forKey: .permissionMode) ?? ""
+        preferredAgent = try c.decodeIfPresent(String.self, forKey: .preferredAgent)
+        agentDefaults = try c.decodeIfPresent([String: AgentPreferences].self, forKey: .agentDefaults)
         starred = try c.decodeIfPresent(Bool.self, forKey: .starred) ?? false
         lastUsed = try c.decodeIfPresent(Date.self, forKey: .lastUsed)
     }
 
     var startConfig: StartConfig {
-        get { StartConfig(branch: branch, worktree: worktree, model: model, effort: effort, permissionMode: permissionMode) }
+        get {
+            var v = StartConfig(branch: branch, worktree: worktree, model: model, effort: effort, permissionMode: permissionMode)
+            v.agentDefaults = agentDefaults
+            v.select(AgentKind(rawValue: preferredAgent ?? "") ?? .claude)
+            return v
+        }
         set {
             branch = newValue.branch
             worktree = newValue.worktree
-            model = newValue.model
-            effort = newValue.effort
-            permissionMode = newValue.permissionMode
+            preferredAgent = newValue.agent
+            var saved = newValue
+            saved.select(.claude)
+            model = saved.model
+            effort = saved.effort
+            permissionMode = saved.permissionMode
+            agentDefaults = saved.agentDefaults
         }
     }
 
@@ -85,6 +98,21 @@ struct StartTarget: Codable, Hashable {
 
 /// How a new session starts in a project or folder.
 struct StartConfig: Codable, Hashable, Sendable {
+    var agent: String?
+    var agentDefaults: [String: AgentPreferences]?
+    var provider: AgentKind { AgentKind(rawValue: agent ?? "") ?? .claude }
+
+    mutating func select(_ kind: AgentKind) {
+        guard kind != provider else { return }
+        var values = agentDefaults ?? [:]
+        values[provider.rawValue] = AgentPreferences(model: model, effort: effort, permissionMode: permissionMode)
+        let selected = values[kind.rawValue] ?? AgentPreferences()
+        agentDefaults = values
+        agent = kind == .claude ? nil : kind.rawValue
+        model = selected.model
+        effort = selected.effort
+        permissionMode = selected.permissionMode
+    }
     var branch: String?
     var worktree = false
     var model = ""
@@ -366,6 +394,8 @@ final class ProjectStore {
         s.branch = p.branch
         s.worktree = p.worktree
         s.env = p.env.map { SharedProject.Env(key: $0.key, value: $0.value) }
+        s.preferredAgent = p.preferredAgent
+        s.agentDefaults = p.agentDefaults
         s.model = p.model
         s.effort = p.effort
         s.permissionMode = p.permissionMode
@@ -381,6 +411,8 @@ final class ProjectStore {
         p.branch = s.branch
         p.worktree = s.worktree
         p.env = s.env.map { EnvVar(key: $0.key, value: $0.value) }
+        p.preferredAgent = s.preferredAgent
+        p.agentDefaults = s.agentDefaults
         p.model = s.model
         p.effort = s.effort
         p.permissionMode = s.permissionMode

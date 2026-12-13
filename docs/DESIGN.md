@@ -1,6 +1,6 @@
 # Binary design
 
-Binary manages Claude Code sessions on one or more machines: view status and content live, send messages, start sessions in a chosen directory, set model / effort / permission mode, and approve tool permissions from the client.
+Binary manages Claude Code, Codex and Antigravity CLI sessions on one or more machines. The SwiftUI clients share the session list, conversation log, settings and approval UI. The diagram shows the original Claude Code path.
 
 ```
 ┌───────── macOS · iOS ──────────┐            ┌────────────── macOS / Linux ───────────────┐
@@ -30,7 +30,17 @@ Binary manages Claude Code sessions on one or more machines: view status and con
 | Live push | SSE (one `data: {json}` line per event) | One-way push is enough, actions go through REST; easy to debug with curl |
 | Client | Native SwiftUI for macOS 14+ (built with SwiftPM) and iOS 17+ (an XcodeGen project compiling the same models, stores and conversation views), no dependencies | Native experience; talks to the server only through the HTTP API, and features degrade when the server lacks newer endpoints |
 
-## 2. Official interfaces used
+### Native session protocols
+
+Clients send `X-Binary-Agents: 1` to opt in to the expanded `/info` and `/sessions` responses, the multi-agent global event stream and CLI discovery. Without it the server lists Claude sessions only. An omitted `agent` on creation means Claude. Claude UUIDs stay unchanged. Native session IDs are `codex-<thread.id>` or `agy-<sessionId>`. Terminal commands and clipboard actions use the original ID.
+
+`AgentRegistry` discovers each enabled CLI independently over stdio, publishes an `agents` event when capabilities change, and refreshes the session catalog in the background. `PUT /agents/{agent}` with `{"enabled":false}` disables a provider on this server once its work finishes. `POST /agents/{agent}/refresh` repeats the handshake. No service credentials are sent to the client.
+
+`AgentSession` runs a separate JSON-RPC process per active conversation. Codex App Server reads paginated turn history, with earlier pages prepended without changing visible sequence numbers. Antigravity ACP replays history through `session/load`. Replay builds a new snapshot generation with ordered IDs so repeated prompts remain distinct. Readers reconnect by generation and sequence number. Approval IDs are unique to Binary even when two processes reuse a protocol request ID.
+
+Opening imported history grants no write access to that session. For these agents, `POST /sessions/{id}/takeover` records explicit handoff after the original client stops. It sends no signal to external processes. A fork copies history into a separate session with the same working directory. A server restart during a native turn requires handoff before queued messages can resume. Binary never resends the interrupted prompt. A message with `steer: true` uses `turn/steer` or an additional ACP `session/prompt`. The queue advances when the last active prompt resolves.
+
+## 2. Claude Code interfaces
 
 | Purpose | Interface |
 |---|---|

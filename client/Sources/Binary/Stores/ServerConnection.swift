@@ -23,6 +23,18 @@ final class ServerConnection: Identifiable {
 
     private(set) var status: ConnectionStatus = .connecting
     private(set) var info: ServerInfo?
+
+    func configure(_ agent: AgentKind, enabled: Bool?) async throws {
+        let api = try requireAPI()
+        let path = "/agents/\(agent.rawValue)"
+        let result: AgentList
+        if let enabled {
+            result = try await api.send("PUT", path, body: ["enabled": enabled])
+        } else {
+            result = try await api.post(path + "/refresh")
+        }
+        info?.agents = result.agents
+    }
     /// The account's plan usage on this server (5-hour and weekly windows).
     private(set) var usage: PlanUsage?
     @ObservationIgnored private var usageTask: Task<Void, Never>?
@@ -147,6 +159,8 @@ final class ServerConnection: Identifiable {
         let dec = WireDate.decoder
         guard let env = try? dec.decode(EventEnvelope.self, from: data) else { return }
         switch env.type {
+        case "agents":
+            if let ev = try? dec.decode(AgentList.self, from: data) { info?.agents = ev.agents }
         case "sessions":
             guard let ev = try? dec.decode(SessionsEvent.self, from: data) else { return }
             sessions = Dictionary(ev.sessions.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -425,10 +439,6 @@ final class ServerConnection: Identifiable {
 
     /// Effort levels the given model supports (all levels when unknown).
     func effortLevels(for model: String?) -> [String] {
-        let all = info?.effortLevels ?? ["low", "medium", "high", "xhigh", "max"]
-        guard let model, !model.isEmpty,
-              let m = info?.models.first(where: { $0.value == model || $0.resolvedModel == model }),
-              let levels = m.supportedEffortLevels, !levels.isEmpty else { return all }
-        return levels
+        info?.levels(model) ?? ["low", "medium", "high", "xhigh", "max"]
     }
 }

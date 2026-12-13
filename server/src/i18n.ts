@@ -12,6 +12,11 @@ export type Lang = 'zh' | 'en';
 export const DEFAULT_LANG: Lang = 'en';
 
 const CATALOG = {
+  unknownAgent: 'Unsupported agent',
+  agentUnavailable: '{agent} is disabled, unavailable or needs sign-in',
+  handoffRequired: 'Confirm the original process has stopped, or fork this session',
+  agentBusy: 'Wait for the current turn to finish or interrupt it first',
+  unsupportedAttachment: 'This agent does not support this attachment',
   // activity
   starting: 'Starting claude…',
   thinking: 'Thinking…',

@@ -63,6 +63,7 @@ struct NewSessionView: View {
         guard browseServer == nil || browseServer == target?.server else { return "~" }
         return folder.isEmpty ? "~" : folder
     }
+    private var scoped: ServerInfo? { conn?.info?.scoped(config.provider) }
     private var project: Project? { projects.project(target?.project) }
     private var folder: String { target?.folder ?? "" }
     private var parentSummary: SessionSummary? {
@@ -72,13 +73,16 @@ struct NewSessionView: View {
     private var isRepo: Bool { git?.isRepo == true }
     private var canSend: Bool {
         (buffer.hasVisibleText || !images.isEmpty)
-            && !creating && !folder.isEmpty && conn?.status == .online
+            && !creating && !folder.isEmpty && conn?.status == .online && conn?.info?.canStart(config.provider) == true
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            ViewThatFits(in: .vertical) {
+                header.fixedSize(horizontal: false, vertical: true)
+                ScrollView { header.padding(.vertical, 10) }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             composer
                 .keepsKeyboard(while: focused)
         }
@@ -111,6 +115,9 @@ struct NewSessionView: View {
         #endif
         .onAppear(perform: setUp)
         .onDisappear { paste.remove(); composingWatcher.remove() }
+        .onChange(of: config.model) { _, _ in
+            if !effortLevels.isEmpty && !config.effort.isEmpty && !effortLevels.contains(config.effort) { config.effort = "" }
+        }
         .onChange(of: browsing) { _, open in if !open { browseServer = nil } }
         #if os(macOS)
         .onChange(of: picking) { _, open in
@@ -179,6 +186,10 @@ struct NewSessionView: View {
                     .truncationMode(.head)
                     .textSelection(.enabled)
             }
+            if let conn, conn.info?.agents != nil || config.provider != .claude, parent == nil {
+                AgentPicker(conn: conn, config: $config)
+                    .padding(.top, 8).disabled(creating)
+            }
             if let p = parentSummary {
                 RemovableChip(icon: "arrow.turn.down.right", text: tr("Child of \(p.title)")) { parent = nil }
                     .help(tr("Start an independent session instead"))
@@ -235,14 +246,14 @@ struct NewSessionView: View {
                 AttachButton { add($0) }
                 ZStack(alignment: .topLeading) {
                     if buffer.isEmpty && !composing {
-                        theme.placeholder(folder.isEmpty ? tr("Choose a project below first…") : tr("What should Claude do?"))
+                        theme.placeholder(folder.isEmpty ? tr("Choose a project below first…") : tr("Message \(config.provider.name)…"))
                             .font(theme.font(.body))
                             .lineLimit(1)
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
                     }
                     #if os(macOS)
-                    MessageInput(buffer: buffer, focused: $focused, onSubmit: create, label: tr("What should Claude do?"))
+                    MessageInput(buffer: buffer, focused: $focused, onSubmit: create, label: tr("Message \(config.provider.name)…"))
                     #else
                     TextField("", text: buffer.binding, axis: .vertical)
                         .textFieldStyle(.plain)
@@ -282,7 +293,7 @@ struct NewSessionView: View {
             .overlay(shape.strokeBorder(focused ? theme.c.focus.opacity(0.8) : theme.c.border, lineWidth: focused ? 1.5 : 1))
             .contentShape(shape)
             .onTapGesture { focused = true }
-            .slashCommands(buffer: buffer, focused: focused, conn: conn, cwd: folder.isEmpty ? nil : folder)
+            .slashCommands(buffer: buffer, focused: focused, conn: config.provider == .claude ? conn : nil, cwd: folder.isEmpty ? nil : folder)
             controls
                 .padding(.horizontal, 4)
         }
@@ -290,7 +301,7 @@ struct NewSessionView: View {
         .padding(.top, 6)
         .padding(.bottom, 10)
         .frame(maxWidth: theme.readingWidth)
-        .stepHUD(hud, levels: effortLevels, info: conn?.info)
+        .stepHUD(hud, levels: effortLevels, info: scoped)
         .frame(maxWidth: .infinity)
         .background(theme.c.background)
     }
@@ -325,7 +336,7 @@ struct NewSessionView: View {
             Spacer(minLength: 8)
             modeMenu(showText)
             modelMenu(showText)
-            effortMenu(showText)
+            if !effortLevels.isEmpty { effortMenu(showText) }
         }
     }
 
@@ -424,7 +435,7 @@ struct NewSessionView: View {
 
     private var branchHelp: String {
         if config.worktree {
-            return tr("A new worktree under .claude/worktrees on branch claude/<name>, cut from \(config.branch ?? git?.current ?? "HEAD")")
+            return config.provider.worktreeHint(base: config.branch ?? git?.current ?? "HEAD")
         }
         if let b = config.branch, b != git?.current {
             let dirty = git?.dirty == true ? tr(" (it has uncommitted changes)") : ""
@@ -454,7 +465,7 @@ struct NewSessionView: View {
         let risky = mode == "bypassPermissions"
         return Menu {
             Picker(tr("Permission Mode"), selection: Binding(get: { mode }, set: { config.permissionMode = $0 })) {
-                ForEach(conn?.info?.permissionModes ?? Format.modeKeys, id: \.self) { m in Text(Format.mode(m)).tag(m) }
+                ForEach(scoped?.permissionModes ?? Format.modeKeys, id: \.self) { m in Text(Format.mode(m)).tag(m) }
             }
             .pickerStyle(.inline)
         } label: {
@@ -466,7 +477,7 @@ struct NewSessionView: View {
     }
 
     private func modelMenu(_ showText: Bool) -> some View {
-        let models = (conn?.info?.models ?? []).filter { $0.value != "default" }
+        let models = (scoped?.models ?? []).filter { $0.value != "default" }
         let name = models.first { $0.value == config.model }?.displayName ?? (config.model.isEmpty ? tr("Default") : config.model)
         return Menu {
             Picker(tr("Model"), selection: $config.model) {
@@ -484,7 +495,7 @@ struct NewSessionView: View {
         .help(tr("Model"))
     }
 
-    private var effortLevels: [String] { conn?.effortLevels(for: config.model.isEmpty ? nil : config.model) ?? [] }
+    private var effortLevels: [String] { scoped?.levels(config.model) ?? [] }
 
     private func effortMenu(_ showText: Bool) -> some View {
         Menu {
@@ -502,7 +513,7 @@ struct NewSessionView: View {
     }
 
     private var effectiveMode: String {
-        config.permissionMode.isEmpty ? (conn?.info?.defaultPermissionMode ?? "default") : config.permissionMode
+        config.permissionMode.isEmpty ? (scoped?.defaultPermissionMode ?? "default") : config.permissionMode
     }
 
     private func stepEffort(_ d: Int) {
@@ -513,7 +524,7 @@ struct NewSessionView: View {
     }
 
     private func stepModel(_ d: Int) {
-        let models = conn?.info?.models ?? []
+        let models = scoped?.models ?? []
         let rows = ModelLadder.rows(models: models, current: config.model, defaultName: tr("Default"))
         let i = ModelLadder.index(of: config.model, in: rows, models: models)
         config.model = rows[max(0, min(rows.count - 1, i + d))].value
@@ -531,6 +542,7 @@ struct NewSessionView: View {
         group = draft.group ?? ""
         if let r = draft.parent, let p = store.connection(r.server)?.sessions[r.session] {
             pick(server: r.server, p.cwd)
+            config.select(p.provider)
             group = p.group ?? group
         } else if let t = draft.template, let ts = store.connection(t.server)?.sessions[t.session] {
             // A group's +: the folder of its latest session; a project's: the project's.
@@ -615,6 +627,7 @@ struct NewSessionView: View {
         let env = project?.envDictionary ?? [:]
         let sentText = buffer.text
         let req = CreateSessionRequest(
+            agent: used.agent,
             cwd: target.folder,
             prompt: sentText.trimmingCharacters(in: .whitespacesAndNewlines),
             model: used.model,

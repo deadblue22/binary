@@ -64,7 +64,15 @@ export class Log {
   entries: Entry[] = [];
   private byUuid = new Map<string, number>();
   private taskOutputs = new Set<string>();
-  private nextSeq = 1;
+  constructor(private nextSeq = 1) {}
+
+  /** Older native pages must not renumber entries clients have already seen. */
+  prepend(entries: Entry[]): void {
+    const older = [...new Map(entries.filter(e => !this.has(e.uuid)).map(e => [e.uuid, e])).values()];
+    let seq = (this.entries[0]?.seq ?? this.nextSeq) - older.length;
+    this.entries = [...older.map(e => ({ ...e, seq: seq++ })), ...this.entries];
+    this.entries.forEach((e, i) => this.byUuid.set(e.uuid, i));
+  }
 
   has(uuid: string): boolean {
     return this.byUuid.has(uuid);

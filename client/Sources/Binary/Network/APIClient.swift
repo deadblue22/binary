@@ -38,6 +38,7 @@ final class APIClient: Sendable {
     private func request(_ method: String, _ path: String, query: [String: String] = [:], body: Data? = nil) -> URLRequest {
         var req = URLRequest(url: url(path, query))
         req.httpMethod = method
+        req.setValue("1", forHTTPHeaderField: "X-Binary-Agents")
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         // Lets the server word activity and errors in the UI language.
         req.setValue(L10n.lang == .zh ? "zh-CN,zh;q=0.9,en;q=0.5" : "en", forHTTPHeaderField: "Accept-Language")

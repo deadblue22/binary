@@ -5,6 +5,7 @@ struct SessionDetailView: View {
     @Bindable var controller: SessionController
     @Environment(\.theme) private var theme
     @Environment(Navigation.self) private var nav
+    @State private var confirmFork = false
     @State private var renaming = false
     @State private var newTitle = ""
     @State private var attachments: [PendingImage] = []
@@ -59,6 +60,10 @@ struct SessionDetailView: View {
             }
             if let s = summary, controller.conn.isViewOnly(s) {
                 ViewOnlyBar(session: s)
+            } else if let s = summary, controller.conn.info?.canStart(s.provider) == false {
+                AgentUnavailableBar(conn: controller.conn, kind: s.provider)
+            } else if let s = summary, s.requiresHandoff == true {
+                HandoffBar(controller: controller, session: s)
             } else {
                 ComposerView(controller: controller, images: $attachments)
                     .onAppear { attachments = ComposerDrafts.shared.images(for: controller.ref) }
@@ -111,6 +116,7 @@ struct SessionDetailView: View {
             newTitle = summary?.title ?? ""
             renaming = true
         }
+        .confirmFork(controller, presented: $confirmFork)
         .alert(tr("Rename Session"), isPresented: $renaming) {
             TextField(tr("Title"), text: $newTitle)
             Button(tr("Cancel"), role: .cancel) {}
@@ -120,16 +126,19 @@ struct SessionDetailView: View {
 
     private var subtitle: String {
         guard let s = summary else { return controller.conn.displayName }
-        return [s.project.isEmpty ? Format.path(s.cwd, cwd: nil) : s.project, controller.conn.displayName].joined(separator: " · ")
+        return [s.provider.name, s.project.isEmpty ? Format.path(s.cwd, cwd: nil) : s.project, controller.conn.displayName].joined(separator: " · ")
     }
 
     @ViewBuilder
     private var sessionMenu: some View {
+        if controller.canFork {
+            Button(tr("Continue in a fork")) { confirmFork = true }
+        }
         Button(tr("Rename…")) {
             newTitle = summary?.title ?? ""
             renaming = true
         }
-        Button(tr("Copy Session ID")) { copy(controller.id) }
+        Button(tr("Copy Session ID")) { copy(summary?.nativeID ?? controller.id) }
         Button(tr("Copy Resume Command")) {
             if let s = summary { copy(s.resumeCommand) }
         }

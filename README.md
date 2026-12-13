@@ -1,12 +1,30 @@
 # Binary
 
-A client/server tool for managing Claude Code sessions on your own machine or on servers.
+Binary manages Claude Code, Codex and Antigravity CLI sessions on local and remote machines.
 
 - **binaryd** (server, TypeScript / Node.js): runs on the machine you want to manage (macOS / Linux). Every interaction with Claude Code goes through the **official Claude Agent SDK** (plus the running-session records Claude Code keeps in `~/.claude/sessions`, the same ones `claude agents --json` lists): it doesn't modify Claude Code, doesn't implement internal protocols, and never touches your login credentials.
 - **Binary.app** (client, SwiftUI, macOS 14+): connects to several servers at once to view and work with their sessions.
 - **Binary for iOS** (client, SwiftUI, iOS 17+): the same client on iPhone and iPad, built from the same sources and installed from Xcode onto your own device (see [iPhone and iPad](#iphone-and-ipad)).
 
 ![Binary screenshot](docs/screenshot.png)
+
+## Choosing an agent
+
+Select an agent before sending the first message on Mac, iPhone or iPad. The sidebar filters sessions by agent. The sliders button opens **Agent settings** for the selected server. Each project remembers its last agent and keeps separate model, effort and permission choices for each one.
+
+| Agent | Server setup | Available history |
+|---|---|---|
+| Claude Code | The bundled Claude Agent SDK uses the server account’s Claude configuration. | Claude Code sessions from the terminal, IDE, desktop and SDK. |
+| Codex | Install `codex` on the server and run `codex login` if needed. | Threads in the current account returned by the Codex App Server, including CLI, IDE, App Server and `exec` threads. |
+| Antigravity | Install `agy` on the server and sign in with `agy login --no-browser` if needed. | CLI and ACP sessions. Antigravity App and IDE conversations stay in their original applications. |
+
+After installing or signing in, refresh the agent in settings. If a service starts with a limited `PATH`, set absolute executable paths in `agentPaths` in `~/.binary/server.json` before starting the server. CLI versions used for integration tests were Codex 0.169.0 and agy 1.5.30. Options depend on the local CLI and account.
+
+A Mac and phone connected to the same binaryd can send, approve and interrupt turns. The first approval decision resolves the request for both clients. While a native turn runs, sending queues the message for the next turn. Choose **Add to current turn** to steer it instead.
+
+External Codex and agy conversations open as history. Stop the task in its original client before choosing **Resume original**. Binary cannot determine whether another process is still writing. **Continue in a fork** copies the saved history and shares the working directory. Use separate worktrees for independent edits. Binary creates Codex and agy worktrees under `.binary/worktrees` with `codex/` and `agy/` branches.
+
+The Claude-specific features below include transcript indexing for full-text search, slash command discovery, MCP management, subagent inspection and plan usage. Codex and agy support searching list metadata, including the title, folder, group and agent. Codex accepts images and text attachments. Convert PDFs to text before sending them to Codex.
 
 ## Features
 
@@ -275,6 +293,8 @@ When connected to an older server (without the groups, child sessions or subagen
 | `name` | hostname | Name shown in the client |
 | `listen` | `127.0.0.1:7350` | Listen address; can be overridden temporarily with `--listen` |
 | `token` | randomly generated | Access token (`Authorization: Bearer …`) |
+| `agentPaths` | server `PATH` | Optional executable paths, e.g. `{"codex":"/opt/bin/codex","agy":"/opt/bin/agy"}` |
+| `agents` | all enabled | Server-wide switches for `claude`, `codex` and `agy`. Set a key to `false` to disable it. |
 | `claudePath` | bundled with the SDK | Use your own Claude Code install instead (compatibility not guaranteed if versions don't match) |
 | `idleTimeoutMinutes` | `30` | How long a claude process may stay idle before it is reclaimed; `0` never reclaims; processes with background tasks running are not reclaimed |
 | `allowBypassPermissions` | `true` | Whether `bypassPermissions` mode is allowed |

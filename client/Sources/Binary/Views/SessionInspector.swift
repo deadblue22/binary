@@ -172,6 +172,9 @@ struct SessionInspector: View {
             } else if conn.isViewOnly(s) {
                 InfoRow(icon: "questionmark.folder", label: tr("Location"), value: tr("Folder no longer exists"))
             }
+            InfoRow(icon: "cpu", label: tr("Agent"), value: s.provider.name) {
+                AgentIcon(kind: s.provider)
+            }
             if let w = s.worktree, !w.isEmpty {
                 InfoRow(icon: "square.stack.3d.up", label: "Worktree", value: Format.path(w, cwd: nil), mono: true, scrollable: true, help: w)
             }
@@ -192,12 +195,12 @@ struct SessionInspector: View {
             if let b = s.gitBranch, !b.isEmpty, b != "HEAD" {
                 InfoRow(icon: "arrow.triangle.branch", label: tr("Branch"), value: b, mono: true)
             }
-            InfoRow(icon: "number", label: "ID", value: String(s.id.prefix(8)) + "…", mono: true, help: s.id) {
-                Button { copy(s.id) } label: { Image(systemName: "doc.on.doc") }
+            InfoRow(icon: "number", label: "ID", value: String(s.nativeID.prefix(8)) + "…", mono: true, help: s.nativeID) {
+                Button { copy(s.nativeID) } label: { Image(systemName: "doc.on.doc") }
                     .buttonStyle(.icon(size: 20))
                     .help(tr("Copy session ID"))
             }
-            if let e = s.entrypoint, !e.isEmpty {
+            if let e = s.agentSource ?? s.entrypoint, !e.isEmpty {
                 InfoRow(icon: "app.connected.to.app.below.fill", label: tr("Source"), value: e)
             }
         }
@@ -325,8 +328,8 @@ struct SessionInspector: View {
             InfoRow(icon: "text.bubble", label: tr("Messages"), value: s.messages > 0 ? "\(s.messages)" : "—",
                     help: s.messages > 0 ? nil : tr("Not counted until the session is opened"))
             ContextRow(context: s.context)
-            InfoRow(icon: "cpu", label: tr("Model"), value: Format.modelSetting(s.model, last: s.lastModel, info: conn.info).text)
-            InfoRow(icon: "gauge.with.dots.needle.50percent", label: "Effort", value: Format.effortSetting(s.effort, applied: s.appliedEffort).text)
+            InfoRow(icon: "cpu", label: tr("Model"), value: Format.modelSetting(s.model, last: s.lastModel, info: conn.info?.scoped(s.provider, s.agentOptions)).text)
+            InfoRow(icon: "gauge.with.dots.needle.50percent", label: tr("Effort"), value: Format.effortSetting(s.effort, applied: s.appliedEffort).text)
             InfoRow(icon: "lock.shield", label: tr("Permissions"), value: Format.mode(s.permissionMode))
             InfoRow(icon: "calendar", label: tr("Created"), value: s.createdAt.formatted(Date.FormatStyle().month().day().hour().minute().locale(Format.locale)))
             InfoRow(icon: "clock", label: tr("Updated"), value: Format.relative(s.updatedAt))

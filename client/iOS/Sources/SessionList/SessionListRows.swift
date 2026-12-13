@@ -100,9 +100,7 @@ struct SessionListRow: View {
 
     @ViewBuilder
     private func title(_ font: Font) -> some View {
-        if SidebarBuilder.isUnseenDone(s, org: org) {
-            UnseenDot()
-        }
+        AgentIcon(kind: s.provider, size: 19)
         if let status = titleStatus {
             StatusChip(status: status)
         }
@@ -118,13 +116,18 @@ struct SessionListRow: View {
     /// Time, approvals waiting, and room for the subtask count.
     @ViewBuilder
     private var ends: some View {
-        Text(Format.relative(s.updatedAt))
-            .font(theme.font(.caption))
+        Group {
+            if pending > 0 { CountBadge(count: pending, tint: theme.c.warning) }
+            else if SidebarBuilder.isUnseenDone(s, org: org) { UnseenDot() }
+            else if s.requiresHandoff == true && !viewOnly { Image(systemName: "eye").foregroundStyle(theme.c.external) }
+            else if s.shownState != .idle { StatusDot(state: s.shownState, live: s.live) }
+            else { Color.clear.frame(height: 1) }
+        }.frame(width: 18)
+        Text(Format.relative(s.updatedAt, short: true))
+            .font(theme.font(.caption).monospacedDigit())
             .foregroundStyle(theme.c.textFaint)
-            .fixedSize()
-        if pending > 0 {
-            CountBadge(count: pending, tint: theme.c.warning)
-        }
+            .lineLimit(1).minimumScaleFactor(0.72)
+            .frame(width: theme.size(.caption) * 4, alignment: .trailing)
         if expandable {
             subtaskCount.hidden()
         }
@@ -157,7 +160,7 @@ struct SessionListRow: View {
     /// names drop their hash.
     private var project: String {
         var folder = s.project.isEmpty ? (s.cwd as NSString).lastPathComponent : s.project
-        if let r = s.cwd.range(of: "/.claude/worktrees/") {
+        if let r = s.cwd.range(of: "/.claude/worktrees/") ?? s.cwd.range(of: "/.binary/worktrees/") {
             folder = (String(s.cwd[..<r.lowerBound]) as NSString).lastPathComponent
         } else if let r = folder.range(of: #"-(?=[0-9a-f]*[0-9])[0-9a-f]{6}$"#, options: .regularExpression) {
             // Generated folders like scratch-2026-10-10-35992a lose the hash.
@@ -436,6 +439,7 @@ struct ServerSectionHeader<MenuContent: View>: View {
     /// Mirror copies hidden on this server; left out of the count.
     var hidden: Set<String> = []
     let expanded: Bool
+    let onPending: () -> Void
     let onToggle: () -> Void
     @ViewBuilder let menu: () -> MenuContent
     @Environment(\.theme) private var theme
@@ -460,7 +464,9 @@ struct ServerSectionHeader<MenuContent: View>: View {
             }
         } trailing: {
             if conn.pendingCount > 0 {
-                Chip(text: tr("\(conn.pendingCount) pending"), icon: "hand.raised.fill", tint: theme.c.warning)
+                Button(action: onPending) {
+                    Chip(text: tr("\(conn.pendingCount) pending"), icon: "hand.raised.fill", tint: theme.c.warning)
+                }.buttonStyle(.plain)
             }
             HeaderMenu(content: menu)
         }

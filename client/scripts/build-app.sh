@@ -28,6 +28,8 @@ cp Resources/Info.plist "$APP/Contents/Info.plist"
 [[ -f Resources/AppIcon.icns ]] && cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # UI translations, keyed by the English text (see tr() in Theme.swift).
 cp Resources/zh-Hans.json "$APP/Contents/Resources/zh-Hans.json"
+xcrun actool "$PWD/Resources/BinaryAgents.xcassets" --compile "$APP/Contents/Resources" \
+  --platform macosx --target-device mac --minimum-deployment-target 14.0 --warnings --errors
 # Bundle the server too, so one download covers a Mac that is both client and server.
 if [[ -x "$OUT/binaryd" ]]; then
   cp "$OUT/binaryd" "$APP/Contents/Resources/binaryd"

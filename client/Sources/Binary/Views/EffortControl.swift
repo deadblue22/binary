@@ -77,7 +77,7 @@ struct EffortPanel: View {
                         ModelMenuItems(controller: controller, onCustom: onCustomModel)
                     } label: {
                         HStack(spacing: 4) {
-                            Text(Format.modelSetting(summary?.model, last: summary?.lastModel, info: controller.conn.info).text)
+                            Text(Format.modelSetting(summary?.model, last: summary?.lastModel, info: controller.agentInfo).text)
                             Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).opacity(0.7)
                         }
                         .font(theme.font(.caption).weight(.medium))

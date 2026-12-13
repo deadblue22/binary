@@ -27,7 +27,7 @@ export const VERSION = '0.2.0';
  */
 const SHUTDOWN_GRACE_MS = 30_000;
 
-const USAGE = `binaryd ${VERSION} — Binary server for Claude Code sessions
+const USAGE = `binaryd ${VERSION} — Binary server for Claude Code, Codex and Antigravity CLI sessions
 
 Usage:
   binaryd [serve] [flags]     run the server (default)

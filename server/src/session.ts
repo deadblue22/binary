@@ -303,8 +303,8 @@ export class Session {
   lastView = 0;
 
   // streaming
-  private partial?: PartialBlock;
-  private partialText = '';
+  protected partial?: PartialBlock;
+  protected partialText = '';
   private partialTimer?: NodeJS.Timeout;
 
   private pending = new Map<string, Pending>();
@@ -313,7 +313,7 @@ export class Session {
   // image data seen in this session's messages, oldest evicted first
   private images = new Map<string, { mediaType: string; data: string }>();
   private imageBytes = 0;
-  private readonly collectImage = (key: string, mediaType: string, data: string): void => {
+  protected readonly collectImage = (key: string, mediaType: string, data: string): void => {
     if (this.images.has(key)) return;
     this.images.set(key, { mediaType, data });
     this.imageBytes += data.length;
@@ -333,7 +333,7 @@ export class Session {
 
   constructor(
     readonly id: string,
-    private readonly host: SessionHost,
+    protected readonly host: SessionHost,
   ) {}
 
   /** Slash commands, as the live process last reported them. */
@@ -452,14 +452,14 @@ export class Session {
 
   /** Frees memory for sessions nobody looks at. */
   unload(): void {
-    if (this.subs.size || this.proc) return;
+    if (this.subs.size || this.live) return;
     this.loaded = false;
     this.log = new Log();
     this.images.clear();
     this.imageBytes = 0;
   }
 
-  private append(entries: Entry[]): void {
+  protected append(entries: Entry[]): void {
     const added: Entry[] = [];
     for (const e of entries) {
       const stored = this.log.append(e);
@@ -471,7 +471,7 @@ export class Session {
     }
   }
 
-  private deriveFromLog(): void {
+  protected deriveFromLog(): void {
     this.messageCount = this.log.entries.filter((e) => e.kind === 'user' || e.kind === 'assistant').length;
     for (let i = this.log.entries.length - 1; i >= 0; i--) {
       const e = this.log.entries[i];
@@ -518,7 +518,7 @@ export class Session {
   }
 
   /** What follows the newest cached entry this log still has, if that is less than a snapshot. */
-  private delta(after: string[], limit: number): Event | undefined {
+  protected delta(after: string[], limit: number): Event | undefined {
     const anchor = after.map((u) => this.log.get(u)).find(Boolean);
     if (!anchor) return undefined;
     const entries = this.log.after(anchor.seq);
@@ -534,7 +534,7 @@ export class Session {
     });
   }
 
-  private snapshot(n = SNAPSHOT_ENTRIES): Event {
+  protected snapshot(n = SNAPSHOT_ENTRIES): Event {
     const { entries, hasMore } = this.log.tail(n);
     return event('snapshot', {
       gen: this.log.gen,
@@ -877,18 +877,22 @@ export class Session {
     }
   }
 
+  protected requestPermission(tool: string, input: Record<string, unknown>, signal: AbortSignal, title?: string) {
+    return this.canUseTool(this.gen, tool, input, { signal, toolUseID: randomUUID(), title });
+  }
+
   private canUseTool(
     gen: number,
     toolName: string,
     input: Record<string, unknown>,
-    opts: Parameters<NonNullable<Options['canUseTool']>>[2],
+    opts: Parameters<NonNullable<Options['canUseTool']>>[2] | { signal: AbortSignal; toolUseID: string; title?: string },
   ): Promise<PermissionResult> {
     return new Promise((resolve) => {
       if (gen !== this.gen) {
         resolve({ behavior: 'deny', message: T('sessionRestarted').render(DEFAULT_LANG) });
         return;
       }
-      const o = opts as typeof opts & {
+      const o = opts as Parameters<NonNullable<Options['canUseTool']>>[2] & {
         requestId?: string;
         title?: string;
         displayName?: string;
@@ -927,7 +931,7 @@ export class Session {
     });
   }
 
-  private cancelPending(reason: Text): void {
+  protected cancelPending(reason: Text): void {
     for (const p of [...this.pending.values()]) p.settle({ behavior: 'deny', message: reason.render(DEFAULT_LANG) });
   }
 
@@ -1125,7 +1129,7 @@ export class Session {
   }
 
   /** Throttles partial broadcasts; each event carries the whole block. */
-  private schedulePartial(): void {
+  protected schedulePartial(): void {
     if (this.partialTimer) return;
     const n = this.partialText.length;
     const delay = n > 64 * 1024 ? 600 : n > 8 * 1024 ? 250 : 80;
@@ -1136,7 +1140,7 @@ export class Session {
     }, delay);
   }
 
-  private clearPartial(): void {
+  protected clearPartial(): void {
     if (this.partialTimer) clearTimeout(this.partialTimer);
     this.partialTimer = undefined;
     if (this.partial) {

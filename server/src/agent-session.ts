@@ -1,0 +1,526 @@
+import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { AgentRPC, type Payload, type RemoteAgent } from './agent-rpc.js';
+import { AgentRegistry, codexPolicy, nativeID, type AgentInfo } from './agents.js';
+import { Session, NotLiveError, type SessionHost, type ImageInput } from './session.js';
+import { Log } from './log.js';
+import { LocalizedError, T, errorText } from './i18n.js';
+import { preview, type Block, type Entry } from './normalize.js';
+import type { Store } from './store.js';
+
+const now = () => new Date().toISOString();
+const textOf = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v) ?? '').slice(0, 32000);
+const block = (text: string): Block => ({ type: 'text', text });
+function message(uuid: string, kind: Entry['kind'], blocks: Block[], time = now()): Entry {
+  return { uuid, kind, blocks, time, seq: 0 };
+}
+
+export function checkFiles(agent: RemoteAgent, files: ImageInput[]) {
+  if (agent === 'codex' && files.some(f => f.mediaType === 'application/pdf')) throw new LocalizedError(T('unsupportedAttachment'));
+}
+
+function parts(agent: RemoteAgent, prompt: string, files: ImageInput[]) {
+  checkFiles(agent, files);
+  const content: Payload[] = prompt ? [{ type: 'text', text: prompt }] : [];
+  for (const f of files) {
+    if (f.mediaType === 'text/plain') content.push({ type: 'text', text: `${f.name || 'document'}\n${Buffer.from(f.data, 'base64').toString('utf8')}` });
+    else if (agent === 'codex') content.push({ type: 'image', url: `data:${f.mediaType};base64,${f.data}` });
+    else if (f.mediaType === 'application/pdf') content.push({ type: 'resource', resource: {
+      uri: 'file:///' + encodeURIComponent(f.name || 'document.pdf'), mimeType: f.mediaType, blob: f.data,
+    } });
+    else content.push({ type: 'image', mimeType: f.mediaType, data: f.data });
+  }
+  return content;
+}
+
+// A session has its own process, cwd, environment and approval namespace. The
+// registry uses a separate, read-only connection for account-wide discovery.
+export class AgentSession extends Session {
+  readonly native: string;
+  owned: boolean;
+  private rpc?: AgentRPC;
+  private attached = false;
+  private opening?: Promise<void>;
+  private reading?: Promise<void>;
+  private pageCursor?: string;
+  private paging?: Promise<void>;
+  private turn?: string;
+  private startedAt = 0;
+  private acpPrompts = 0;
+  private replay?: Entry[];
+  private requests = new Map<string | number, AbortController>();
+  private settings?: string;
+  private stampAt = 0;
+  private fragments = '';
+  private fragmentKind?: 'text' | 'thinking';
+  private fragmentId?: string;
+  private counter = 0;
+  private tools = new Map<string, Payload>();
+  options?: Partial<AgentInfo>;
+
+  constructor(id: string, host: SessionHost, readonly agent: RemoteAgent, private registry: AgentRegistry, private store: Store) {
+    super(id, host);
+    this.native = id.slice(agent.length + 1);
+    this.owned = !!store.get(id)?.created && !store.get(id)?.requiresHandoff;
+  }
+
+  get busy() { return this.state === 'starting' || this.state === 'running' || this.state === 'waiting'; }
+  override get live() { return this.busy || (this.attached && this.owned); }
+
+  static async create(registry: AgentRegistry, a: RemoteAgent, cwd: string, env: Record<string,string> | undefined,
+      settings: { model?: string; permissionMode?: string }, from?: string) {
+    const rpc = registry.connect(a, cwd, env);
+    try {
+      await rpc.initialize();
+      const result = a === 'codex'
+        ? await rpc.call(from ? 'thread/fork' : 'thread/start', {
+            cwd, model: settings.model || undefined, ...codexPolicy(settings.permissionMode),
+            ...(from ? { threadId: from, excludeTurns: true } : {}),
+          })
+        : await rpc.call(from ? 'session/fork' : 'session/new', { cwd, mcpServers: [], sessionId: from });
+      return { id: nativeID(a, result.thread?.id ?? result.sessionId), rpc, result };
+    } catch (e) { rpc.close(); throw e; }
+  }
+
+  bind(rpc: AgentRPC, result?: Payload) {
+    this.rpc = rpc;
+    this.lastActive = Date.now();
+    rpc.onRequest = (m, p, id) => this.approve(m, p, id);
+    rpc.onEvent = (m, p) => this.receive(m, p);
+    rpc.onClose = err => {
+      if (this.rpc !== rpc) return;
+      this.rpc = undefined;
+      this.attached = false;
+      this.settings = undefined;
+      if (this.busy) this.finish(err);
+      this.host.markDirty(this.id);
+    };
+    if (result) this.didAttach(result);
+  }
+
+  private didAttach(result: Payload) {
+    this.attached = true;
+    if (this.agent === 'agy') this.setOptions(result.configOptions ?? []);
+    if (result.model) this.lastModel = result.model;
+    if (result.reasoningEffort) this.appliedEffort = result.reasoningEffort;
+    if (this.agent === 'agy' && this.owned && this.lastModel && !this.store.get(this.id)?.initialModel) {
+      this.store.update(this.id, r => { r.initialModel = this.lastModel; r.initialEffort = this.appliedEffort; });
+    }
+    this.host.markDirty(this.id);
+  }
+
+  private setOptions(options: Payload[]) {
+    this.options = this.registry.acpOptions(options);
+    const current = (key: string) => options.find(o => o.id === key)?.currentValue;
+    this.lastModel = current('model') || this.lastModel;
+    this.appliedEffort = current('thought_level');
+    this.host.markDirty(this.id);
+  }
+
+  private async connect() {
+    if (this.opening) await this.opening;
+    if (!this.rpc) {
+      // Reading a saved Codex thread does not require a surviving checkout.
+      const dir = this.agent === 'codex' && !existsSync(this.cwd) && !this.busy ? homedir() : this.cwd;
+      const rpc = this.registry.connect(this.agent, dir, this.store.get(this.id)?.env);
+      this.bind(rpc);
+      this.opening = rpc.initialize().then(() => {}).catch(err => { rpc.close(); throw err; }).finally(() => this.opening = undefined);
+      await this.opening;
+    }
+    if (!this.rpc) throw new NotLiveError();
+    return this.rpc;
+  }
+
+  private async attach() {
+    const rpc = await this.connect();
+    if (!this.attached) {
+      const opts = this.store.get(this.id);
+      const result = this.agent === 'codex'
+        ? await rpc.call('thread/resume', { threadId: this.native, cwd: this.cwd, excludeTurns: true, ...codexPolicy(opts?.permissionMode) })
+        : await rpc.call('session/resume', { sessionId: this.native, cwd: this.cwd, mcpServers: [] });
+      this.didAttach(result);
+    }
+    return rpc;
+  }
+
+  private async codexPage(cursor?: string) {
+    const rpc = await this.connect();
+    const result = await rpc.call('thread/turns/list', { threadId: this.native, itemsView: 'full', limit: 24, cursor })
+      .finally(() => { if (cursor && !this.attached && !this.busy) rpc.close(); });
+    const entries: Entry[] = [];
+    for (const turn of (result.data ?? []).reverse()) {
+      for (const item of turn.items ?? []) {
+        entries.push(...this.codexItem(item, turn.id, turn.startedAt ? new Date(turn.startedAt * 1000).toISOString() : undefined));
+      }
+    }
+    this.pageCursor = result.nextCursor && result.nextCursor !== cursor ? result.nextCursor : undefined;
+    return entries;
+  }
+
+  override async entriesPage(before: number, limit: number, uuid?: string) {
+    await this.ensureLoaded();
+    while (this.pageCursor) {
+      const anchor = uuid ? this.log.get(uuid)?.seq : before;
+      if (anchor && this.log.before(anchor, limit).entries.length >= limit) break;
+      if (!this.paging) this.paging = this.codexPage(this.pageCursor)
+        .then(rows => { this.log.prepend(rows); this.deriveFromLog(); }).finally(() => this.paging = undefined);
+      await this.paging;
+    }
+    const page = await super.entriesPage(before, limit, uuid);
+    return { ...page, hasMore: !!this.pageCursor || page.hasMore };
+  }
+
+  // Native histories may omit live items or assign different IDs on replay.
+  // An old generation must be replaced atomically, never spliced by text.
+  protected override delta() { return undefined; }
+  protected override snapshot(n = 300) {
+    const ev = super.snapshot(n);
+    if (this.pageCursor) ev.payload.hasMore = true;
+    return ev;
+  }
+
+  override async ensureLoaded() {
+    if (this.loaded) return;
+    if (!this.reading) this.reading = this.readHistory().finally(() => this.reading = undefined);
+    await this.reading;
+  }
+
+  private async readHistory() {
+    const rpc = await this.connect();
+    const log = new Log(1_000_000_000);
+    try {
+      if (this.agent === 'codex') {
+        for (const e of await this.codexPage()) log.append(e);
+      } else {
+        this.replay = [];
+        this.counter = 0;
+        this.tools.clear();
+        const result = await rpc.call('session/load', { sessionId: this.native, cwd: this.cwd, mcpServers: [] }, 120_000);
+        this.flushFragment();
+        for (const e of this.replay) log.append(e);
+        this.didAttach(result);
+      }
+      this.log = log;
+      this.deriveFromLog();
+      this.loaded = true;
+      this.stampAt = this.registry.threads.get(this.id)?.updatedAt ?? 0;
+      if (this.subs.size) this.broadcast(this.snapshot());
+    } finally {
+      this.replay = undefined;
+      if (!this.owned || (!this.attached && !this.busy)) rpc.close();
+    }
+  }
+
+  override async poll() {
+    if (this.busy || this.owned || !this.loaded || this.paging) return;
+    if ((this.registry.threads.get(this.id)?.updatedAt ?? 0) <= this.stampAt) return;
+    this.loaded = false;
+    try { await this.ensureLoaded(); } catch (e) { this.loaded = true; this.host.log(String(e)); }
+  }
+
+  private nextId() { return `${this.native}-${++this.counter}`; }
+  private record(entry: Entry) {
+    if (this.replay) {
+      // ACP replay lacks a timestamp. Showing the read time would be misleading.
+      delete entry.time;
+      this.replay.push(entry);
+      return;
+    }
+    this.append([entry]);
+    const last = entry.blocks?.find(b => b.type === 'text')?.text;
+    if (typeof last === 'string') this.preview = preview(last, 140);
+    this.lastActive = Date.now();
+  }
+
+  private content(parts: Payload[], id: string): Block[] {
+    return parts.map((p, i) => {
+      const match = typeof p.url === 'string' && /^data:(image\/[\w+.-]+);base64,(.+)$/.exec(p.url);
+      if (p.type === 'image' && (match || p.data)) {
+        const key = `${id}-${i}`;
+        this.collectImage(key, match ? match[1] : p.mimeType, match ? match[2] : p.data);
+        return { type: 'image', image: key };
+      }
+      return block(p.text ?? p.resource?.uri ?? p.path ?? p.name ?? `[${p.type}]`);
+    });
+  }
+
+  private codexItem(i: Payload, turn: string, time?: string): Entry[] {
+    const id = `${turn}-${i.id}`;
+    const at = i.startedAtMs ? new Date(i.startedAtMs).toISOString() : time;
+    switch (i.type) {
+      case 'userMessage': return [message(id, 'user', this.content(i.content ?? [], id), at)];
+      case 'agentMessage': case 'plan': return [message(id, 'assistant', [block(i.text ?? '')], at)];
+      case 'reasoning': return i.summary?.length ? [message(id, 'assistant', [{ type: 'thinking', text: i.summary.join('\n') }], at)] : [];
+      case 'commandExecution': case 'fileChange': case 'mcpToolCall': case 'dynamicToolCall': case 'webSearch': case 'collabAgentToolCall': {
+        const name = i.type === 'commandExecution' ? 'Bash' : i.tool || i.type;
+        const input = i.command ? { command: i.command } : i.arguments ?? { changes: i.changes, query: i.query, tool: i.tool };
+        const start = message(id, 'assistant', [{ type: 'tool_use', id, name, input }], at);
+        const output = i.aggregatedOutput ?? i.error ?? i.result ?? i.changes ?? i.status ?? '';
+        return [start, message(id + '-out', 'user', [{
+          type: 'tool_result', toolUseId: id, text: textOf(output), isError: ['failed','declined'].includes(i.status),
+        }], at)];
+      }
+      default: return [];
+    }
+  }
+
+  private fragment(kind: 'text'|'thinking', text: string, id?: string) {
+    if (this.fragmentKind && (kind !== this.fragmentKind || id !== this.fragmentId)) this.flushFragment();
+    this.fragmentId = id;
+    this.fragmentKind = kind;
+    this.fragments += text;
+    if (!this.replay) {
+      this.partial = { type: kind, index: 0, size: this.fragments.length, messageId: id ?? this.native };
+      this.partialText = this.fragments;
+      this.schedulePartial();
+    }
+  }
+
+  private flushFragment(save = true) {
+    if (save && this.fragmentKind && this.fragments) {
+      this.record(message(this.nextId(), 'assistant', [{ type: this.fragmentKind, text: this.fragments }]));
+    }
+    this.clearPartial();
+    this.fragments = '';
+    this.fragmentKind = this.fragmentId = undefined;
+  }
+
+  private acp(u: Payload) {
+    switch (u.sessionUpdate) {
+      case 'config_option_update': this.setOptions(u.configOptions ?? []); break;
+      case 'usage_update': this.usageUpdate(u.used, u.size); break;
+      case 'user_message_chunk': {
+        this.flushFragment();
+        const id = this.nextId();
+        this.record(message(id, 'user', this.content([u.content], id)));
+        break;
+      }
+      case 'agent_message_chunk': case 'agent_thought_chunk':
+        if (u.content?.type === 'text') this.fragment(u.sessionUpdate === 'agent_thought_chunk' ? 'thinking' : 'text', u.content.text, u.messageId);
+        break;
+      case 'tool_call': case 'tool_call_update': {
+        this.flushFragment();
+        const id = u.toolCallId;
+        const last = this.tools.get(id);
+        const t = { ...last, ...u };
+        this.tools.set(id, t);
+        if (!last) this.record(message(id, 'assistant', [{
+          type: 'tool_use', id, name: t.name || t.kind || 'Tool', input: t.rawInput || { description: t.title },
+        }]));
+        if (['completed','failed','cancelled'].includes(t.status)) {
+          const out = t.rawOutput ?? t.content?.map((v: Payload) => v.content?.text || v).join('\n') ?? t.status;
+          this.record(message(id + '-out', 'user', [{ type: 'tool_result', toolUseId: id, text: textOf(out), isError: t.status !== 'completed' }]));
+          this.tools.delete(id);
+        }
+        break;
+      }
+    }
+  }
+
+  private usageUpdate(tokens: number, max: number) {
+    if (!(max > 0 && tokens >= 0)) return;
+    this.context = { tokens, max, percent: tokens / max * 100, at: now() };
+    this.host.markDirty(this.id);
+  }
+
+  private receive(method: string, p: Payload) {
+    if ((p.threadId ?? p.sessionId ?? this.native) !== this.native) return;
+    if (method === 'session/update') { this.acp(p.update); return; }
+    if (method === 'serverRequest/resolved') { this.requests.get(p.requestId)?.abort(); return; }
+    if (method === 'thread/tokenUsage/updated') { this.usageUpdate(p.tokenUsage?.last?.totalTokens, p.tokenUsage?.modelContextWindow); return; }
+    if (method === 'turn/started' && this.busy) this.turn = p.turn.id;
+    if (!this.busy || (this.turn && p.turnId && this.turn !== p.turnId)) return;
+    switch (method) {
+      case 'item/agentMessage/delta': case 'item/plan/delta': this.fragment('text', p.delta, p.itemId); break;
+      case 'item/reasoning/summaryTextDelta': this.fragment('thinking', p.delta, p.itemId); break;
+      case 'item/started':
+        if (p.item.type === 'commandExecution' || p.item.type === 'fileChange') {
+          this.activity = p.item.command || p.item.type;
+          this.host.markDirty(this.id);
+        }
+        break;
+      case 'item/completed':
+        if (this.fragmentId === p.item.id) this.flushFragment(false);
+        for (const e of this.codexItem(p.item, p.turnId)) this.record(e);
+        break;
+      case 'turn/completed':
+        if (!this.turn || this.turn === p.turn.id) this.finish(p.turn.error?.message || (p.turn.status === 'failed' ? 'Turn failed' : undefined), p.turn.status === 'interrupted');
+        break;
+    }
+  }
+
+  // Only grant once, never silently widen to a session-wide or persistent grant.
+  private async approve(method: string, p: Payload, id: string | number): Promise<Payload> {
+    if (!['running', 'waiting'].includes(this.state) || !this.owned || (p.threadId ?? p.sessionId) !== this.native) throw new Error('Inactive session');
+    const ctl = new AbortController();
+    this.requests.set(id, ctl);
+    const ask = (toolName: string, input: Payload, title?: string) =>
+      this.requestPermission(toolName, input, ctl.signal, title);
+    try {
+      if (method === 'session/request_permission') {
+        const tool = p.toolCall ?? {};
+        const allow = p.options?.find((o: Payload) => o.kind === 'allow_once');
+        const reject = p.options?.find((o: Payload) => o.kind === 'reject_once');
+        const permitted = allow && (await ask(tool.name || tool.kind || 'Tool', tool.rawInput || { command: tool.title }, tool.title)).behavior === 'allow';
+        const option = permitted ? allow : reject;
+        return { outcome: option ? { outcome: 'selected', optionId: option.optionId } : { outcome: 'cancelled' } };
+      }
+      if (method === 'item/tool/requestUserInput') {
+        if (p.questions.some((q: Payload) => q.isSecret)) return { answers: {} };
+        const decision = await ask('AskUserQuestion', { questions: p.questions });
+        const answers = decision.behavior === 'allow' ? decision.updatedInput?.answers as Payload : {};
+        return { answers: Object.fromEntries(p.questions.map((q: Payload) => [q.id, { answers: answers?.[q.question] ? [answers[q.question]] : [] }])) };
+      }
+      if (method === 'item/commandExecution/requestApproval' || method === 'item/fileChange/requestApproval') {
+        const canAccept = !p.availableDecisions || p.availableDecisions.includes('accept');
+        const decision = canAccept && (await ask(p.command ? 'Bash' : 'fileChange',
+          p.command ? { command: p.command, cwd: p.cwd } : p, p.reason)).behavior === 'allow';
+        return { decision: decision ? 'accept' : 'decline' };
+      }
+      if (method === 'item/permissions/requestApproval') {
+        const allowed = (await ask('Permissions', p.permissions, p.reason)).behavior === 'allow';
+        return { permissions: allowed ? p.permissions : {}, scope: 'turn' };
+      }
+      if (method === 'mcpServer/elicitation/request') return { action: 'decline', content: null, _meta: null };
+      throw new Error('Unsupported request');
+    } finally {
+      this.requests.delete(id);
+      if (!this.pendingCount && this.busy) this.activity = T('thinking');
+    }
+  }
+
+  private async configure(rpc: AgentRPC) {
+    const r = this.store.get(this.id);
+    const settings = JSON.stringify([r?.permissionMode, r?.model, r?.effort]);
+    if (this.settings === settings) return;
+    if (this.agent === 'agy') {
+      const model = r?.model === '' ? r.initialModel : r?.model;
+      const effort = r?.effort === '' ? r.initialEffort : r?.effort;
+      for (const [configId, value] of [['mode',r?.permissionMode || 'default'],['model',model],['thought_level',effort]]) {
+        if (!value) continue;
+        if (configId === 'thought_level' && r?.effort === '' && !this.options?.effortLevels?.includes(value)) continue;
+        const reply = await rpc.call('session/set_config_option', { sessionId: this.native, configId, value });
+        if (reply.configOptions) this.setOptions(reply.configOptions);
+      }
+    }
+    this.settings = settings;
+  }
+
+  async rename(name: string) {
+    if (this.agent !== 'codex') return;
+    const rpc = await this.connect();
+    try { await rpc.call('thread/name/set', { threadId: this.native, name }); }
+    finally { if (!this.attached && !this.busy) rpc.close(); }
+  }
+
+  async steer(text: string, files: ImageInput[]) {
+    if (this.state !== 'running' || !this.rpc) throw new NotLiveError();
+    const input = parts(this.agent, text, files);
+    if (this.agent === 'codex') {
+      if (!this.turn) throw new NotLiveError();
+      await this.rpc.call('turn/steer', { threadId: this.native, expectedTurnId: this.turn, input });
+    } else {
+      this.prompt(this.rpc, input);
+    }
+  }
+
+  // agy holds the second prompt open when steering. The first may settle
+  // before the new reply arrives. Keep the turn busy until both have settled.
+  private prompt(rpc: AgentRPC, input: Payload[]) {
+    this.flushFragment();
+    const id = this.nextId();
+    this.record(message(id, 'user', this.content(input, id)));
+    const started = this.startedAt;
+    this.acpPrompts++;
+    const done = (error?: unknown, cancelled = false) => {
+      if (this.rpc !== rpc || this.startedAt !== started || !this.busy) return;
+      if (--this.acpPrompts === 0) this.finish(error, cancelled);
+      else if (error) this.record({ uuid: randomUUID(), seq: 0, kind: 'result', time: now(), isError: true, text: errorText(error) });
+    };
+    void rpc.call('session/prompt', { sessionId: this.native, prompt: input }, 0).then(
+      r => done(undefined, r.stopReason === 'cancelled'), e => done(e),
+    );
+  }
+
+  override async send(text: string, files: ImageInput[] = []) {
+    if (!this.owned) throw new LocalizedError(T('handoffRequired'));
+    if (this.busy) throw new LocalizedError(T('agentBusy'));
+    const input = parts(this.agent, text, files);
+    this.state = 'starting';
+    this.errMsg = '';
+    this.activity = T('thinking');
+    this.lastActive = this.listedActive = this.startedAt = Date.now();
+    this.host.markDirty(this.id);
+    try {
+      await this.registry.ready(this.agent);
+      if (!this.busy) throw new NotLiveError();
+      await this.ensureLoaded();
+      if (!this.busy) throw new NotLiveError();
+      const rpc = await this.attach();
+      await this.configure(rpc);
+      if (this.rpc !== rpc || !this.busy) throw new NotLiveError();
+      const opts = this.store.get(this.id);
+      this.state = 'running';
+      this.host.markDirty(this.id);
+      if (this.agent === 'codex') {
+        const policy = codexPolicy(opts?.permissionMode);
+        const models = this.registry.info.codex.models;
+        const model = opts?.model === '' ? models.find(m => m.isDefault)?.value : opts?.model;
+        const chosen = models.find(m => m.value === (model || this.lastModel));
+        const effort = opts?.effort === '' ? chosen?.defaultEffort : opts?.effort;
+        if (model) this.lastModel = model;
+        if (effort) this.appliedEffort = effort;
+        const started = this.startedAt;
+        const result = await rpc.call('turn/start', {
+          threadId: this.native, input, model, effort,
+          approvalPolicy: policy.approvalPolicy, approvalsReviewer: 'user',
+          sandboxPolicy: policy.sandbox === 'read-only' ? { type: 'readOnly', networkAccess: false } :
+            { type: 'workspaceWrite', networkAccess: false, writableRoots: [this.cwd] },
+        });
+        if (this.busy && this.startedAt === started) this.turn = result.turn.id;
+      } else {
+        this.prompt(rpc, input);
+      }
+    } catch (e) {
+      this.finish(e);
+      throw e;
+    }
+  }
+
+  private finish(error?: unknown, interrupted = false) {
+    if (!this.busy) return;
+    this.turn = undefined;
+    this.acpPrompts = 0;
+    this.flushFragment();
+    this.cancelPending(T('cancelled'));
+    this.state = error ? 'error' : 'idle';
+    this.activity = '';
+    this.errMsg = error ? errorText(error) : '';
+    this.lastActive = this.listedActive = Date.now();
+    this.store.update(this.id, r => { r.updatedAt = now(); if (this.context) r.context = this.context; });
+    this.record({ uuid: randomUUID(), seq: 0, kind: 'result', time: now(), durationMs: this.lastActive - this.startedAt,
+      isError: !!error, text: error ? this.errMsg : interrupted ? T('interrupted') : undefined });
+    this.host.markDirty(this.id);
+    this.host.onTurnEnd?.(this);
+  }
+
+  override async interrupt() {
+    if (this.state === 'starting') { await this.stop(); return; }
+    if (!this.rpc || !this.busy) throw new NotLiveError();
+    if (this.agent === 'agy') this.rpc.notify('session/cancel', { sessionId: this.native });
+    else if (this.turn) await this.rpc.call('turn/interrupt', { threadId: this.native, turnId: this.turn });
+    else throw new NotLiveError();
+  }
+
+  override async stop() {
+    this.finish(undefined, true);
+    this.rpc?.close();
+  }
+
+  override unload() {
+    if (this.subs.size || this.live) return;
+    void this.stop();
+    super.unload();
+  }
+}

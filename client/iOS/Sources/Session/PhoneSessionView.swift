@@ -7,6 +7,7 @@ struct PhoneSessionView: View {
     @Bindable var controller: SessionController
     @Environment(\.theme) private var theme
     @Environment(Navigation.self) private var nav
+    @State private var confirmFork = false
     @State private var renaming = false
     @State private var newTitle = ""
     @State private var attachments: [PendingImage] = []
@@ -53,6 +54,10 @@ struct PhoneSessionView: View {
             }
             if let s = summary, controller.conn.isViewOnly(s) {
                 ViewOnlyBar(session: s)
+            } else if let s = summary, controller.conn.info?.canStart(s.provider) == false {
+                AgentUnavailableBar(conn: controller.conn, kind: s.provider)
+            } else if let s = summary, s.requiresHandoff == true {
+                HandoffBar(controller: controller, session: s)
             } else {
                 ComposerView(controller: controller, images: $attachments)
                     .onAppear { attachments = ComposerDrafts.shared.images(for: controller.ref) }
@@ -95,6 +100,7 @@ struct PhoneSessionView: View {
                              referenceCard: GitHubReferenceCard(cache: controller.conn.githubIssueCache, controller: controller,
                                                                references: controller.references))
         }
+        .confirmFork(controller, presented: $confirmFork)
         .alert(tr("Rename Session"), isPresented: $renaming) {
             TextField(tr("Title"), text: $newTitle)
             Button(tr("Cancel"), role: .cancel) {}
@@ -104,11 +110,14 @@ struct PhoneSessionView: View {
 
     private var subtitle: String {
         guard let s = summary else { return controller.conn.displayName }
-        return [s.project.isEmpty ? Format.path(s.cwd, cwd: nil) : s.project, controller.conn.displayName].joined(separator: " · ")
+        return [s.provider.name, s.project.isEmpty ? Format.path(s.cwd, cwd: nil) : s.project, controller.conn.displayName].joined(separator: " · ")
     }
 
     @ViewBuilder
     private var sessionMenu: some View {
+        if controller.canFork {
+            Button(tr("Continue in a fork")) { confirmFork = true }
+        }
         Button {
             newTitle = summary?.title ?? ""
             renaming = true
@@ -117,7 +126,7 @@ struct PhoneSessionView: View {
             Label(tr("New Child Session"), systemImage: "plus.bubble")
         }
         Divider()
-        Button { copy(controller.id) } label: { Label(tr("Copy Session ID"), systemImage: "number") }
+        Button { copy(summary?.nativeID ?? controller.id) } label: { Label(tr("Copy Session ID"), systemImage: "number") }
         Button {
             if let s = summary { copy(s.resumeCommand) }
         } label: { Label(tr("Copy Resume Command"), systemImage: "terminal") }

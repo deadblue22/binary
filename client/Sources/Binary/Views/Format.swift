@@ -153,7 +153,10 @@ enum Format {
     static func modeName(_ value: String) -> String? {
         switch value {
         case "default": return tr("Ask every time")
-        case "acceptEdits": return tr("Accept edits")
+        case "on-request": return tr("On request")
+        case "untrusted": return tr("Strict approval")
+        case "read-only": return tr("Read only")
+        case "accept-edits", "acceptEdits": return tr("Accept edits")
         case "plan": return tr("Plan mode")
         case "auto": return tr("Auto-approve (classifier)")
         case "dontAsk": return tr("Don't ask (deny unless allowed)")

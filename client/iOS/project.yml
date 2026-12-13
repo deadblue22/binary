@@ -21,6 +21,11 @@ targets:
     sources:
       - path: Sources
       - path: Resources
+      - path: ../Resources/BinaryAgents.xcassets
+        group: Resources
+        buildPhase: resources
+      - path: ../Sources/Binary/Views/Agents.swift
+        group: Shared/Views
       - path: ../Resources/zh-Hans.json
         group: Resources
         buildPhase: resources

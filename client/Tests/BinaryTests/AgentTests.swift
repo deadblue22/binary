@@ -1,0 +1,79 @@
+import XCTest
+@testable import Binary
+
+final class AgentTests: XCTestCase {
+    func testProjectSettingsStayWithTheirAgentAcrossSaveAndRestore() throws {
+        let old = #"{"server":"35A1C06C-8C63-4694-8CAE-9750018D9882","folder":"/repo","model":"opus","permissionMode":"acceptEdits"}"#
+        var project = try JSONDecoder().decode(Project.self, from: Data(old.utf8))
+        var config = project.startConfig
+        XCTAssertEqual(config.provider, .claude)
+        config.select(.codex)
+        XCTAssertEqual(config.permissionMode, "")
+        XCTAssertEqual(config.model, "")
+        config.model = "gpt"
+        config.permissionMode = "read-only"
+        config.effort = "high"
+        config.select(.agy)
+        XCTAssertEqual(config.effort, "")
+        config.model = "gemini"
+        config.permissionMode = "plan"
+        project.startConfig = config
+        let bytes = try JSONEncoder().encode(project)
+        let copy = try JSONDecoder().decode(Project.self, from: bytes)
+        XCTAssertEqual(copy.model, "opus")
+        XCTAssertEqual(copy.permissionMode, "acceptEdits")
+        var reopened = copy.startConfig
+        XCTAssertEqual(reopened.provider, .agy)
+        XCTAssertEqual(reopened.model, "gemini")
+        reopened.select(.codex)
+        XCTAssertEqual(reopened.effort, "high")
+        XCTAssertEqual(reopened.permissionMode, "read-only")
+        reopened.select(.claude)
+        XCTAssertNil(reopened.agent)
+        XCTAssertEqual(reopened.model, "opus")
+    }
+
+    func testOnlyAdvertisedAgentsCanStartAndCapabilitiesAreScoped() throws {
+        let data = #"{"name":"Mac","hostname":"mac","os":"mac","arch":"arm64","version":"0","claudePath":"claude","claudeVersion":"2","home":"/home","models":[],"effortLevels":["max"],"permissionModes":["default"],"defaultPermissionMode":"default"}"#
+        var info = try JSONDecoder().decode(ServerInfo.self, from: Data(data.utf8))
+        XCTAssertTrue(info.canStart(.claude))
+        XCTAssertFalse(info.canStart(.codex))
+        XCTAssertFalse(info.canStart(.agy))
+        let models = [ModelInfo(value: "gpt", displayName: "GPT", supportedEffortLevels: ["high"])]
+        info.agents = [AgentInfo(id: "codex", status: "ready", models: models, effortLevels: ["low", "high"], permissionModes: ["read-only"], canFork: true)]
+        XCTAssertTrue(info.canStart(.codex))
+        XCTAssertEqual(info.scoped(.codex).levels("gpt"), ["high"])
+        XCTAssertEqual(info.scoped(.codex).permissionModes, ["read-only"])
+        XCTAssertEqual(info.scoped(.claude).levels(nil), ["max"])
+        XCTAssertEqual(info.scoped(.agy, AgentOptions(effortLevels: ["medium"])).levels(nil), ["medium"])
+        info.agents?[0].status = "login"
+        XCTAssertFalse(info.canStart(.codex))
+    }
+
+    private func session(_ agent: String?) -> SessionSummary {
+        SessionSummary(agent: agent, id: (agent.map { $0 + "-" } ?? "") + "native", title: "Review", cwd: "/repo", project: "",
+                       createdAt: Date(), updatedAt: Date(), state: "idle", live: false, permissionMode: "default",
+                       pending: 0, messages: 0, managed: false)
+    }
+
+    func testTerminalUsesNativeSessionID() {
+        XCTAssertEqual(session(nil).resumeCommand, "cd /repo && claude --resume native")
+        XCTAssertEqual(session("codex").resumeCommand, "cd /repo && codex resume native")
+        XCTAssertEqual(session("agy").resumeCommand, "cd /repo && agy --resume native")
+        XCTAssertEqual(ProjectGroup.folder(of: "/repo/.binary/worktrees/feature"), "/repo")
+    }
+
+    @MainActor
+    func testSearchStaysWithinSelectedAgent() {
+        let conn = ServerConnection(config: ServerConfig(name: "Mac", url: "http://localhost", token: "test"))
+        for s in [session(nil), session("codex"), session("agy")] { conn.upsert(s) }
+        let org = SessionOrganizer()
+        var pending = session("agy")
+        pending.pending = 1
+        conn.upsert(pending)
+        XCTAssertEqual(SidebarBuilder.build(conn, org: org, query: "", pendingOnly: true).flat?.first?.session.id, pending.id)
+        XCTAssertEqual(SidebarBuilder.build(conn, org: org, query: "Review").flat?.count, 3)
+        let matches = SidebarBuilder.build(conn, org: org, query: "Review", agent: .codex)
+        XCTAssertEqual(matches.flat?.map(\.session.id), ["codex-native"])
+    }
+}
