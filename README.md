@@ -20,7 +20,18 @@ Select an agent before sending the first message on Mac, iPhone or iPad. The sid
 
 After installing or signing in, refresh the agent in settings. If a service starts with a limited `PATH`, set absolute executable paths in `agentPaths` in `~/.binary/server.json` before starting the server. CLI versions used for integration tests were Codex 0.177.4 and agy 1.5.30. Options depend on the local CLI and account.
 
-Codex lists reasoning levels per model. Persistent appears when the server advertises it for the selected model. **Approve for me** delegates approvals to Codex’s reviewer. **Full access** removes the Codex sandbox and approval prompts. Antigravity **Turbo** starts an ACP process that skips tool approval prompts. Switching back to **Request Review** uses a fresh process for the next turn. **Auto** appears when ACP advertises it for that session. Projects remember the selected permissions for future sessions.
+### Permissions and reasoning
+
+| Agent | Default for a new project | Other options |
+|---|---|---|
+| Codex | Ask for approval | Approve for me delegates reviews to Codex. Strict approval asks about untrusted commands. Read only prevents writes. Full access removes the sandbox and approval prompts. |
+| Antigravity CLI | Request Review | Accept edits, Plan mode and Turbo. Auto appears when ACP advertises it and requires terminal sandbox support. Turbo skips tool approvals. |
+
+**Full access and Turbo apply on the server running the agent.** Projects remember these choices for future sessions. Set `allowBypassPermissions` to `false` on the server to disallow both and Claude Code’s Bypass permissions. Finish or interrupt an active turn before switching into or out of Full access or Turbo.
+
+Choose the model before choosing reasoning effort. For example, GPT-6.3-Astra offers Persistent for long-running tasks when the server reports that level. If a model or option is missing, check the CLI version and account on the selected server, then refresh the agent in **Agent settings**.
+
+### Sending messages and resuming history
 
 A Mac and phone connected to the same binaryd can send, approve and interrupt turns. The first approval decision resolves the request for both clients. While a native turn runs, sending queues the message for the next turn. Choose **Add to current turn** to steer it instead.
 
@@ -38,7 +49,7 @@ The Claude-specific features below include transcript indexing for full-text sea
 | Images and files | Paste, drop or attach images, PDFs, Word and text files in the message box to send them to Claude; click images in the conversation to enlarge them |
 | Slash commands | Typing `/` at the start of a message lists the commands and skills Claude Code offers in that session's folder (its own, the user's, the project's, plugins' and MCP prompts), narrowing as you type; ↑↓ choose, ⇥ fills in the name, ↩ runs a command that takes no arguments, ⎋ closes the list (on iPhone and iPad, tap one). Commands only a terminal can run are left out. In a session, `/mcp` lists its MCP servers above the message box with their status (connected, failed with the error, needs sign-in, connecting, disabled); ↑↓ choose and ↩ reconnects one (or click Reconnect), ⎋ closes. Servers that need sign-in still have to be signed in from `claude` in a terminal |
 | Model / Effort | Set per session; while the process runs, switching the model or a low–xhigh effort takes effect immediately, and `max` restarts the process automatically before the next turn (the session stays the same) |
-| Groups and subagents | Sessions can be organized into groups (Claude Code session tags); sessions the Claude desktop app spawned from another session are nested under their parent; each session's subagents (Task / Agent tool) can be viewed on their own. "Ungrouped Sessions by Project" in the list's menu splits the sessions outside groups into one section per starred project on each server, in the order they were starred and even before they have sessions, with the other projects in an "Other Projects" section that starts folded (sessions in a worktree under `.claude/worktrees` count as their repository's). Sections show the saved project's name; the star that shows when hovering a section's header stars or unstars it, and its menu edits or deletes the saved project (or saves a plain folder as one) and archives all its sessions at once |
+| Groups and subagents | Sessions can be organized into groups (Claude Code session tags); sessions the Claude desktop app spawned from another session are nested under their parent; each session's subagents (Task / Agent tool) can be viewed on their own. "Ungrouped Sessions by Project" in the list's menu splits the sessions outside groups into one section per starred project on each server, in the order they were starred and even before they have sessions, with the other projects in an "Other Projects" section that starts folded (sessions in worktrees under `.claude/worktrees` or `.binary/worktrees` count as their repository's). Sections show the saved project's name; the star that shows when hovering a section's header stars or unstars it, and its menu edits or deletes the saved project (or saves a plain folder as one) and archives all its sessions at once |
 | Follow-ups | A title that starts with a `[status]` (the `[status]subject` form many project instructions ask Claude to keep, e.g. `[waiting on review]PR 1271`) shows that status as a chip: amber while open, gray once its first word is `done` or `stopped` (older `已完成` / `已停止` titles count too). Open ones stay in Recent however old they are, Show → Follow-up lists just them, and Recent ends each server with "N older hidden · Show more" for the rest |
 | Session tools | In sessions Binary starts, Claude can use `get_session` / `set_session_title` to read and change the session title (same names and parameters as in the Claude desktop app), so project instructions that ask it to maintain the title still work |
 | Claude in Chrome | Sessions Binary starts get the `mcp__claude-in-chrome__*` tools, as in interactive Claude Code and the desktop app, so Claude can work in your own Chrome with your logins instead of a blank automated browser |
@@ -168,12 +179,14 @@ The app keeps its settings, projects and cache in its own container, in the same
 - Text size: Small / Medium (default) / Large / Extra Large, also adjustable with ⌘+ / ⌘- / ⌘0.
 
 ### Sidebar: status, groups, pinning, archiving, sorting
-| Dot | Meaning |
+| Sidebar indicator | Meaning |
 |---|---|
 | Pulsing | Running / starting |
 | Orange badge | Waiting for approval or an answer (when a parent row is collapsed, its child sessions' pending approvals are counted on the parent) |
 | Green | Idle, process still running (responds to messages immediately) |
-| Gray | Idle, no process (resumed automatically when you send a message; takes a few seconds to start) |
+| No activity indicator | Idle session with no active process |
+| History clock | Imported history. Confirm handoff before sending. |
+| Pause circle | Interrupted Binary turn. Resuming releases any queued messages. |
 | Pulsing purple | Another program (Claude desktop app, tmux, terminal, IDE) is running this turn |
 | Red | The last start or run failed |
 
@@ -199,6 +212,11 @@ Each session takes a single row; activity descriptions and errors are in the too
 - Jumping to a nested item from a notification, a Task card or "Back to Parent Session" expands the parent row and scrolls it into view.
 
 ### Sessions held by another program
+
+For **Codex and Antigravity CLI**, use the [handoff and fork controls](#sending-messages-and-resuming-history). A history clock indicates that Binary cannot verify activity in the other client. These sessions do not increase the running count on a collapsed project. After a restart, Binary does not replay interrupted prompts.
+
+The following behavior applies to **Claude Code**.
+
 - Binary can always keep talking in such a session: when it's idle (including when only background tasks are left), messages are sent directly. A hint above the message box says that to continue over there, first close and reopen it there (in tmux / a terminal, quit claude and resume), otherwise that side won't see the conversation from Binary.
 - While the other side is running a turn, messages you send are queued and sent in order when that turn ends. Queued messages appear above the message box and can be cancelled with ✕; those sent from here can also be edited with ✏ (taken back into the message box).
 - The menu next to the send button has "Fork and Continue Here": it makes a copy with the same directory, settings and group to continue in Binary, nested under the original session, leaving the original untouched.
@@ -208,7 +226,7 @@ Each session takes a single row; activity descriptions and errors are in the too
 - The blank screen shows ⌥⌘0 (new project) under the title in faint text, so the shortcut is visible without opening the menu bar.
 - A project = name + server + folder + branch + whether to use a worktree + environment variables. Projects are kept on the server they belong to, so every client (the Mac app, the iPhone) has the same ones and the same stars; a server older than this keeps them on each client only. When editing, pick the folder with the remote directory browser; branches come from the server's git info (branch and worktree are unavailable outside a git repository). "Delete Project" only removes the saved project, not the folder.
 - The new-session dialog can also change the branch and worktree just for this session:
-  - With worktree checked: creates a worktree at `<repo>/.claude/worktrees/<name>` on branch `claude/<name>`, branched from the selected branch (same as the Claude desktop app).
+  - With worktree checked, Claude Code creates `.claude/worktrees/<name>` on `claude/<name>`. Codex and agy use `.binary/worktrees/<name>` on `codex/<name>` or `agy/<name>`. All start from the selected branch.
   - Without worktree but with another branch selected: first switches the directory to that branch; if the directory has uncommitted changes, the server refuses and explains why.
   - A directory not yet saved as a project can be saved with "Save as Project…".
 - For sessions running in a worktree, the info panel shows the worktree path.
@@ -261,7 +279,9 @@ These are the defaults. Settings ▸ Shortcuts changes most of them: click a key
 
 ### Model, effort, permission mode
 
-These affect only the current session. The server checks the model list when a client connects if there has been no check in the last hour. It checks hourly while clients stay connected and pushes changes automatically. Choose "Custom…" to enter any model ID or alias. "Default" means using Claude Code's own setting. While the process runs, switching the model or a low–xhigh effort takes effect immediately, and `max` restarts the process automatically before the next turn (the session stays the same).
+For Codex and Antigravity, changes apply to the next turn. See [Permissions and reasoning](#permissions-and-reasoning).
+
+For Claude Code, the server checks the model list when a client connects if there has been no check in the last hour. It checks hourly while clients stay connected and pushes changes automatically. Choose "Custom…" to enter any model ID or alias. "Default" means using Claude Code's own setting. While the process runs, switching the model or a low–xhigh effort takes effect immediately, and `max` restarts the process automatically before the next turn (the session stays the same).
 
 - Click the effort below the message box to open the adjustment panel: the large text is the current level, colored on a gradient from blue at low to orange at max; the row below is the model, which opens the model menu; below that is a slider that snaps to the levels the server provides and commits on release. The ↺ at the top right restores "Default".
 - With "Default", it shows what that actually is: below the message box and in the info panel it reads "Default · Medium" or "Default · Opus 5.5" (the effort and model actually in effect on the last turn), and the slider in the panel is dimmed at that level; before any turn has run, it reads just "Default" and the slider sits in the middle.
@@ -298,9 +318,9 @@ When connected to an older server (without the groups, child sessions or subagen
 | `agentPaths` | server `PATH` | Optional executable paths, e.g. `{"codex":"/opt/bin/codex","agy":"/opt/bin/agy"}` |
 | `agents` | all enabled | Server-wide switches for `claude`, `codex` and `agy`. Set a key to `false` to disable it. |
 | `claudePath` | bundled with the SDK | Use your own Claude Code install instead (compatibility not guaranteed if versions don't match) |
-| `idleTimeoutMinutes` | `30` | How long a claude process may stay idle before it is reclaimed; `0` never reclaims; processes with background tasks running are not reclaimed |
+| `idleTimeoutMinutes` | `30` | Minutes before an idle session process closes. Use `0` to keep it open. Background work prevents cleanup. |
 | `allowBypassPermissions` | `true` | Allow Claude bypass permissions, Codex Full access and Antigravity Turbo |
-| `defaultPermissionMode` | `auto` | Permission mode used when none is set for a session |
+| `defaultPermissionMode` | `auto` | Default permission mode for Claude Code |
 | `tlsCert` / `tlsKey` | empty | Enables HTTPS when both are set |
 | `keepEnv` | empty | Extra `CLAUDE_CODE_*` environment variables passed through to claude |
 | `desktopLinks` | `true` | Read parent/child sessions and SSH sessions from the Claude desktop app's session records (read-only, see below) |
@@ -313,10 +333,10 @@ Other commands: `binaryd token` (prints the address and token), `binaryd session
 
 ## API
 
-REST + SSE; see [docs/DESIGN.md](docs/DESIGN.md) for the full reference. For example:
+See the [REST and SSE reference](docs/DESIGN.md). Send `X-Binary-Agents: 1` on the server info, session list and global event requests to include all agents. Older clients receive Claude Code sessions only.
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:7350/api/v1/sessions
+curl -H "Authorization: Bearer $TOKEN" -H "X-Binary-Agents: 1" http://127.0.0.1:7350/api/v1/sessions
 ```
 
 ```bash
@@ -370,6 +390,8 @@ To try a pull request or branch without touching this checkout or the installed 
 The iOS app reads its own set (see `client/iOS/Sources/App/PhoneDebugHooks.swift`), passed with `SIMCTL_CHILD_<name>=… xcrun simctl launch <device> <bundle id>`: `BINARY_SELECT`, `BINARY_SELECT_SERVER`, `BINARY_SELECT_AGENT`, `BINARY_NEW_SESSION`, `BINARY_INFO=1` (info sheet), `BINARY_SETTINGS=1`, `BINARY_SET_LANGUAGE`, `BINARY_NO_NOTIFICATIONS=1`, `BINARY_SERVER` + `BINARY_TOKEN` (add a server), and `BINARY_SEND_TEXT`, `BINARY_EXPAND_TOOLS`, `BINARY_SCROLL_TOP` as above.
 
 ## Known limitations
+
+- External Codex and Antigravity CLI processes cannot be controlled by Binary. Only sessions running through the connected binaryd support live approvals and interrupts. Antigravity App and IDE history is outside the CLI catalog.
 
 - Sessions held by another program (Claude desktop app, terminal, tmux, IDE): you can't see their output as it streams, answer their permission requests, or interrupt a turn they're running. Binary can keep talking at any time (before sending, it restarts its own process if needed to pick up the other side's latest progress); but that program's process only remembers the version it read itself, so before continuing over there, close and reopen the session there, or the conversation will fork.
 - The history API doesn't provide per-turn effort, cost or duration: the divider at the end of each turn comes only from live output, and the sidebar's last model and preview are available only after the session has been viewed or run by Binary.

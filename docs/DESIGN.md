@@ -85,7 +85,10 @@ server/
   src/normalize.ts     SDK messages → Entry for client rendering
   src/log.ts           Subscriber, ordered Log deduplicated by uuid
   src/session.ts       a single session: query() lifecycle, canUseTool, streaming fragments, merging with history
-  src/manager.ts       session registry, list refresh, external state, summaries, settings updates, subagents
+  src/manager.ts       session registry, summaries, settings, handoff and queue dispatch
+  src/agents.ts        per-server CLI discovery, capabilities and native session catalog
+  src/agent-rpc.ts     stdio JSON-RPC transport and per-process request IDs
+  src/agent-session.ts native history, streaming, permissions and turn lifecycle
   src/api.ts           REST + SSE + auth
   src/service.ts       launchd / systemd --user
   test/                node:test; fake-claude.mjs is a fake CLI speaking the same protocol
@@ -122,6 +125,10 @@ external: Claude Code's running-session records show it open in a terminal, IDE 
 
 ### 3.4 Settings changes
 
+For Codex and agy, settings apply to the next turn. Use `agents[].permissionModes` and the model’s `supportedEffortLevels` from `/info`. Session-specific `agentOptions` take precedence. Codex routes `auto-review` to `auto_review` and uses an unrestricted sandbox for `full-access`. ACP Turbo is a process flag. Binary changes the session process when switching between Turbo and review. Server policy `allowBypassPermissions: false` excludes Full access and Turbo.
+
+The following table describes Claude Code.
+
 | Setting | Process alive | No process |
 |---|---|---|
 | model | `setModel()`, immediate | Stored, used by the next `query({ model })` |
@@ -134,18 +141,21 @@ external: Claude Code's running-session records show it open in a terminal, IDE 
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/info` | Host info, Claude Code version, model list, effort levels, permission modes, defaults |
-| GET | `/sessions` | Summaries of all sessions (including `tag`, `parentId`, `subagentCount`, `sshHost`, `cwdExists`, `external`) |
-| POST | `/sessions` | `{cwd, prompt?, images?, model?, effort?, permissionMode?, title?, tag?, parentId?, branch?, worktree?, env?}` creates a session. `worktree: true` creates `<repo>/.claude/worktrees/<name>` from `branch` (default: current HEAD) on branch `claude/<name>` (same as the desktop app); without a worktree, `branch` is checked out in the original folder, refused if there are uncommitted changes. `env` holds extra environment variables for this session's claude process |
+| GET | `/info` | Host and Claude defaults. With the agent header, `agents` includes status, version, models, effort levels, permission modes and fork support. |
+| PUT | `/agents/{agent}` | `{"enabled":false}` disables the agent for all clients. Returns 409 while work is pending. |
+| POST | `/agents/{agent}/refresh` | Repeat discovery and return the agent list. |
+| GET | `/sessions` | Session summaries. Native sessions include `agent`, `agentSource` and `requiresHandoff`. A read-only session can be idle. |
+| POST | `/sessions` | `{agent?, cwd, prompt?, images?, model?, effort?, permissionMode?, title?, tag?, parentId?, branch?, worktree?, env?}`. Agent IDs are `claude` (default), `codex` and `agy`. A worktree uses the agent’s branch prefix. |
+| POST | `/sessions/{id}/takeover` | Confirm handoff for imported Codex or agy history. Claude takeover can interrupt the external process. |
 | GET | `/sessions/{id}` | A single summary |
 | PATCH | `/sessions/{id}` | `{model?, effort?, permissionMode?, title?, tag?}` |
 | GET | `/sessions/{id}/entries?before=&limit=&beforeUuid=` | Page backwards; `beforeUuid` locates by entry uuid (entries in the client cache come from an older log, so their seq no longer matches) |
-| POST | `/sessions/{id}/messages` | `{text, images?}` sends a message (while running, it goes into Claude Code's queue); images are base64 PNG/JPEG/GIF/WebP, up to 5MB each and 20 per message. If the session can't run locally (`sshHost` is set, or the working directory doesn't exist), returns 409 with the reason. If another program is running a turn in this session, the message is queued on the server first (returns 202 `{queued: <id>}`) and sent in order once that turn ends |
+| POST | `/sessions/{id}/messages` | `{text, images?, steer?}`. Returns 409 if handoff is required or the folder is unavailable. A queued message returns 202 with `queued` set to its ID. Use `steer: true` only for a running Codex or agy turn. |
 | DELETE | `/sessions/{id}/queue/{qid}` | Cancel a message that is still queued |
 | GET | `/sessions/{id}/file?path=` | A file mentioned in a message (relative paths resolve against the session directory), with the matching Content-Type, up to 50MB; the client loads it in a web view through a custom URL scheme, and relative resources in HTML go through the same endpoint |
 | GET | `/commands?session=` or `?cwd=` | Slash commands and skills for the message box (`name`, `description`, `argumentHint?`, `aliases?`, `builtin?`): a live session's list as its process reports it (replaced on `commands_changed`); otherwise a short-lived process started in the session's folder (or `cwd`, for a session not created yet) answers at initialize, cached per folder for a minute. Terminal-only commands (from init's `terminal_slash_commands`) and internal `__` ones are left out |
 | GET | `/usage?refresh=1` | Plan usage of the Claude account on this server (percentages and reset times for the 5-hour, 7-day and other windows), from the SDK's usage interface (experimental), read only through a live session process when a turn ends or with `refresh=1` (binaryd starts no claude process for it); without `refresh` the cached reading is returned |
-| POST | `/sessions/{id}/fork` | `{title?, text?, images?}` copies the session into a new one with the SDK's `forkSession` (new id, same history, title gets "(fork)" appended by default), with the same directory, settings and group, nested under the original session; with `text` / `images`, sends them in the copy right away. The original session is untouched |
+| POST | `/sessions/{id}/fork` | `{title?, text?, images?}` creates a child session with copied history in the same folder. Check `canFork` before calling. |
 | GET | `/sessions/{id}/images/{key}` | Original image from a user message (the `image` field of an image block); the server caches at most 48MB per session and returns 404 once evicted |
 | POST | `/sessions/{id}/interrupt` | Interrupt the current turn |
 | POST | `/sessions/{id}/stop` | Stop the process (the session itself is kept) |
@@ -156,7 +166,7 @@ external: Claude Code's running-session records show it open in a terminal, IDE 
 | GET | `/fs/recent` | Working directories used by recent sessions, archived ones left out |
 | GET | `/fs/git?path=` | Branches of the repository containing the folder (most recently committed first), current branch, whether there are uncommitted changes, existing worktrees |
 | POST | `/fs/mkdir` | `{path}` creates a directory |
-| GET | `/events` | SSE: `sessions` snapshot, then `layout`; `session` updates, `removed`, `layout`, `usage` |
+| GET | `/events` | SSE snapshots and updates for sessions, layout, models and usage. The agent header enables `agents` events and native sessions. |
 | GET / PUT | `/layout` | Pinned and archived sessions, the group order and the projects, shared by every client of this server. PUT sets any of `pinned`, `archived`, `groupOrder`, `projects` (objects with a string `id`, kept as sent), each stamped in `at` with when the client changed it (ms, its clock; now when left out); a field older than the stored one is ignored, so a client that was offline can't undo a newer change. Changes go out as a `layout` event |
 | GET | `/sessions/{id}/events?since=&gen=&tail=&after=&compress=` | SSE: `snapshot`, `delta`, `entries`, `partial`, `session`, `permission`, `permissions`, `permission_resolved`, `notice`. `since`/`gen` resume the same log; otherwise, if `after` (uuids of the newest few entries in the client cache, newest first) matches, only what follows is sent (`delta`: `{gen, anchor, anchorSeq, entries, session, partial, permissions}`); if it doesn't match, or there are more new entries than `tail`, a `snapshot` of the latest `tail` entries is sent (default 300). With `compress=gzip` and an `Accept-Encoding: gzip` request header, the whole event stream is gzipped and flushed after every write |
 
