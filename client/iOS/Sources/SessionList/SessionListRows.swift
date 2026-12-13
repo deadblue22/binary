@@ -33,6 +33,8 @@ struct SessionListRow: View {
     private var pending: Int { s.pending + (expanded ? 0 : node.childPending) }
     private var subtasks: Int { node.children.count + (s.subagentCount ?? 0) }
     private var nested: Bool { depth > 0 }
+    /// Done but changed since the user last looked: bold title, dot at the end.
+    private var unseen: Bool { SidebarBuilder.isUnseenDone(s, org: org) }
 
     var body: some View {
         Button(action: onOpen) {
@@ -105,7 +107,7 @@ struct SessionListRow: View {
             StatusChip(status: status)
         }
         Text(titleStatus.map { $0.subject.isEmpty ? s.title : $0.subject } ?? s.title)
-            .font(font.weight(pending > 0 ? .semibold : .regular))
+            .font(font.weight(pending > 0 || unseen ? .semibold : .regular))
             .foregroundStyle(theme.c.text)
             .lineLimit(1)
         if node.pinned { marker("pin.fill") }
@@ -116,9 +118,10 @@ struct SessionListRow: View {
     /// Time, approvals waiting, and room for the subtask count.
     @ViewBuilder
     private var ends: some View {
+        if unseen && pending > 0 { UnseenDot() }
         Group {
             if pending > 0 { CountBadge(count: pending, tint: theme.c.warning) }
-            else if SidebarBuilder.isUnseenDone(s, org: org) { UnseenDot() }
+            else if unseen { UnseenDot() }
             else if s.requiresHandoff == true && !viewOnly { HandoffIcon(session: s).foregroundStyle(theme.c.textMuted) }
             else if s.shownState != .idle { StatusDot(state: s.shownState, live: s.live) }
             else { Color.clear.frame(height: 1) }

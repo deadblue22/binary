@@ -361,6 +361,8 @@ struct SessionRow: View {
     /// The title's leading `[status]`, unless status tags are switched off.
     private var titleStatus: TitleStatus? { org.showStatusTags ? TitleStatus(s.title) : nil }
     private var lit: Bool { selected || batched }
+    /// Done but changed since the user last looked: bold title, dot at the end.
+    private var unseen: Bool { SidebarBuilder.isUnseenDone(s, org: org) }
     private var nested: Bool { position.depth > 0 }
 
     /// Approvals waiting here, plus in nested sessions while they're hidden.
@@ -377,7 +379,7 @@ struct SessionRow: View {
                 StatusChip(status: status, lit: lit)
             }
             Text(titleStatus.map { $0.subject.isEmpty ? s.title : $0.subject } ?? s.title)
-                .font(theme.font(.rowTitle).weight(selected ? .medium : .regular))
+                .font(theme.font(.rowTitle).weight(unseen ? .semibold : selected ? .medium : .regular))
                 .foregroundStyle(lit ? theme.c.selectionText : (nested ? theme.c.text.opacity(0.92) : theme.c.text))
                 .lineLimit(1)
                 .layoutPriority(1)
@@ -408,10 +410,11 @@ struct SessionRow: View {
                     .overlay(Capsule().strokeBorder(lit ? theme.c.selectionText.opacity(0.35) : theme.c.border))
                     .fixedSize()
             }
+            if unseen && pending > 0 { UnseenDot(lit: lit) }
             Group {
                 if pending > 0 {
                     CountBadge(count: pending, tint: theme.c.warning)
-                } else if SidebarBuilder.isUnseenDone(s, org: org) {
+                } else if unseen {
                     UnseenDot(lit: lit)
                 } else if s.requiresHandoff == true && !viewOnly {
                     HandoffIcon(session: s)
