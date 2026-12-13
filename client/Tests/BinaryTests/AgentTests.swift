@@ -56,6 +56,17 @@ final class AgentTests: XCTestCase {
                        pending: 0, messages: 0, managed: false)
     }
 
+    func testHandoffLabelDistinguishesHistoryFromInterruptedTurns() {
+        var s = session("codex")
+        s.requiresHandoff = true
+        s.agentSource = "cli"
+        XCTAssertEqual(s.statusText, tr("External history"))
+        s.agentSource = "Binary"
+        XCTAssertEqual(s.statusText, tr("Interrupted session"))
+        s.requiresHandoff = false
+        XCTAssertEqual(s.statusText, SessionState.idle.label)
+    }
+
     func testTerminalUsesNativeSessionID() {
         XCTAssertEqual(session(nil).resumeCommand, "cd /repo && claude --resume native")
         XCTAssertEqual(session("codex").resumeCommand, "cd /repo && codex resume native")

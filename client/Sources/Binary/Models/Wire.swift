@@ -222,7 +222,9 @@ extension SessionSummary {
 
     /// Status in words. A turn running elsewhere names the program.
     var statusText: String {
-        if requiresHandoff == true { return tr("External history") }
+        if requiresHandoff == true {
+            return agentSource == "Binary" ? tr("Interrupted session") : tr("External history")
+        }
         let shown = shownState
         if let x = hold {
             return shown == .external ? tr("Working in \(x.shortName)") : SessionState.idle.label

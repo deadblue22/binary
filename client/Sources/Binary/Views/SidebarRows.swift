@@ -414,7 +414,8 @@ struct SessionRow: View {
                 } else if SidebarBuilder.isUnseenDone(s, org: org) {
                     UnseenDot(lit: lit)
                 } else if s.requiresHandoff == true && !viewOnly {
-                    Image(systemName: "eye").foregroundStyle(theme.c.external)
+                    HandoffIcon(session: s)
+                        .foregroundStyle(lit ? theme.c.selectionText.opacity(0.72) : theme.c.textMuted)
                 } else if s.shownState != .idle || s.live || s.hasBackgroundWork {
                     StatusDot(state: s.shownState, live: s.live, background: s.hasBackgroundWork)
                 } else {

@@ -241,6 +241,19 @@ struct AgentDefaults: View {
     }
 }
 
+struct HandoffIcon: View {
+    let session: SessionSummary
+    var compact = true
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Image(systemName: session.agentSource == "Binary" ? "pause.circle" : "clock.arrow.circlepath")
+            .font(.system(size: theme.size(compact ? .small : .callout), weight: .medium))
+            .symbolRenderingMode(.monochrome)
+            .accessibilityLabel(session.statusText)
+    }
+}
+
 struct HandoffBar: View {
     let controller: SessionController
     let session: SessionSummary
@@ -250,8 +263,14 @@ struct HandoffBar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label(session.agentSource == "Binary" ? tr("Interrupted session") : tr("External history"), systemImage: "eye")
-                .foregroundStyle(theme.c.external)
+            HStack(spacing: 6) {
+                HandoffIcon(session: session, compact: false)
+                    .foregroundStyle(theme.c.textMuted)
+                    .accessibilityHidden(true)
+                Text(session.statusText)
+                    .font(theme.font(.body).weight(.semibold))
+                    .foregroundStyle(theme.c.heading)
+            }
             Text(tr("Binary cannot see whether the original client is still running. Stop it before resuming here. A fork shares the working directory."))
                 .font(theme.font(.callout)).foregroundStyle(theme.c.textMuted)
                 .fixedSize(horizontal: false, vertical: true)

@@ -119,7 +119,7 @@ struct SessionListRow: View {
         Group {
             if pending > 0 { CountBadge(count: pending, tint: theme.c.warning) }
             else if SidebarBuilder.isUnseenDone(s, org: org) { UnseenDot() }
-            else if s.requiresHandoff == true && !viewOnly { Image(systemName: "eye").foregroundStyle(theme.c.external) }
+            else if s.requiresHandoff == true && !viewOnly { HandoffIcon(session: s).foregroundStyle(theme.c.textMuted) }
             else if s.shownState != .idle { StatusDot(state: s.shownState, live: s.live) }
             else { Color.clear.frame(height: 1) }
         }.frame(width: 18)
