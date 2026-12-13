@@ -67,6 +67,40 @@ final class AgentTests: XCTestCase {
         XCTAssertEqual(s.statusText, SessionState.idle.label)
     }
 
+    @MainActor
+    func testFoldedProjectDoesNotCountImportedOrInterruptedHistoryAsRunning() {
+        let server = UUID()
+        func node(_ s: SessionSummary) -> SidebarNode {
+            SidebarNode(session: s, ref: SessionRef(server: server, session: s.id))
+        }
+        var history = session("codex")
+        history.requiresHandoff = true
+        history.state = "external" // cached by the first multi-agent build
+        history.updatedAt = .distantPast
+        XCTAssertEqual(history.shownState, .idle)
+        XCTAssertFalse(SidebarBuilder.isRecent(history, pinned: false, cutoff: Date()))
+        var interrupted = session("agy")
+        interrupted.requiresHandoff = true
+        interrupted.agentSource = "Binary"
+        var project = ProjectGroup(server: server, folder: "/repo", name: "repo",
+                                   nodes: [node(history), node(interrupted)], collapsed: true)
+        XCTAssertEqual(project.busy, 0)
+
+        var local = session("codex")
+        local.id = "codex-active"
+        local.state = "running"
+        local.live = true
+        project.nodes[0].children = [node(local)]
+        XCTAssertEqual(project.busy, 1)
+        var terminal = session(nil)
+        terminal.state = "external"
+        terminal.external = ExternalHold(busy: true, holder: "terminal")
+        project.nodes.append(node(terminal))
+        XCTAssertEqual(project.busy, 2)
+        terminal.external?.busy = false
+        XCTAssertEqual(node(terminal).busy, 0)
+    }
+
     func testTerminalUsesNativeSessionID() {
         XCTAssertEqual(session(nil).resumeCommand, "cd /repo && claude --resume native")
         XCTAssertEqual(session("codex").resumeCommand, "cd /repo && codex resume native")

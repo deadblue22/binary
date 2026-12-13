@@ -177,6 +177,7 @@ struct SessionListRow: View {
 
     /// What it's doing while it works or waits, or why it failed.
     private var detail: String? {
+        if s.requiresHandoff == true { return s.statusText }
         if let x = s.hold, x.working { return s.statusText }
         if s.shownState != .idle && !s.status.isBusy && s.status != .error {
             // Only background subagents keep it working.

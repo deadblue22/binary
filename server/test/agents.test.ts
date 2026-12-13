@@ -41,6 +41,11 @@ test('old clients only see Claude, imported native IDs remain distinct and read-
   assert.equal((await api('sessions')).data.sessions.length, 3);
   for (const id of ['codex-shared', 'agy-shared']) {
     assert.equal(m.summary(id)?.requiresHandoff, true);
+    assert.equal(m.summary(id)?.state, 'idle');
+    assert.equal(m.summary(id)?.external, undefined);
+    await m.session(id)!.ensureLoaded();
+    assert.equal(m.summary(id)?.state, 'idle');
+    assert.equal(m.summary(id)?.live, false);
     assert.equal((await api('sessions/' + id + '/messages', { text: 'blocked' })).status, 409);
     await assert.rejects(m.update(id, { model: 'test' }));
     const fork = await m.fork(id, {});
@@ -52,6 +57,7 @@ test('old clients only see Claude, imported native IDs remain distinct and read-
   }
   const path = 'sessions/codex-shared/messages';
   assert.equal((await api(path, { text: 'hold' })).status, 202);
+  assert.equal(m.summary('codex-shared')?.state, 'running');
   assert.ok((await api(path, { text: 'next' })).data.queued);
   await api(path, { text: 'extra', steer: true });
   const s = m.session('codex-shared')!;
@@ -126,6 +132,8 @@ test('restarting twice after an interrupted native turn requires confirmation be
   const s = h.manager.session(id)!;
   assert.ok(s instanceof AgentSession);
   assert.equal(s.owned, false);
+  assert.equal(h.manager.summary(id)?.state, 'idle');
+  assert.equal(h.manager.summary(id)?.requiresHandoff, true);
   assert.equal(s.queued.length, 1);
   await assert.rejects(s.send('other'));
   h.manager.takeover(id);

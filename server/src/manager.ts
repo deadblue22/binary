@@ -1385,7 +1385,8 @@ export class Manager implements SessionHost, SessionToolHost {
       sum.pending = s.pendingCount;
       sum.messages = s.messageCount;
     }
-    if (sum.requiresHandoff && sum.state === 'idle') sum.state = 'external';
+    // Handoff controls write access. An imported thread alone says nothing
+    // about whether another process has an active turn.
     if (!sum.preview && info?.firstPrompt) sum.preview = preview(info.firstPrompt, 140);
 
     // Held by a claude process in the desktop app, a terminal, tmux or an IDE, not ours.

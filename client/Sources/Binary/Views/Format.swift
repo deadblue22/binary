@@ -355,7 +355,7 @@ struct StatusPill: View {
     @Environment(\.theme) private var theme
 
     private var label: String {
-        if let text, state != .idle { return text }
+        if let text, state != .idle || (!live && !background) { return text }
         if state == .external, let h = hold {
             return tr("Working in \(h.shortName)")
         }

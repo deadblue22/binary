@@ -136,7 +136,12 @@ struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
     /// them in order (newer servers).
     var queued: [QueuedMessage]?
 
-    var status: SessionState { SessionState(rawValue: state) ?? .idle }
+    var status: SessionState {
+        // Older servers and cached lists marked all read-only history as external.
+        // Preserve real external holds and legacy Claude sessions.
+        if state == "external", requiresHandoff == true, external == nil { return .idle }
+        return SessionState(rawValue: state) ?? .idle
+    }
     /// The group (tag) name, nil when ungrouped.
     var group: String? {
         guard let t = tag?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }

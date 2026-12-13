@@ -482,7 +482,11 @@ struct SessionRow: View {
             lines.append(s.sshHost.map { tr("View only · SSH on \($0)") } ?? tr("View only · folder no longer exists"))
         }
         if let held = s.holdText { lines.append(held) }
-        if let a = s.activity, !a.isEmpty { lines.append(a) } else if s.status == .external && s.hold == nil { lines.append(s.statusText) }
+        if let a = s.activity, !a.isEmpty {
+            lines.append(a)
+        } else if s.requiresHandoff == true || (s.status == .external && s.hold == nil) {
+            lines.append(s.statusText)
+        }
         if s.status == .error, let e = s.error, !e.isEmpty { lines.append(e) }
         if let n = s.subagentCount, n > 0 { lines.append(tr("\(n) subagents")) }
         if !node.children.isEmpty { lines.append(tr("\(node.children.count) child sessions")) }
