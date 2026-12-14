@@ -1377,7 +1377,7 @@ export class Manager implements SessionHost, SessionToolHost {
     if (tag) sum.tag = tag;
     const parentId = rec?.parentId || this.desktop.parentOf(id);
     if (parentId && (this.infos.has(parentId) || this.store.get(parentId) || this.registry.threads.has(parentId))) sum.parentId = parentId;
-    const subagents = this.subagentCounts.get(id);
+    const subagents = a ? this.registry.subagents.get(id) : this.subagentCounts.get(id);
     if (subagents) sum.subagentCount = subagents;
 
     if (s) {
@@ -1697,7 +1697,7 @@ export class Manager implements SessionHost, SessionToolHost {
   async subagents(id: string): Promise<SubagentInfo[]> {
     const s = this.session(id);
     if (!s) throw new HttpError(404, T('sessionNotFound'));
-    if (s instanceof AgentSession) return [];
+    if (s instanceof AgentSession) return s.subagents();
     const ids = await listSubagents(id).catch(() => [] as string[]);
     const metas = ids.length ? subagentMetas(id, this.cwdFor(id) || s.cwd) : new Map<string, SubagentMeta>();
     // Only a claude process on the session (ours or another program's) runs its subagents.
@@ -1732,7 +1732,11 @@ export class Manager implements SessionHost, SessionToolHost {
   async subagentEntries(id: string, agentId: string): Promise<Entry[]> {
     const s = this.session(id);
     if (!s) throw new HttpError(404, T('sessionNotFound'));
-    if (s instanceof AgentSession) return [];
+    if (s instanceof AgentSession) {
+      const entries = await s.subagentEntries(agentId);
+      if (!entries) throw new HttpError(404, T('sessionNotFound'));
+      return entries;
+    }
     const msgs = (await getSubagentMessages(id, agentId)) as unknown as RawMessage[];
     return toEntries(msgs, { subagent: true }).map((e, i) => ({ ...e, seq: i + 1 }));
   }

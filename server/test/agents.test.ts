@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { createServer } from 'node:http';
-import { chmodSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { AgentSession } from '../src/agent-session.js';
 import { createHandler } from '../src/api.js';
@@ -210,4 +211,87 @@ test('ACP Turbo stays session-local and is removed on returning to review', asyn
     assert.ok(!h.manager.registry.info[agent].permissionModes.includes(permissionMode));
     await assert.rejects(h.manager.create({ cwd: h.cwd, agent, permissionMode }));
   }
+});
+
+/** Codex's and Antigravity's own subagent indexes, as they keep them on disk. */
+function writeIndexes(home: string) {
+  const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
+  mkdirSync(join(home, '.codex'), { recursive: true });
+  const codex = new DatabaseSync(join(home, '.codex', 'state_5.sqlite'));
+  codex.exec(`create table threads (id text primary key, agent_nickname text, agent_path text, model text,
+    created_at integer, updated_at integer, created_at_ms integer, updated_at_ms integer);
+    create table thread_spawn_edges (parent_thread_id text, child_thread_id text primary key, status text);
+    insert into threads values ('kid1', 'Ramanujan', '/root/rules', 'gpt', 1, 2, 1000, 2000);
+    insert into thread_spawn_edges values ('shared', 'kid1', 'open'), ('elsewhere', 'kid2', 'open');`);
+  codex.close();
+  const agy = join(home, '.gemini', 'antigravity-cli');
+  mkdirSync(agy, { recursive: true });
+  const index = new DatabaseSync(join(agy, 'conversation_summaries.db'));
+  index.exec(`create table conversation_summaries (conversation_id text primary key, agent_name text, parent_conversation_id text,
+    step_count integer, last_modified_time datetime, not_fully_idle numeric, killed numeric);
+    insert into conversation_summaries values ('shared', '', '', 3, '2026-12-14 07:00:00+00:00', 0, 0),
+      ('child1', 'research', 'shared', 4, '2026-12-14 07:18:52.131408+00:00', 1, 0);`);
+  index.close();
+  const system = (id: string, ...parts: string[]) => {
+    const dir = join(agy, 'brain', id, '.system_generated', ...parts.slice(0, -1));
+    mkdirSync(dir, { recursive: true });
+    return join(dir, parts[parts.length - 1]);
+  };
+  writeFileSync(system('shared', 'subagents', 'child1.json'), JSON.stringify({
+    conversationId: 'child1', subagentDescriptor: { typeName: 'research', role: 'Bug Hunter' }, state: 'SUBAGENT_STATE_ALIVE' }));
+  writeFileSync(system('child1', 'messages', 'm1.json'), JSON.stringify({
+    sender: 'shared', recipient: 'child1', timestamp: '2026-12-14T07:18:23Z', content: 'Find the bug' }));
+  writeFileSync(system('child1', 'logs', 'transcript_full.jsonl'), [
+    { step_index: 0, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', created_at: '2026-12-14T07:18:23Z',
+      content: 'Preamble\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-14T07:18:23Z sender=shared priority=MESSAGE_PRIORITY_HIGH content=Find the bug\n</SYSTEM_MESSAGE>' },
+    { step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', created_at: '2026-12-14T07:18:24Z', thinking: 'Look',
+      tool_calls: [{ name: 'run_command', args: { CommandLine: 'ls' } }] },
+    { step_index: 2, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: '2026-12-14T07:18:25Z', content: 'a.txt' },
+    { step_index: 3, source: 'MODEL', type: 'PLANNER_RESPONSE', created_at: '2026-12-14T07:18:26Z', content: 'Found it' },
+  ].map(s => JSON.stringify(s)).join('\n') + '\n');
+}
+
+test('Codex and Antigravity subagents come from their indexes and open from the spawning call', async t => {
+  const { h, m } = await setup(t);
+  const home = join(h.root, 'agent-home');
+  writeIndexes(home);
+  Object.assign(m.registry.environment, { HOME: home, CODEX_HOME: join(home, '.codex') });
+  m.registry.countSubagents('codex');
+  m.registry.countSubagents('agy');
+  assert.equal(m.summary('codex-shared')?.subagentCount, 1);
+  assert.equal(m.summary('agy-shared')?.subagentCount, 1);
+
+  const [kid] = await m.subagents('codex-shared');
+  assert.deepEqual(kid, { id: 'kid1', title: 'rules · Ramanujan', entries: 0,
+    startedAt: new Date(1000).toISOString(), updatedAt: new Date(2000).toISOString() });
+  const entries = await m.subagentEntries('codex-shared', 'kid1');
+  assert.deepEqual(entries.map(e => [e.seq, e.blocks?.[0].text]), [[1, 'child answer']]);
+  // Another session's subagent isn't reachable through this one.
+  await assert.rejects(m.subagentEntries('codex-shared', 'kid2'), (e: Error & { status?: number }) => e.status === 404);
+
+  const [child] = await m.subagents('agy-shared');
+  assert.equal(child.title, 'Bug Hunter');
+  assert.equal(child.prompt, 'Find the bug');
+  assert.equal(child.entries, 4);
+  assert.equal(child.running, true);
+  assert.equal(child.updatedAt, '2026-12-14T07:18:52.131Z');
+  const steps = await m.subagentEntries('agy-shared', 'child1');
+  assert.deepEqual(steps.map(e => [e.kind, e.blocks?.map(b => b.type).join('+')]), [
+    ['user', 'text'], ['assistant', 'thinking+tool_use'], ['user', 'tool_result'], ['assistant', 'text']]);
+  assert.equal(steps[2].blocks?.[0].toolUseId, steps[1].blocks?.[1].id);
+  await assert.rejects(m.subagentEntries('agy-shared', '../shared'), (e: Error & { status?: number }) => e.status === 404);
+
+  // Live: the spawning call reads as an Agent call that names its subagent.
+  for (const id of ['codex-shared', 'agy-shared']) {
+    m.takeover(id);
+    const s = m.session(id)!;
+    await s.send('spawn');
+    await waitFor('spawn turn', () => s.state === 'idle');
+    const use = s.log.entries.flatMap(e => e.blocks ?? []).find(b => b.type === 'tool_use');
+    assert.equal(use?.name, 'Agent');
+    assert.deepEqual(use?.input, id === 'codex-shared'
+      ? { description: 'rules', agent_id: 'kid1', model: 'gpt' }
+      : { description: 'Bug Hunter', prompt: 'Find the bug', subagent_type: 'research' });
+  }
+  assert.equal((await m.subagents('codex-shared'))[0].running, true);
 });

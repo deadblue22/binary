@@ -8,6 +8,22 @@ import { Log } from './log.js';
 import { LocalizedError, T, errorText } from './i18n.js';
 import { preview, type Block, type Entry } from './normalize.js';
 import type { Store } from './store.js';
+import { agentPathName, agyChild, agySubagents, agyTranscript, codexSubagents, type NativeSubagent } from './native-subagents.js';
+
+/** What clients get per subagent, as for Claude Code sessions. */
+export interface SubagentSummary {
+  id: string;
+  title: string;
+  prompt?: string;
+  entries: number;
+  startedAt?: string;
+  updatedAt?: string;
+  running?: boolean;
+}
+
+/** A Codex subagent not heard from in this long has stopped, whatever its last activity said. */
+const SUBAGENT_QUIET_MS = 30 * 60_000;
+const iso = (ms?: number) => (ms ? new Date(ms).toISOString() : undefined);
 
 const now = () => new Date().toISOString();
 const textOf = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v) ?? '').slice(0, 32000);
@@ -57,6 +73,11 @@ export class AgentSession extends Session {
   private fragmentId?: string;
   private counter = 0;
   private tools = new Map<string, Payload>();
+  /** Codex subagents seen in this thread's items: their path and latest activity. */
+  private spawned = new Map<string, { path: string; kind: string; at: number }>();
+  /** Codex subagent thread status, reported on this connection while it runs them. */
+  private childActive = new Map<string, boolean>();
+  private childCache = new Map<string, { stamp: number; entries: Entry[] }>();
   options?: Partial<AgentInfo>;
 
   constructor(id: string, host: SessionHost, readonly agent: RemoteAgent, private registry: AgentRegistry, private store: Store) {
@@ -94,6 +115,7 @@ export class AgentSession extends Session {
       this.rpc = undefined;
       this.attached = false;
       this.settings = undefined;
+      this.childActive.clear();
       if (this.busy) this.finish(err);
       this.host.markDirty(this.id);
     };
@@ -256,10 +278,25 @@ export class AgentSession extends Session {
     });
   }
 
-  private codexItem(i: Payload, turn: string, time?: string): Entry[] {
+  /** `nested` converts a subagent's own items, whose spawns aren't this session's. */
+  private codexItem(i: Payload, turn: string, time?: string, nested = false): Entry[] {
     const id = `${turn}-${i.id}`;
     const at = i.startedAtMs ? new Date(i.startedAtMs).toISOString() : time;
     switch (i.type) {
+      case 'subAgentActivity': {
+        if (typeof i.agentThreadId !== 'string') return [];
+        const child = i.agentThreadId;
+        const when = i.completedAtMs || i.startedAtMs || (at ? Date.parse(at) : 0);
+        const known = this.spawned.get(child);
+        if (!nested && (i.kind === 'started' || known) && (!known || when >= known.at)) {
+          this.spawned.set(child, { path: i.agentPath || known?.path || '', kind: i.kind, at: when });
+        }
+        if (i.kind !== 'started') return [];
+        // Shaped like Claude Code's Agent call so clients can open the subagent from it.
+        const input = { description: agentPathName(i.agentPath || child), agent_id: child, ...(i.model && { model: i.model }) };
+        return [message(id, 'assistant', [{ type: 'tool_use', id, name: 'Agent', input }], at),
+          message(id + '-out', 'user', [{ type: 'tool_result', toolUseId: id, text: i.agentPath || child }], at)];
+      }
       case 'userMessage': return [message(id, 'user', this.content(i.content ?? [], id), at)];
       case 'agentMessage': case 'plan': return [message(id, 'assistant', [block(i.text ?? '')], at)];
       case 'reasoning': return i.summary?.length ? [message(id, 'assistant', [{ type: 'thinking', text: i.summary.join('\n') }], at)] : [];
@@ -316,17 +353,25 @@ export class AgentSession extends Session {
         const last = this.tools.get(id);
         const t = { ...last, ...u };
         this.tools.set(id, t);
-        if (!last) this.record(message(id, 'assistant', [{
-          type: 'tool_use', id, name: t.name || t.kind || 'Tool', input: t.rawInput || { description: t.title },
-        }]));
+        if (!last) this.record(message(id, 'assistant', [this.acpToolUse(id, t)]));
         if (['completed','failed','cancelled'].includes(t.status)) {
           const out = t.rawOutput ?? t.content?.map((v: Payload) => v.content?.text || v).join('\n') ?? t.status;
           this.record(message(id + '-out', 'user', [{ type: 'tool_result', toolUseId: id, text: textOf(out), isError: t.status !== 'completed' }]));
           this.tools.delete(id);
+          if (t.name === 'invoke_subagent' && !this.replay) this.registry.countSubagents('agy');
         }
         break;
       }
     }
+  }
+
+  private acpToolUse(id: string, t: Payload): Block {
+    const input = t.rawInput || { description: t.title };
+    if (t.name !== 'invoke_subagent') return { type: 'tool_use', id, name: t.name || t.kind || 'Tool', input };
+    // Shaped like Claude Code's Agent call so clients can open the subagent from it.
+    return { type: 'tool_use', id, name: 'Agent', input: {
+      description: input.Role || input.TypeName || '', prompt: input.Prompt ?? '', ...(input.TypeName && { subagent_type: input.TypeName }),
+    } };
   }
 
   private usageUpdate(tokens: number, max: number) {
@@ -336,7 +381,15 @@ export class AgentSession extends Session {
   }
 
   private receive(method: string, p: Payload) {
-    if ((p.threadId ?? p.sessionId ?? this.native) !== this.native) return;
+    const thread = p.threadId ?? p.sessionId ?? this.native;
+    if (thread !== this.native) {
+      // Codex runs subagents in this process and reports their threads here too.
+      if (method === 'thread/status/changed' && this.spawned.has(thread)) {
+        const active = p.status?.type === 'active';
+        if (this.childActive.get(thread) !== active) { this.childActive.set(thread, active); this.host.markDirty(this.id); }
+      }
+      return;
+    }
     if (method === 'session/update') { this.acp(p.update); return; }
     if (method === 'serverRequest/resolved') { this.requests.get(p.requestId)?.abort(); return; }
     if (method === 'thread/tokenUsage/updated') { this.usageUpdate(p.tokenUsage?.last?.totalTokens, p.tokenUsage?.modelContextWindow); return; }
@@ -353,6 +406,7 @@ export class AgentSession extends Session {
         break;
       case 'item/completed':
         if (this.fragmentId === p.item.id) this.flushFragment(false);
+        if (p.item.type === 'subAgentActivity' && p.item.kind === 'started') this.registry.countSubagents('codex');
         for (const e of this.codexItem(p.item, p.turnId)) this.record(e);
         break;
       case 'turn/completed':
@@ -418,6 +472,79 @@ export class AgentSession extends Session {
       }
     }
     this.settings = settings;
+  }
+
+  // ------------------------------------------------------------ subagents
+
+  private nativeSubagents(): NativeSubagent[] {
+    const env = this.registry.environment;
+    let list: NativeSubagent[] = [];
+    try { list = this.agent === 'codex' ? codexSubagents(env, this.native) : agySubagents(env, this.native); }
+    catch (e) { this.host.log(`subagents ${this.id}: ${errorText(e)}`); }
+    if (this.agent === 'codex') {
+      // Without Codex's index, the spawns seen in the loaded history still count.
+      for (const [id, s] of this.spawned) {
+        if (!list.some(a => a.id === id)) list.push({ id, title: agentPathName(s.path || id), startedAt: s.at || undefined });
+      }
+    }
+    return list;
+  }
+
+  private codexRunning(a: NativeSubagent) {
+    const live = this.childActive.get(a.id);
+    if (live !== undefined) return live;
+    const s = this.spawned.get(a.id);
+    const last = Math.max(a.updatedAt ?? 0, s?.at ?? 0);
+    return !!s && (s.kind === 'started' || s.kind === 'interacted') && Date.now() - last < SUBAGENT_QUIET_MS;
+  }
+
+  async subagents(): Promise<SubagentSummary[]> {
+    const out = this.nativeSubagents().map(a => ({
+      id: a.id,
+      title: a.title,
+      ...(a.prompt && { prompt: a.prompt.slice(0, 4000) }),
+      entries: a.steps ?? this.childCache.get(a.id)?.entries.length ?? 0,
+      ...(iso(a.startedAt) && { startedAt: iso(a.startedAt) }),
+      ...(iso(a.updatedAt ?? a.startedAt) && { updatedAt: iso(a.updatedAt ?? a.startedAt) }),
+      ...((this.agent === 'codex' ? this.codexRunning(a) : a.running) && { running: true }),
+    }));
+    return out.sort((a, b) => (a.startedAt ?? '').localeCompare(b.startedAt ?? ''));
+  }
+
+  async subagentEntries(agentId: string): Promise<Entry[] | undefined> {
+    if (this.agent === 'agy') {
+      if (!agyChild(this.registry.environment, this.native, agentId)) return undefined;
+      return agyTranscript(this.registry.environment, agentId);
+    }
+    const sub = this.nativeSubagents().find(a => a.id === agentId);
+    if (!sub) return undefined;
+    // A finished subagent's thread doesn't change; reread only when its index stamp moves.
+    const stamp = sub.updatedAt ?? 0;
+    const hit = this.childCache.get(agentId);
+    if (hit && stamp && hit.stamp === stamp && !this.codexRunning(sub)) return hit.entries;
+    const shared = this.rpc && this.attached ? this.rpc : undefined;
+    const rpc = shared ?? this.registry.connect('codex', existsSync(this.cwd) ? this.cwd : homedir(), this.store.get(this.id)?.env);
+    try {
+      if (!shared) await rpc.initialize();
+      const turns: Payload[] = [];
+      let cursor: string | undefined;
+      for (let page = 0; page < 40; page++) {
+        const r = await rpc.call('thread/turns/list', { threadId: agentId, itemsView: 'full', limit: 50, cursor });
+        turns.push(...(r.data ?? []));
+        if (!r.nextCursor || r.nextCursor === cursor) break;
+        cursor = r.nextCursor;
+      }
+      const entries: Entry[] = [];
+      for (const turn of turns.reverse()) {
+        const time = turn.startedAt ? new Date(turn.startedAt * 1000).toISOString() : undefined;
+        for (const item of turn.items ?? []) entries.push(...this.codexItem(item, `${agentId}-${turn.id}`, time, true));
+      }
+      const numbered = entries.map((e, i) => ({ ...e, seq: i + 1 }));
+      this.childCache.set(agentId, { stamp, entries: numbered });
+      return numbered;
+    } finally {
+      if (!shared) rpc.close();
+    }
   }
 
   async rename(name: string) {

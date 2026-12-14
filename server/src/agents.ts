@@ -5,6 +5,7 @@ import { AgentRPC, RPCError, type Payload, type RemoteAgent } from './agent-rpc.
 import { LocalizedError, T } from './i18n.js';
 import type { Config } from './config.js';
 import { titleFromPrompt } from './normalize.js';
+import { subagentCounts } from './native-subagents.js';
 
 export type Agent = 'claude' | RemoteAgent;
 export interface AgentModel { value: string; displayName: string; supportedEffortLevels?: string[]; defaultEffort?: string; isDefault?: boolean }
@@ -56,6 +57,8 @@ export function codexPolicy(mode?: string) {
 
 export class AgentRegistry {
   readonly threads = new Map<string, NativeThread>();
+  /** Session id → how many subagents it started, from each CLI's own index. */
+  readonly subagents = new Map<string, number>();
   readonly info = { codex: defaults('codex'), agy: defaults('agy') };
   private catalogs = new Map<RemoteAgent, AgentRPC>();
   private fetching = new Map<RemoteAgent, Promise<void>>();
@@ -72,6 +75,8 @@ export class AgentRegistry {
     }
     for (const agent of remote) if (!this.enabled(agent)) this.info[agent].status = 'disabled';
   }
+
+  get environment() { return this.env; }
 
   enabled(a: Agent) { return this.cfg.data.agents?.[a] !== false; }
   configure(a: Agent, enabled: boolean) {
@@ -194,6 +199,19 @@ export class AgentRegistry {
     return result;
   }
 
+  /** Rereads subagent counts; sessions call this when they start one. */
+  countSubagents(a: RemoteAgent) {
+    let counts: Map<string, number>;
+    try { counts = subagentCounts(a, this.env); } catch { return; }
+    const update = (id: string, n?: number) => {
+      if (n) this.subagents.set(id, n); else this.subagents.delete(id);
+      // Only sessions on the list have summaries; dirtying others removes them.
+      if (this.threads.has(id)) this.dirty(id);
+    };
+    for (const [id, n] of counts) if (this.subagents.get(id) !== n) update(id, n);
+    for (const id of this.subagents.keys()) if (backend(id) === a && !counts.has(id)) update(id);
+  }
+
   private async discover(a: RemoteAgent) {
     const info = this.info[a];
     const before = JSON.stringify(info);
@@ -260,6 +278,7 @@ export class AgentRegistry {
       for (const id of this.threads.keys()) {
         if (backend(id) === a && !found.has(id)) { this.threads.delete(id); this.dirty(id); }
       }
+      this.countSubagents(a);
       info.status = 'ready';
     } catch (e) {
       this.catalogs.get(a)?.close();

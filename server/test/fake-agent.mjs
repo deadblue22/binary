@@ -51,6 +51,10 @@ for await (const line of createInterface({ input: process.stdin })) {
     case 'thread/list': reply(id, { data: [{ id: 'shared', name: 'Terminal', cwd, updatedAt: 1000, source: 'exec' }] }); break;
     case 'session/list': reply(id, { sessions: [{ sessionId: 'shared', title: 'CLI', cwd, updatedAt: new Date(1000000).toISOString() }] }); break;
     case 'thread/turns/list': {
+      if (p.threadId === 'kid1') {
+        reply(id, { data: [{ id: 'k1', startedAt: 1000, items: [{ id: 'done', type: 'agentMessage', text: 'child answer' }] }] });
+        break;
+      }
       const turn = n => ({ id: 't' + n, items: [{ id: 'message', type: 'agentMessage', text: 'page ' + n }] });
       reply(id, p.cursor ? { data: [turn(2), turn(1)] } : { data: [turn(3), turn(2)], nextCursor: 'older' });
       break;
@@ -85,6 +89,19 @@ for await (const line of createInterface({ input: process.stdin })) {
             { kind: 'reject_once', optionId: 'deny' },
           ] } } : { method: 'item/commandExecution/requestApproval', id: 0, params: {
             threadId: p.threadId, turnId, command: 'echo test', availableDecisions: ['acceptForSession','accept','decline'] } });
+      } else if (text === 'spawn') {
+        // A subagent: Codex reports its thread on this connection; agy only its tool call.
+        if (acp) {
+          const update = (u) => notify('session/update', { sessionId: p.sessionId, update: { toolCallId: 'call_1', ...u } });
+          update({ sessionUpdate: 'tool_call', name: 'invoke_subagent', status: 'pending',
+            rawInput: { Prompt: 'Find the bug', Role: 'Bug Hunter', TypeName: 'research' } });
+          update({ sessionUpdate: 'tool_call_update', status: 'completed' });
+        } else {
+          notify('item/completed', { threadId: p.threadId, turnId, item: { id: 'spawn', type: 'subAgentActivity',
+            kind: 'started', agentThreadId: 'kid1', agentPath: '/root/rules', model: 'gpt', startedAtMs: 5000 } });
+          notify('thread/status/changed', { threadId: 'kid1', status: { type: 'active', activeFlags: [] } });
+        }
+        finish('spawned');
       } else if (text === 'supplement') {
         setTimeout(() => finish('reply supplement'), 100);
       } else if (text !== 'hold') finish('reply ' + text);

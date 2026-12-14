@@ -110,6 +110,8 @@ struct ToolCallView: View {
 
     private var subagentRef: SessionRef? {
         guard name == "Task" || name == "Agent", let opener else { return nil }
+        // Codex calls name their subagent's thread; Claude Code and Antigravity calls match by prompt.
+        if let id = input["agent_id"]?.string { return opener.byID(id) }
         return opener.find(input["description"]?.string ?? "", input["prompt"]?.string ?? "")
     }
 
@@ -132,6 +134,7 @@ struct ToolCallView: View {
 /// Lets tool cards for Task/Agent calls jump to the matching subagent.
 struct SubagentOpener {
     var find: (_ description: String, _ prompt: String) -> SessionRef?
+    var byID: (_ agentID: String) -> SessionRef?
     var open: (SessionRef) -> Void
 }
 
@@ -159,6 +162,8 @@ extension SubagentOpener {
                 return t == d || (!p.isEmpty && (p.hasPrefix(t) || t.hasPrefix(String(p.prefix(60)))))
             }
             return hit.map { SessionRef(server: conn.id, session: id, agent: $0.id) }
+        }, byID: { agentID in
+            list.contains { $0.id == agentID } ? SessionRef(server: conn.id, session: id, agent: agentID) : nil
         }, open: { ref in nav.selection = ref })
     }
 
