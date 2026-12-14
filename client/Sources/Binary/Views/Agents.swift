@@ -102,7 +102,7 @@ struct AgentFilterBar: View {
                             }
                         }.pickerStyle(.inline)
                     } label: {
-                        Image(systemName: "circle.lefthalf.filled").frame(width: 26, height: 28)
+                        Image(systemName: "checklist").frame(width: 26, height: 28)
                             .foregroundStyle(activity == nil ? theme.c.textMuted : theme.c.focus)
                     }.plainMenu().help(tr("Filter by status")).accessibilityLabel(tr("Filter by status"))
                     if multi {
