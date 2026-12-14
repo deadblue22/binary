@@ -24,6 +24,7 @@ import {
   type SDKSessionInfo,
 } from '@anthropic-ai/claude-agent-sdk';
 import { lastMessageAt } from './activity.js';
+import { findTranscript, transcriptPath } from './history.js';
 import { readTaskOutput, runningTasks } from './bgtasks.js';
 import { resumeNote, saveInterrupted, takeInterrupted, type Interrupted } from './restart.js';
 import { activeAgents, withClaudeProbe, type ActiveAgent } from './claude.js';
@@ -228,28 +229,6 @@ function isDir(p: string): boolean {
   } catch {
     return false;
   }
-}
-
-/** Where Claude Code stores a session's transcript (documented layout). */
-function transcriptPath(id: string, cwd: string): string {
-  const base = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
-  return join(base, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'), `${id}.jsonl`);
-}
-
-/** A session's transcript, also when its folder is named after another directory. */
-function findTranscript(id: string, cwd: string): string {
-  const path = cwd ? transcriptPath(id, cwd) : '';
-  if (path && existsSync(path)) return path;
-  const projects = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects');
-  try {
-    for (const p of readdirSync(projects)) {
-      const f = join(projects, p, `${id}.jsonl`);
-      if (existsSync(f)) return f;
-    }
-  } catch {
-    // no projects folder
-  }
-  return '';
 }
 
 /** How much of a transcript to read while looking for its first prompt. */

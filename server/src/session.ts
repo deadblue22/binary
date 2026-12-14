@@ -4,6 +4,7 @@
 // for stored transcripts.
 
 import { DOCX_TYPE, docxText } from './docx.js';
+import { earlierMessages, findTranscript } from './history.js';
 import { randomUUID } from 'node:crypto';
 import {
   query,
@@ -376,9 +377,15 @@ export class Session {
   // a session that changed directory midway (worktrees, cd) keeps its
   // transcript in the folder of the directory it started in, while its
   // reported cwd is the latest one.
-  private async readMessages(): Promise<RawMessage[]> {
+  private async readMessages(withEarlier = true): Promise<RawMessage[]> {
     try {
-      return (await getSessionMessages(this.id)) as unknown as RawMessage[];
+      const msgs = (await getSessionMessages(this.id)) as unknown as RawMessage[];
+      // The SDK stops at the newest /compact; the older conversation is read from the file.
+      if (withEarlier && msgs[0]?.isCompactSummary) {
+        const earlier = await earlierMessages(findTranscript(this.id, ''), msgs[0]);
+        if (earlier.length) return [...earlier, ...msgs];
+      }
+      return msgs;
     } catch {
       return [];
     }
@@ -749,7 +756,7 @@ export class Session {
   private async changedElsewhere(): Promise<boolean> {
     const stamp = await this.readStamp();
     if (!stamp || stamp === this.ownStamp) return false;
-    const msgs = await this.readMessages();
+    const msgs = await this.readMessages(false);
     const last = msgs.findLast((m) => (m.type === 'user' || m.type === 'assistant') && !m.parent_tool_use_id);
     if (last?.uuid && !this.ownUuids.has(last.uuid)) return true;
     this.ownStamp = stamp; // only our own late writes, or metadata
