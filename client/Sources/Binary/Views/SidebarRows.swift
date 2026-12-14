@@ -421,17 +421,15 @@ struct SessionRow: View {
                         .foregroundStyle(lit ? theme.c.selectionText.opacity(0.72) : theme.c.textMuted)
                 } else if s.shownState != .idle || s.live || s.hasBackgroundWork {
                     StatusDot(state: s.shownState, live: s.live, background: s.hasBackgroundWork)
-                } else {
-                    Color.clear.frame(height: 1)
                 }
             }
-            .frame(width: 18)
+            .fixedSize()
             .help(s.statusText)
             Text(Format.relative(s.updatedAt, short: true))
                 .font(theme.font(.rowMeta).monospacedDigit())
                 .foregroundStyle(lit ? theme.c.selectionText.opacity(0.72) : theme.c.textMuted)
-                .lineLimit(1).minimumScaleFactor(0.72)
-                .frame(width: theme.size(.rowMeta) * 4, alignment: .trailing)
+                .lineLimit(1)
+                .fixedSize()
                 .layoutPriority(2)
         }
         .padding(.vertical, nested ? 4 : 6)
