@@ -81,6 +81,7 @@ final class SessionOrganizer {
     private(set) var layouts: [UUID: ServerLayout] = [:]
     var sort: SessionSort = .updated { didSet { save() } }
     var filter: SessionFilter = .recent { didSet { save() } }
+    var activityView = false { didSet { save() } }
     var grouping: SessionGrouping = .groups { didSet { save() } }
     /// Show This Mac's view-only copies of sessions another server runs.
     var showMirrors = false { didSet { save() } }
@@ -116,6 +117,7 @@ final class SessionOrganizer {
     private struct Stored: Codable {
         var sort: SessionSort?
         var filter: SessionFilter?
+        var activityView: Bool?
         var grouping: SessionGrouping?
         var showMirrors: Bool?
         var showStatusTags: Bool?
@@ -136,6 +138,7 @@ final class SessionOrganizer {
               let s = try? JSONDecoder().decode(Stored.self, from: data) else { return }
         sort = s.sort ?? .updated
         filter = s.filter ?? .recent
+        activityView = s.activityView ?? false
         grouping = s.grouping ?? .groups
         collapsedProjects = s.collapsedProjects ?? []
         openOtherProjects = s.openOtherProjects ?? []
@@ -415,7 +418,7 @@ final class SessionOrganizer {
 
     private func save() {
         guard !loading else { return }
-        let stored = Stored(sort: sort, filter: filter, grouping: grouping, showMirrors: showMirrors, showStatusTags: showStatusTags,
+        let stored = Stored(sort: sort, filter: filter, activityView: activityView, grouping: grouping, showMirrors: showMirrors, showStatusTags: showStatusTags,
                             keepUnseenInFollowUp: keepUnseenInFollowUp,
                             groupOrder: groupOrder, groupOrderAt: groupOrderAt, collapsedGroups: collapsedGroups, pinnedCollapsed: pinnedCollapsed,
                             collapsedProjects: collapsedProjects, openOtherProjects: openOtherProjects,

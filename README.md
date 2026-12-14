@@ -10,7 +10,7 @@ Binary manages Claude Code, Codex and Antigravity CLI sessions on local and remo
 
 ## Choosing an agent
 
-Select an agent before sending the first message on Mac, iPhone or iPad. The sidebar filters sessions by agent. The sliders button opens **Agent settings** for the selected server. Each project remembers its last agent and keeps separate model, effort and permission choices for each one.
+Select an agent before sending the first message on Mac, iPhone or iPad. The sidebar filters sessions by agent and status. Tap the play count for running sessions or use the waveform menu for any status. Choose **Show and Sort → Activity View** to list sessions across servers by latest activity, without groups or pinned priority. Turn it off to restore the previous layout. The sliders button opens **Agent settings** for the selected server. Each project remembers its last agent and keeps separate model, effort and permission choices for each one.
 
 | Agent | Server setup | Available history |
 |---|---|---|

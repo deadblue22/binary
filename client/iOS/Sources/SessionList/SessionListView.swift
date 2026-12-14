@@ -10,7 +10,7 @@ struct SessionListView: View {
     @Environment(\.theme) private var theme
     @AppStorage("usageCollapsed") private var usageCollapsed = false
     @State private var agentFilter: AgentKind?
-    @State private var pendingOnly = false
+    @State private var activityFilter: SessionActivity?
     @State private var query = ""
     @State private var content = ContentSearch()
     @State private var prompt: ListPrompt?
@@ -28,8 +28,9 @@ struct SessionListView: View {
     var body: some View {
         let mirrors = MirrorIndex(store.orderedConnections)
         let sections = store.orderedConnections.map {
-            SidebarBuilder.build($0, org: org, query: query, projects: projects.sidebarProjects(on: $0.id), mirrors: mirrors, hits: content.hits(for: $0.id, query: query), agent: agentFilter, pendingOnly: pendingOnly)
+            SidebarBuilder.build($0, org: org, query: query, projects: projects.sidebarProjects(on: $0.id), mirrors: mirrors, hits: content.hits(for: $0.id, query: query), agent: agentFilter, activity: activityFilter)
         }
+        let timeline = org.activityView ? SidebarBuilder.timeline(sections) : nil
         let merged = SidebarBuilder.merge(sections, org: org)
         List {
             if store.servers.isEmpty {
@@ -38,15 +39,22 @@ struct SessionListView: View {
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
             }
-            if let merged { mergedSections(merged) }
-            ForEach(sections) { section in
-                serverSection(section, mirrors: mirrors, merged: merged != nil)
+            if let timeline {
+                if timeline.isEmpty && !sections.isEmpty { EmptyLine(text: tr("No matches")) }
+                ForEach(timeline) { p in
+                    tree(p.node, conn: p.conn, serverTag: serverTag(p.conn))
+                }
+            } else {
+                if let merged { mergedSections(merged) }
+                ForEach(sections) { section in
+                    serverSection(section, mirrors: mirrors, merged: merged != nil)
+                }
             }
             usageSection
         }
         .listStyle(.plain)
         .safeAreaInset(edge: .top, spacing: 0) {
-            AgentFilterBar(connections: store.orderedConnections, selected: $agentFilter, pendingOnly: $pendingOnly)
+            AgentFilterBar(sections: sections, selected: $agentFilter, activity: $activityFilter)
                 .background(theme.c.sidebar)
         }
         .environment(\.defaultMinListRowHeight, 28)
@@ -99,13 +107,17 @@ struct SessionListView: View {
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
             Menu {
-                Picker(tr("Show"), selection: Binding(get: { org.filter }, set: { org.filter = $0 })) {
+                Toggle(isOn: Binding(get: { org.activityView }, set: { org.activityView = $0 })) {
+                    Label(tr("Activity View"), systemImage: "clock")
+                }
+                Divider()
+                Picker(tr("Show"), selection: Binding(get: { org.filter }, set: { org.activityView = false; activityFilter = nil; org.filter = $0 })) {
                     ForEach(SessionFilter.allCases) { f in Text(f.label).tag(f) }
                 }
                 Toggle(tr("Show Status Tags"), isOn: Binding(get: { org.showStatusTags }, set: { org.showStatusTags = $0 }))
                 Toggle(tr("Keep Unseen Done Sessions in Follow-up"), isOn: Binding(get: { org.keepUnseenInFollowUp }, set: { org.keepUnseenInFollowUp = $0 }))
-                Toggle(tr("Ungrouped Sessions by Project"), isOn: Binding(get: { org.grouping == .project }, set: { org.grouping = $0 ? .project : .groups }))
-                Picker(tr("Sort"), selection: Binding(get: { org.sort }, set: { org.sort = $0 })) {
+                Toggle(tr("Ungrouped Sessions by Project"), isOn: Binding(get: { org.grouping == .project }, set: { org.activityView = false; org.grouping = $0 ? .project : .groups }))
+                Picker(tr("Sort"), selection: Binding(get: { org.sort }, set: { org.activityView = false; org.sort = $0 })) {
                     ForEach(SessionSort.allCases) { s in Text(s.label).tag(s) }
                 }
                 .pickerStyle(.menu)
@@ -119,7 +131,7 @@ struct SessionListView: View {
                 Button(tr("Group Order…")) { orderingGroups = true }
                     .disabled(store.orderedConnections.allSatisfy { $0.groupNames.isEmpty } && org.groupOrder.isEmpty)
             } label: {
-                Label(tr("Show and Sort"), systemImage: org.filter == .recent && org.sort == .updated && org.grouping == .groups
+                Label(tr("Show and Sort"), systemImage: org.activityView ? "clock.fill" : org.filter == .recent && org.sort == .updated && org.grouping == .groups
                       ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
             }
             Button { nav.newSession() } label: {
@@ -197,12 +209,11 @@ struct SessionListView: View {
         let all = store.orderedConnections.map(\.id)
         let hiddenMirrors = org.showMirrors ? [] : mirrors.hidden(on: conn.id)
         // Search shows matches even in folded servers, without unfolding them.
-        let expanded = section.flat != nil && (searching || pendingOnly) ? true : !org.isServerCollapsed(conn.id)
+        let expanded = section.flat != nil && (searching || activityFilter != nil) ? true : !org.isServerCollapsed(conn.id)
         Section(isExpanded: Binding(get: { expanded }, set: { org.setServerCollapsed(conn.id, !$0) })) {
             if let flat = section.flat {
                 if flat.isEmpty {
-                    EmptyLine(text: searching ? tr("No matches")
-                              : pendingOnly ? tr("No pending approvals") : tr("No archived sessions"))
+                    EmptyLine(text: searching || activityFilter != nil ? tr("No matches") : tr("No archived sessions"))
                 }
                 ForEach(flat) { n in tree(n, conn: conn) }
             } else {
@@ -239,7 +250,7 @@ struct SessionListView: View {
             }
         } header: {
             ServerSectionHeader(conn: conn, hidden: hiddenMirrors, expanded: expanded,
-                                onPending: { query = ""; agentFilter = nil; pendingOnly.toggle() }, onToggle: {
+                                onPending: { query = ""; agentFilter = nil; activityFilter = activityFilter == .waiting ? nil : .waiting }, onToggle: {
                 withAnimation(.easeOut(duration: 0.15)) { org.setServerCollapsed(conn.id, expanded) }
             }) {
                 Button { conn.reconnect() } label: { Label(tr("Reconnect"), systemImage: "arrow.clockwise") }
@@ -327,11 +338,11 @@ struct SessionListView: View {
 
     /// A session row plus, when expanded, its child sessions and subagents.
     private func tree(_ n: SidebarNode, conn: ServerConnection, depth: Int = 0, serverTag: String? = nil) -> AnyView {
-        let expanded = org.isExpanded(n.ref)
+        let expanded = !org.activityView && org.isExpanded(n.ref)
         let allAgents = conn.subagents[n.session.id] ?? []
         let agents = SidebarBuilder.shownAgents(allAgents, showAll: showAllAgents.contains(n.ref))
         let canToggle = allAgents.count > SidebarBuilder.agentPreview + 1
-        let expandable = !n.children.isEmpty || (n.session.subagentCount ?? 0) > 0 || !allAgents.isEmpty
+        let expandable = !org.activityView && (!n.children.isEmpty || (n.session.subagentCount ?? 0) > 0 || !allAgents.isEmpty)
         return AnyView(Group {
             SessionListRow(node: n, depth: depth, expandable: expandable, expanded: expanded,
                            viewOnly: conn.isViewOnly(n.session), serverTag: serverTag,

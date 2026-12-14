@@ -101,6 +101,38 @@ final class AgentTests: XCTestCase {
         XCTAssertEqual(node(terminal).busy, 0)
     }
 
+    @MainActor
+    func testRunningFilterAndTimelineAcrossServers() throws {
+        let a = ServerConnection(config: ServerConfig(name: "A", url: "http://localhost", token: "test"))
+        let b = ServerConnection(config: ServerConfig(name: "B", url: "http://localhost", token: "test"))
+        let org = SessionOrganizer()
+        var active = session("codex")
+        active.state = "running"
+        active.live = true
+        active.updatedAt = .distantPast
+        a.upsert(active)
+        active.updatedAt = .distantFuture
+        b.upsert(active)
+        var terminal = session(nil)
+        terminal.state = "external"
+        terminal.external = ExternalHold(busy: true, holder: "terminal")
+        a.upsert(terminal)
+        var history = session("agy")
+        history.state = "external"
+        history.requiresHandoff = true
+        a.upsert(history)
+        let first = SidebarBuilder.build(a, org: org, query: "", activity: .running)
+        XCTAssertEqual(first.activityCounts[.running], 2)
+        XCTAssertEqual(first.activityCounts[.history], 1)
+        let second = SidebarBuilder.build(b, org: org, query: "Review", agent: .codex, activity: .running)
+        let rows = SidebarBuilder.timeline([first, second])
+        XCTAssertEqual(rows.map(\.id.server), [b.id, a.id, a.id])
+        XCTAssertEqual(rows.map(\.id.session), [active.id, terminal.id, active.id])
+        active.state = "idle"
+        b.upsert(active)
+        XCTAssertEqual(SidebarBuilder.build(b, org: org, query: "", activity: .running).flat?.count, 0)
+    }
+
     func testTerminalUsesNativeSessionID() {
         XCTAssertEqual(session(nil).resumeCommand, "cd /repo && claude --resume native")
         XCTAssertEqual(session("codex").resumeCommand, "cd /repo && codex resume native")
@@ -116,7 +148,7 @@ final class AgentTests: XCTestCase {
         var pending = session("agy")
         pending.pending = 1
         conn.upsert(pending)
-        XCTAssertEqual(SidebarBuilder.build(conn, org: org, query: "", pendingOnly: true).flat?.first?.session.id, pending.id)
+        XCTAssertEqual(SidebarBuilder.build(conn, org: org, query: "", activity: .waiting).flat?.first?.session.id, pending.id)
         XCTAssertEqual(SidebarBuilder.build(conn, org: org, query: "Review").flat?.count, 3)
         let matches = SidebarBuilder.build(conn, org: org, query: "Review", agent: .codex)
         XCTAssertEqual(matches.flat?.map(\.session.id), ["codex-native"])
