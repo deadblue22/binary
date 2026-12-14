@@ -265,6 +265,21 @@ struct FlowText: NSViewRepresentable {
 final class FlowTextView: NSTextView {
     private var leaving = false
 
+    // The height SwiftUI measured can be stale when the final width differs from
+    // the last width measured at (the container keeps the measured width), which
+    // clipped the last lines. Lay out at the real width, and ask for another
+    // measure when the content no longer fits.
+    override func layout() {
+        super.layout()
+        guard !leaving, bounds.width > 0, let layout = layoutManager, let container = textContainer else { return }
+        if abs(container.size.width - bounds.width) > 0.5 {
+            container.size = NSSize(width: bounds.width, height: CGFloat.greatestFiniteMagnitude)
+        }
+        layout.ensureLayout(for: container)
+        let needed = ceil(layout.usedRect(for: container).height)
+        if abs(needed - bounds.height) > 0.5 { invalidateIntrinsicContentSize() }
+    }
+
     // Let the transcript scroll when the wheel is over the text.
     override func scrollWheel(with event: NSEvent) { nextResponder?.scrollWheel(with: event) }
 
