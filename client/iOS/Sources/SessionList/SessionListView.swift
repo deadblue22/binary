@@ -447,11 +447,11 @@ struct SessionListView: View {
 
     @ViewBuilder
     private var usageSection: some View {
-        let conns = store.orderedConnections.filter { $0.usage?.available == true }
+        let conns = store.orderedConnections
         if !conns.isEmpty {
             Section(isExpanded: Binding(get: { !usageCollapsed }, set: { usageCollapsed = !$0 })) {
                 ForEach(conns) { c in
-                    if let u = c.usage {
+                    if let u = c.usage, u.available, !u.windows.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             if conns.count > 1 {
                                 Text(c.displayName)
@@ -464,10 +464,14 @@ struct SessionListView: View {
                         }
                         .padding(.vertical, 2)
                         .compactRow()
+                    } else {
+                        Button { Task { await c.refreshUsage(force: true) } } label: {
+                            Label(c.displayName + " · " + (c.refreshingUsage ? tr("Refreshing…") : tr("Refresh")), systemImage: "arrow.clockwise")
+                        }.disabled(c.refreshingUsage).compactRow()
                     }
                 }
             } header: {
-                SectionTitle(icon: "chart.bar.xaxis", title: tr("Plan Usage"), count: nil, expanded: !usageCollapsed) {
+                SectionTitle(icon: "chart.bar.xaxis", title: tr("Claude plan usage"), count: nil, expanded: !usageCollapsed) {
                     withAnimation(.easeOut(duration: 0.15)) { usageCollapsed.toggle() }
                 }
             }

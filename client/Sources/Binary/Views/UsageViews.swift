@@ -122,6 +122,21 @@ struct UsageFooter: View {
             .padding(.vertical, 9)
             .background(theme.c.sidebar)
             .overlay(alignment: .top) { Rectangle().fill(theme.c.border).frame(height: 1) }
+        } else if !store.orderedConnections.isEmpty {
+            Button { showAll = true } label: {
+                HStack {
+                    Label(tr("Claude plan usage"), systemImage: "chart.bar.xaxis")
+                    Spacer()
+                    Image(systemName: "chevron.up")
+                }
+                .font(theme.font(.caption).weight(.medium))
+                .foregroundStyle(theme.c.textMuted)
+                .padding(.horizontal, 12).padding(.vertical, 9)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .overlay(alignment: .top) { Rectangle().fill(theme.c.border).frame(height: 1) }
+            .popover(isPresented: $showAll, arrowEdge: .top) { UsageDetail() }
         }
     }
 }
@@ -154,9 +169,11 @@ struct UsageDetail: View {
                     }
                 }
             }
-            Button(tr("Refresh")) {
+            let refreshing = store.orderedConnections.contains { $0.refreshingUsage }
+            Button(refreshing ? tr("Refreshing…") : tr("Refresh")) {
                 for c in store.orderedConnections { Task { await c.refreshUsage(force: true) } }
             }
+            .disabled(refreshing)
             .buttonStyle(.themed(.secondary, compact: true))
         }
         .padding(16)

@@ -371,7 +371,7 @@ export function createHandler(o: ApiOptions): (req: IncomingMessage, res: Server
 
   // The account's plan usage (5-hour and weekly windows). ?refresh=1 reads it again now.
   route('GET', '/api/v1/usage', async ({ url }) => {
-    const usage = await m.planUsage(url.searchParams.get('refresh') === '1');
+    const usage = await m.planUsage(url.searchParams.get('refresh') === '1', url.searchParams.get('probe') === '1');
     return ok({ usage: usage ?? null });
   });
 

@@ -5,12 +5,16 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import { query, type Options, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import { query, type Options, type Query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 
 const require = createRequire(import.meta.url);
 
 /** Read startup metadata without sending a message. */
-export async function probeClaude(options: Options) {
+export function probeClaude(options: Options) {
+  return withClaudeProbe(options, q => q.initializationResult());
+}
+
+export async function withClaudeProbe<T>(options: Options, read: (q: Query) => Promise<T>, timeoutMs = 60_000) {
   let finish!: () => void;
   const done = new Promise<void>((resolve) => { finish = resolve; });
   const input = { async *[Symbol.asyncIterator]() { await done; } } as AsyncIterable<SDKUserMessage>;
@@ -18,9 +22,9 @@ export async function probeClaude(options: Options) {
   let timeout: NodeJS.Timeout | undefined;
   try {
     return await Promise.race([
-      q.initializationResult(),
+      read(q),
       new Promise<never>((_, reject) => {
-        timeout = setTimeout(() => reject(new Error('timeout')), 60_000).unref();
+        timeout = setTimeout(() => reject(new Error('timeout')), timeoutMs).unref();
       }),
     ]);
   } finally {

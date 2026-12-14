@@ -1,4 +1,6 @@
 {
+ "Refreshing…": "正在刷新…",
+ "Claude plan usage": "Claude 套餐用量",
  "These settings apply to everyone connected to this server.": "这些设置对连接到此服务器的所有客户端生效。",
  "Interrupted session": "会话已中断",
  "Resuming will send {0} queued message(s).": "恢复后将发送队列中的 {0} 条消息。",
