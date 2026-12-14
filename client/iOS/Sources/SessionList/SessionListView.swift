@@ -10,6 +10,7 @@ struct SessionListView: View {
     @Environment(\.theme) private var theme
     @AppStorage("usageCollapsed") private var usageCollapsed = false
     @State private var agentFilter: AgentKind?
+    @State private var activityDate = Date()
     @State private var activityFilter: SessionActivity?
     @State private var query = ""
     @State private var content = ContentSearch()
@@ -41,8 +42,15 @@ struct SessionListView: View {
             }
             if let timeline {
                 if timeline.isEmpty && !sections.isEmpty { EmptyLine(text: tr("No matches")) }
-                ForEach(timeline) { p in
-                    tree(p.node, conn: p.conn, serverTag: serverTag(p.conn))
+                ForEach(ActivityPeriod.split(timeline, now: activityDate)) { period in
+                    Section {
+                        ForEach(period.items) { p in
+                            tree(p.node, conn: p.conn, serverTag: serverTag(p.conn))
+                        }
+                    } header: {
+                        Text(period.label).textCase(nil).font(theme.font(.caption).weight(.semibold))
+                            .foregroundStyle(theme.c.textMuted)
+                    }
                 }
             } else {
                 if let merged { mergedSections(merged) }
@@ -55,6 +63,8 @@ struct SessionListView: View {
         .listStyle(.plain)
         .safeAreaInset(edge: .top, spacing: 0) {
             AgentFilterBar(sections: sections, selected: $agentFilter, activity: $activityFilter)
+                .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in activityDate = Date() }
+                .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in activityDate = Date() }
                 .background(theme.c.sidebar)
         }
         .environment(\.defaultMinListRowHeight, 28)

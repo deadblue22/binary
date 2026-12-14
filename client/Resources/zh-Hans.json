@@ -1,4 +1,9 @@
 {
+ "Today": "今天",
+ "Yesterday": "昨天",
+ "Last 7 days": "近 7 天",
+ "Last 30 days": "近 30 天",
+ "Older": "更早",
  "Activity View": "最近活动视图",
  "Refreshing…": "正在刷新…",
  "Claude plan usage": "Claude 套餐用量",

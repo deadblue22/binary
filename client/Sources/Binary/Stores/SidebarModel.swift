@@ -113,7 +113,7 @@ struct MergedSidebar {
 /// A temporary, cross-project filter. Imported history and interrupted
 /// sessions have no current turn even if the source still has a process.
 enum SessionActivity: CaseIterable, Hashable {
-    case running, starting, waiting, error, idle, history, interrupted
+    case running, starting, waiting, error, liveIdle, background, idle, history, interrupted
 
     init(_ session: SessionSummary) {
         if session.pending > 0 { self = .waiting; return }
@@ -126,7 +126,9 @@ enum SessionActivity: CaseIterable, Hashable {
         case .starting: self = .starting
         case .waiting: self = .waiting
         case .error: self = .error
-        case .idle: self = .idle
+        case .idle:
+            if session.hasBackgroundWork { self = .background }
+            else { self = session.live ? .liveIdle : .idle }
         }
     }
 
@@ -136,6 +138,8 @@ enum SessionActivity: CaseIterable, Hashable {
         case .starting: return SessionState.starting.label
         case .waiting: return SessionState.waiting.label
         case .error: return SessionState.error.label
+        case .liveIdle: return tr("Idle · process running")
+        case .background: return tr("Idle · background tasks running")
         case .idle: return SessionState.idle.label
         case .history: return tr("External history")
         case .interrupted: return tr("Interrupted session")
@@ -148,10 +152,49 @@ enum SessionActivity: CaseIterable, Hashable {
         case .starting: return "hourglass"
         case .waiting: return "hand.raised"
         case .error: return "exclamationmark.circle"
-        case .idle: return "circle"
+        case .liveIdle: return "circle"
+        case .background: return "circle.fill"
+        case .idle: return "moon"
         case .history: return "clock.arrow.circlepath"
         case .interrupted: return "pause.circle"
         }
+    }
+}
+
+/// Contiguous calendar ranges in descending activity order.
+struct ActivityPeriod: Identifiable {
+    enum Range { case today, yesterday, week, month, older }
+    let id: Range
+    var items: [PlacedNode] = []
+    var label: String {
+        switch id {
+        case .today: return tr("Today")
+        case .yesterday: return tr("Yesterday")
+        case .week: return tr("Last 7 days")
+        case .month: return tr("Last 30 days")
+        case .older: return tr("Older")
+        }
+    }
+
+    static func split(_ timeline: [PlacedNode], now: Date, calendar: Calendar = .current) -> [ActivityPeriod] {
+        let today = calendar.startOfDay(for: now)
+        func start(_ offset: Int) -> Date {
+            calendar.date(byAdding: .day, value: offset, to: today) ?? .distantPast
+        }
+        let yesterday = start(-1), week = start(-6), month = start(-29)
+        var result: [ActivityPeriod] = []
+        for item in timeline {
+            let date = item.node.session.updatedAt
+            let range: Range
+            if date >= today { range = .today }
+            else if date >= yesterday { range = .yesterday }
+            else if date >= week { range = .week }
+            else if date >= month { range = .month }
+            else { range = .older }
+            if result.last?.id != range { result.append(ActivityPeriod(id: range)) }
+            result[result.count - 1].items.append(item)
+        }
+        return result
     }
 }
 

@@ -10,6 +10,7 @@ struct SidebarView: View {
     /// Drop zones (group rows) currently under a drag, as "group|row" keys.
     @State private var dropHover: Set<String> = []
     @State private var agentFilter: AgentKind?
+    @State private var activityDate = Date()
     @State private var activityFilter: SessionActivity?
     @State private var query = ""
     @State private var content = ContentSearch()
@@ -44,6 +45,8 @@ struct SidebarView: View {
         let sidebar = VStack(spacing: 0) {
             topBar(sections)
             AgentFilterBar(sections: sections, selected: $agentFilter, activity: $activityFilter)
+                .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in activityDate = Date() }
+                .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in activityDate = Date() }
                 .onChange(of: agentFilter) { _, _ in batch.removeAll() }
                 .onChange(of: activityFilter) { _, _ in batch.removeAll() }
             ScrollViewReader { proxy in
@@ -57,8 +60,14 @@ struct SidebarView: View {
                             if timeline.isEmpty { emptyLine(tr("No matches")) }
                             // Flat rows never expand. Only mount visible history.
                             LazyVStack(alignment: .leading, spacing: 2) {
-                                ForEach(timeline) { p in
-                                    tree(p.node, conn: p.conn, serverTag: serverTag(p.conn))
+                                ForEach(ActivityPeriod.split(timeline, now: activityDate)) { period in
+                                    Text(period.label)
+                                        .font(theme.font(.caption).weight(.semibold))
+                                        .foregroundStyle(theme.c.textMuted)
+                                        .padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 3)
+                                    ForEach(period.items) { p in
+                                        tree(p.node, conn: p.conn, serverTag: serverTag(p.conn))
+                                    }
                                 }
                             }
                         } else {
