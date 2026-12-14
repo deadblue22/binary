@@ -64,33 +64,73 @@ struct AgentPicker: View {
 }
 
 struct AgentFilterBar: View {
-    let connections: [ServerConnection]
+    let sections: [SidebarSection]
     @Binding var selected: AgentKind?
-    @Binding var pendingOnly: Bool
+    @Binding var activity: SessionActivity?
     @Environment(\.theme) private var theme
     @State private var settings = false
 
     var body: some View {
-        if pendingOnly || selected != nil || connections.contains(where: { $0.info?.agents != nil }) {
-            let counts = connections.reduce(into: [AgentKind: Int]()) { result, conn in
-                for s in conn.sessions.values { result[s.provider, default: 0] += 1 }
-            }
-            HStack(spacing: 3) {
-                filter(nil, counts.values.reduce(0, +))
-                ForEach(AgentKind.allCases) { kind in filter(kind, counts[kind, default: 0]) }
-                Button { settings = true } label: {
-                    Image(systemName: "slider.horizontal.3").frame(width: 26, height: 28)
-                        .foregroundStyle(theme.c.textMuted)
-                }.buttonStyle(.plain).help(tr("Agent settings")).accessibilityLabel(tr("Agent settings"))
+        if !sections.isEmpty {
+            let counts = sections.reduce(into: [AgentKind: Int]()) { $0.merge($1.agentCounts, uniquingKeysWith: +) }
+            let states = sections.reduce(into: [SessionActivity: Int]()) { $0.merge($1.activityCounts, uniquingKeysWith: +) }
+            let multi = sections.contains { $0.conn.info?.agents != nil }
+            VStack(spacing: 5) {
+                HStack(spacing: 3) {
+                    if multi || selected != nil {
+                        filter(nil, counts.values.reduce(0, +))
+                        ForEach(AgentKind.allCases) { kind in filter(kind, counts[kind, default: 0]) }
+                    } else {
+                        Spacer()
+                    }
+                    if let running = states[.running], running > 0, activity != .running {
+                        Button { activity = .running } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "play.fill").imageScale(.small)
+                                Text("\(running)").monospacedDigit()
+                            }.font(theme.font(.caption)).foregroundStyle(theme.c.running)
+                                .padding(.horizontal, 4).frame(minHeight: 28).contentShape(Rectangle())
+                        }.buttonStyle(.plain).help(SessionState.running.label)
+                            .accessibilityLabel(SessionState.running.label).accessibilityValue("\(running)")
+                    }
+                    Menu {
+                        Picker(tr("Filter by status"), selection: $activity) {
+                            Text(tr("All statuses")).tag(SessionActivity?.none)
+                            ForEach(SessionActivity.allCases, id: \.self) { state in
+                                Label("\(state.label)  \(states[state, default: 0])", systemImage: state.symbol)
+                                    .tag(Optional(state))
+                            }
+                        }.pickerStyle(.inline)
+                    } label: {
+                        Image(systemName: "waveform.path.ecg").frame(width: 26, height: 28)
+                            .foregroundStyle(activity == nil ? theme.c.textMuted : theme.c.focus)
+                    }.plainMenu().help(tr("Filter by status")).accessibilityLabel(tr("Filter by status"))
+                    if multi {
+                        Button { settings = true } label: {
+                            Image(systemName: "slider.horizontal.3").frame(width: 26, height: 28)
+                                .foregroundStyle(theme.c.textMuted)
+                        }.buttonStyle(.plain).help(tr("Agent settings")).accessibilityLabel(tr("Agent settings"))
+                    }
+                }
+                if let state = activity {
+                    Button { activity = nil } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: state.symbol)
+                            Text(state.label).fontWeight(.medium)
+                            Text("\(states[state, default: 0])").monospacedDigit()
+                            Spacer()
+                            Image(systemName: "xmark")
+                        }
+                        .font(theme.font(.caption)).foregroundStyle(theme.c.focus)
+                        .padding(.horizontal, 10).frame(minHeight: 28)
+                        .background(theme.c.focus.opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
+                        .contentShape(Rectangle())
+                    }.buttonStyle(.plain).help(tr("Clear status filter"))
+                        .accessibilityHint(tr("Clear status filter"))
+                }
             }
             .padding(.horizontal, 9).padding(.bottom, 6)
-            .sheet(isPresented: $settings) { AgentSettings(initial: connections.first?.id) }
-            if pendingOnly {
-                Button { pendingOnly = false } label: {
-                    Label(tr("Pending approvals only"), systemImage: "xmark.circle.fill")
-                        .font(theme.font(.caption)).foregroundStyle(theme.c.warning)
-                }.buttonStyle(.plain).padding(.bottom, 6)
-            }
+            .sheet(isPresented: $settings) { AgentSettings(initial: sections.first?.conn.id) }
         }
     }
 

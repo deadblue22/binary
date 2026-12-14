@@ -10,7 +10,7 @@ Binary manages Claude Code, Codex and Antigravity CLI sessions on local and remo
 
 ## Choosing an agent
 
-Select an agent before sending the first message on Mac, iPhone or iPad. The sidebar filters sessions by agent. The sliders button opens **Agent settings** for the selected server. Each project remembers its last agent and keeps separate model, effort and permission choices for each one.
+Select an agent before sending the first message on Mac, iPhone or iPad. Use the [session list controls](#filter-sessions-and-browse-activity) to filter by agent or status and browse recent activity across servers. The sliders button opens **Agent settings** for the selected server. Each project remembers its last agent and keeps separate model, effort and permission choices for each one.
 
 | Agent | Server setup | Available history |
 |---|---|---|
@@ -178,19 +178,29 @@ The app keeps its settings, projects and cache in its own container, in the same
 - Mode: System / Light / Dark.
 - Text size: Small / Medium (default) / Large / Extra Large, also adjustable with ⌘+ / ⌘- / ⌘0.
 
+### Filter sessions and browse activity
+
+On Mac, iPhone and iPad, select an agent above the list to narrow the results. The **waveform** menu shows each status and its count. Select **Running** or click the play icon and count when visible. Use the × on the status bar to clear the filter. Status filters combine with search and agent selection. They include matches in collapsed groups, older sessions and the archive.
+
+Choose **Show and Sort → Activity View** to see all unarchived sessions across servers, newest activity first. A server label identifies the source when several servers are connected. Pinned sessions keep their pin and stay in chronological order. Child sessions appear as individual rows.
+
+The list uses the device’s local calendar. **Today** and **Yesterday** come first. **Last 7 days** covers days 2–6 before today, **Last 30 days** covers days 7–29, and **Older** covers the rest. Empty sections disappear. Turn off Activity View to restore the previous grouping and sort order.
+
 ### Sidebar: status, groups, pinning, archiving, sorting
+
 | Sidebar indicator | Meaning |
 |---|---|
 | Pulsing | Running / starting |
 | Orange badge | Waiting for approval or an answer (when a parent row is collapsed, its child sessions' pending approvals are counted on the parent) |
-| Green | Idle, process still running (responds to messages immediately) |
+| Hollow green circle | **Idle · process running**. The process is ready for another message. |
+| Solid green dot | **Idle · background tasks running**. A shell or monitor is still active. |
 | No activity indicator | Idle session with no active process |
 | History clock | Imported history. Confirm handoff before sending. |
 | Pause circle | Interrupted Binary turn. Resuming releases any queued messages. |
 | Pulsing purple | Another program (Claude desktop app, tmux, terminal, IDE) is running this turn |
 | Red | The last start or run failed |
 
-When another program has the session open but idle, or only background tasks (dev server, watcher) are left, it looks the same as a normal idle session; which program it is shows in the tooltip and under "Held by" in the info panel.
+Running includes active turns in other programs and ongoing subagents or workflows. Both green indicators have separate filters. Check the tooltip or **Held by** in the info panel to see which program has the session open.
 
 Each session takes a single row; activity descriptions and errors are in the tooltip and the info panel.
 
@@ -199,9 +209,9 @@ Each session takes a single row; activity descriptions and errors are in the too
 - **Pinned and groups span servers**: at the top is "Pinned", then the groups, each holding sessions from all servers, with a small tag on each row naming its server (hidden when there is only one server). Groups with the same name are the same group; a group is still stored as a tag on the session's own server, so dragging a remote server's session into a group tags it on that server. The group order is kept on the servers (newer binaryd) so every client shows the same; collapsed state and newly created empty groups are saved locally; renaming and ungrouping apply to all servers. The "+" at the right of a group header creates a new session in that group, defaulting to the server and directory of the group's most recent session.
 - **Server sections**: hold only sessions that are not grouped and not pinned.
 - **Search** (⌘K, or ⌘F): matches titles, directories, content previews and group names.
-- **Show and sort** (menu at the top right): Recent (activity in the last 3 days, running, awaiting approval or pinned) / All / Archived; sort by recent activity, creation time, title or project directory.
+- **Show and sort** (menu at the top right): Recent (activity in the last 3 days, running, awaiting approval or pinned) / Follow-up / All / Archived. Sort by recent activity, creation time, title or project directory.
 - **Groups**: a group is a session tag, stored on the server (written to the transcript), so every client sees it. Right-click "Move to Group", or drag a session onto a group header; drag it to "Ungrouped" to remove it. Right-click a group header to rename, move up / down, collapse or ungroup it, or drag headers to reorder; the "Organize" card in the info panel can change it too.
-- **Pin, archive**: from the context menu or the toggles in the info panel. Kept on each session's server (newer binaryd), so the Mac and the phone show the same; the newest change wins, and what a client had pinned before its servers kept it is added to theirs. With older servers they stay on this client. Archived sessions only appear under "Archived", and temporarily return to the list when they have a pending approval.
+- **Pin, archive**: from the context menu or the toggles in the info panel. Kept on each session's server (newer binaryd), so the Mac and the phone show the same; the newest change wins, and what a client had pinned before its servers kept it is added to theirs. With older servers they stay on this client. Archived sessions appear in Archived, search and status results. In the grouped list, they also reappear while awaiting approval.
 - **Multiple selection**: ⌘-click or ⇧-click, then right-click to pin, archive or move to a group in bulk; you can also drag them together.
 
 ### Nesting: child sessions and subagents
@@ -285,7 +295,7 @@ For Claude Code, the server checks the model list when a client connects if ther
 
 - Click the effort below the message box to open the adjustment panel: the large text is the current level, colored on a gradient from blue at low to orange at max; the row below is the model, which opens the model menu; below that is a slider that snaps to the levels the server provides and commits on release. The ↺ at the top right restores "Default".
 - With "Default", it shows what that actually is: below the message box and in the info panel it reads "Default · Medium" or "Default · Opus 5.5" (the effort and model actually in effect on the last turn), and the slider in the panel is dimmed at that level; before any turn has run, it reads just "Default" and the slider sits in the middle.
-- Context and plan usage: below the message box is a context progress bar for the current session (turning to a warning color above 80%); "Usage" in the info panel has a full-width bar and token counts. At the bottom of the sidebar is the plan usage: two bars, for this week and the 5-hour window, showing by default the server of the selected session; the menu on the title can pin a particular server, and the button on the right opens usage and reset times for all servers. Context is known only after Binary has run a turn; plan usage comes from Claude Code's `/usage` data (marked experimental in the SDK, and hidden when unavailable).
+- Context and plan usage: below the message box is a context progress bar for the current session (turning to a warning color above 80%); "Usage" in the info panel has a full-width bar and token counts. The sidebar shows Claude plan usage for the selected server. Percentages show the amount used. Claude may return only the weekly window or only the five-hour window. Open the chart to see all servers and reset times. If no data is available, open **Claude plan usage** and select **Refresh**. This can start a temporary Claude process without sending a prompt or saving a session. API-key accounts may have no plan limits.
 - Process and background tasks: while a process is running, the "Process" section of the info panel lists what it's running in the background (background Bash commands, background subagents, monitors, workflows), each with a stop button, and below that you can stop the whole process; with no background tasks it says the process is idle and how soon it will close automatically. Clicking "N background tasks" or "Process idle" below the message box opens it too. ⌘. only interrupts the current turn and doesn't kill background tasks.
 - A background shell's **View output** button opens a copyable log that refreshes every two seconds while the command runs. The viewer shows up to the last 64 KiB of output.
 - ⌘↑ / ⌘↓ step the model up or down a ladder of the newest model in each family, most capable first (Fable, Opus, Sonnet, Haiku), with Default last; an older or custom model in use sits in its family's place. Like effort, the ladder appears briefly above the message box with the new model lit in its tier's color; the model switches only once the ladder has closed, after the last press.

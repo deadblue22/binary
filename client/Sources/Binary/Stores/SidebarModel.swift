@@ -110,10 +110,100 @@ struct MergedSidebar {
     var groupNames: [String] { groups.map(\.name) }
 }
 
+/// A temporary, cross-project filter. Imported history and interrupted
+/// sessions have no current turn even if the source still has a process.
+enum SessionActivity: CaseIterable, Hashable {
+    case running, starting, waiting, error, liveIdle, background, idle, history, interrupted
+
+    init(_ session: SessionSummary) {
+        if session.pending > 0 { self = .waiting; return }
+        if session.requiresHandoff == true {
+            self = session.agentSource == "Binary" ? .interrupted : .history
+            return
+        }
+        switch session.shownState {
+        case .running, .external: self = .running
+        case .starting: self = .starting
+        case .waiting: self = .waiting
+        case .error: self = .error
+        case .idle:
+            if session.hasBackgroundWork { self = .background }
+            else { self = session.live ? .liveIdle : .idle }
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .running: return SessionState.running.label
+        case .starting: return SessionState.starting.label
+        case .waiting: return SessionState.waiting.label
+        case .error: return SessionState.error.label
+        case .liveIdle: return tr("Idle · process running")
+        case .background: return tr("Idle · background tasks running")
+        case .idle: return SessionState.idle.label
+        case .history: return tr("External history")
+        case .interrupted: return tr("Interrupted session")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .running: return "play.fill"
+        case .starting: return "hourglass"
+        case .waiting: return "hand.raised"
+        case .error: return "exclamationmark.circle"
+        case .liveIdle: return "circle"
+        case .background: return "circle.fill"
+        case .idle: return "moon"
+        case .history: return "clock.arrow.circlepath"
+        case .interrupted: return "pause.circle"
+        }
+    }
+}
+
+/// Contiguous calendar ranges in descending activity order.
+struct ActivityPeriod: Identifiable {
+    enum Range { case today, yesterday, week, month, older }
+    let id: Range
+    var items: [PlacedNode] = []
+    var label: String {
+        switch id {
+        case .today: return tr("Today")
+        case .yesterday: return tr("Yesterday")
+        case .week: return tr("Last 7 days")
+        case .month: return tr("Last 30 days")
+        case .older: return tr("Older")
+        }
+    }
+
+    static func split(_ timeline: [PlacedNode], now: Date, calendar: Calendar = .current) -> [ActivityPeriod] {
+        let today = calendar.startOfDay(for: now)
+        func start(_ offset: Int) -> Date {
+            calendar.date(byAdding: .day, value: offset, to: today) ?? .distantPast
+        }
+        let yesterday = start(-1), week = start(-6), month = start(-29)
+        var result: [ActivityPeriod] = []
+        for item in timeline {
+            let date = item.node.session.updatedAt
+            let range: Range
+            if date >= today { range = .today }
+            else if date >= yesterday { range = .yesterday }
+            else if date >= week { range = .week }
+            else if date >= month { range = .month }
+            else { range = .older }
+            if result.last?.id != range { result.append(ActivityPeriod(id: range)) }
+            result[result.count - 1].items.append(item)
+        }
+        return result
+    }
+}
+
 /// What the sidebar shows for one server.
 struct SidebarSection: Identifiable {
     let conn: ServerConnection
-    /// Search results and the archive are shown as one flat list.
+    var activityCounts: [SessionActivity: Int] = [:]
+    var agentCounts: [AgentKind: Int] = [:]
+    /// Search, status filters and the archive show a flat list.
     var flat: [SidebarNode]?
     var pinned: [SidebarNode] = []
     var groups: [SidebarGroup] = []
@@ -216,37 +306,54 @@ struct RowPlace: Equatable {
 enum SidebarBuilder {
     static let recentWindow: TimeInterval = 3 * 86400
 
+    static func timeline(_ sections: [SidebarSection]) -> [PlacedNode] {
+        sections.flatMap { section in
+            (section.flat ?? []).map { PlacedNode(node: $0, conn: section.conn) }
+        }.sorted { lhs, rhs in
+            let a = lhs.node.session, b = rhs.node.session
+            if a.updatedAt != b.updatedAt { return a.updatedAt > b.updatedAt }
+            if a.id != b.id { return a.id < b.id }
+            return lhs.id.server.uuidString < rhs.id.server.uuidString
+        }
+    }
+
     /// `hits`: sessions whose messages match `query` (ContentSearch), by id.
     /// `projects`: the server's saved projects, for grouping by project.
     static func build(_ conn: ServerConnection, org: SessionOrganizer, query: String, projects: SidebarProjects = SidebarProjects(),
-                      mirrors: MirrorIndex = MirrorIndex(), hits: [String: ContentHit] = [:], agent: AgentKind? = nil, pendingOnly: Bool = false) -> SidebarSection {
+                      mirrors: MirrorIndex = MirrorIndex(), hits: [String: ContentHit] = [:], agent: AgentKind? = nil, activity: SessionActivity? = nil) -> SidebarSection {
         let layout = org.layout(conn.id)
         let hidden = org.showMirrors ? [] : mirrors.hidden(on: conn.id)
-        let all = hidden.isEmpty && agent == nil && !pendingOnly ? conn.sessions : conn.sessions.filter {
-            !hidden.contains($0.key) && (agent == nil || $0.value.provider == agent) && (!pendingOnly || $0.value.pending > 0)
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        var section = SidebarSection(conn: conn)
+        // Count each facet before applying its own selection so switching
+        // agents or states always shows the number of matching rows.
+        let all = conn.sessions.filter { id, session in
+            guard !hidden.contains(id), q.isEmpty || hits[id] != nil || matches(session, q) else { return false }
+            if org.activityView && q.isEmpty && activity == nil && layout.archived.contains(id) { return false }
+            let state = SessionActivity(session)
+            let agentMatches = agent == nil || session.provider == agent
+            let stateMatches = activity == nil || state == activity
+            if agentMatches { section.activityCounts[state, default: 0] += 1 }
+            if stateMatches { section.agentCounts[session.provider, default: 0] += 1 }
+            return agentMatches && stateMatches
         }
         let extraParents = mirrors.parents[conn.id] ?? [:]
         func parent(_ s: SessionSummary) -> String? { s.parentId ?? extraParents[s.id] }
         let order = sorter(org.sort)
         let byProject = org.grouping == .project
-        var section = SidebarSection(conn: conn)
 
         func node(_ s: SessionSummary) -> SidebarNode {
             SidebarNode(session: s, ref: SessionRef(server: conn.id, session: s.id),
                         pinned: layout.pinned.contains(s.id), archived: layout.archived.contains(s.id))
         }
 
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        if !q.isEmpty {
-            section.flat = all.values.filter { matches($0, q) || hits[$0.id] != nil }.sorted(by: order).map {
+        if org.activityView || !q.isEmpty || activity != nil {
+            section.flat = all.values.map {
                 var n = node($0)
-                n.hit = hits[$0.id]
+                if !q.isEmpty { n.hit = hits[$0.id] }
                 return n
             }
-            return section
-        }
-        if pendingOnly {
-            section.flat = all.values.sorted(by: order).map(node)
+            if !org.activityView { section.flat?.sort { order($0.session, $1.session) } }
             return section
         }
         if org.filter == .archived {

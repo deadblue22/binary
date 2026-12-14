@@ -37,6 +37,7 @@ final class ServerConnection: Identifiable {
     }
     /// The account's plan usage on this server (5-hour and weekly windows).
     private(set) var usage: PlanUsage?
+    private(set) var refreshingUsage = false
     @ObservationIgnored private var usageTask: Task<Void, Never>?
     private(set) var sessions: [String: SessionSummary] = [:] {
         didSet {
@@ -131,7 +132,11 @@ final class ServerConnection: Identifiable {
     /// Plan usage, read through GET /usage (the server caches it a few minutes).
     func refreshUsage(force: Bool = false) async {
         struct R: Decodable { var usage: PlanUsage? }
-        if let r: R = try? await requireAPI().get("/usage", query: force ? ["refresh": "1"] : [:]), let u = r.usage { usage = u }
+        guard !refreshingUsage else { return }
+        if force { refreshingUsage = true }
+        defer { if force { refreshingUsage = false } }
+        let query = force ? ["refresh": "1", "probe": "1"] : [:]
+        if let r: R = try? await requireAPI().get("/usage", query: query), let u = r.usage { usage = u }
     }
 
     func stop() {

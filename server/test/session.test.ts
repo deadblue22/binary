@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
@@ -12,6 +12,26 @@ import { harness, hasFlag, transcriptLine, waitFor, writeTranscript } from './he
 
 const lines = (s: { log: { entries: { kind: string; blocks?: { type: string; text?: unknown }[] }[] } }) =>
   s.log.entries.map((e) => `${e.kind} ${(e.blocks ?? []).map((b) => `${b.type}:${String(b.text ?? '')}`).join('|')}`.trim());
+
+test('manual usage refresh without a conversation is shared, cached and does not create a session', async t => {
+  const h = await harness();
+  t.after(() => h.close());
+  const m = h.manager;
+  assert.equal(await m.planUsage(false, true), undefined);
+  assert.equal(await m.planUsage(true), undefined);
+  assert.equal(h.launches().length, 0);
+  const [one, two] = await Promise.all([m.planUsage(true, true), m.planUsage(true, true)]);
+  assert.deepEqual(one?.windows, [{ kind: 'seven_day', percent: 37 }]);
+  assert.deepEqual(one, two);
+  assert.deepEqual(await m.planUsage(), one);
+  assert.equal(h.launches().length, 0); // no persistent session
+  assert.equal(readFileSync(join(h.configDir, 'usage.log'), 'utf8'), 'read\n');
+  assert.equal(m.summaries().length, 0);
+  await m.configureAgent('claude', false);
+  await m.planUsage(true, true);
+  assert.equal(h.launches().length, 0); // no persistent session
+  assert.equal(readFileSync(join(h.configDir, 'usage.log'), 'utf8'), 'read\n');
+});
 
 test('without a session nothing starts claude; a starting session refreshes models', async () => {
   const h = await harness();

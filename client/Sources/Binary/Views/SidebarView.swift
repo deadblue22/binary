@@ -10,7 +10,8 @@ struct SidebarView: View {
     /// Drop zones (group rows) currently under a drag, as "group|row" keys.
     @State private var dropHover: Set<String> = []
     @State private var agentFilter: AgentKind?
-    @State private var pendingOnly = false
+    @State private var activityDate = Date()
+    @State private var activityFilter: SessionActivity?
     @State private var query = ""
     @State private var content = ContentSearch()
     @FocusState private var searchFocused: Bool
@@ -36,25 +37,44 @@ struct SidebarView: View {
     var body: some View {
         let mirrors = MirrorIndex(store.orderedConnections)
         let sections = store.orderedConnections.map {
-            SidebarBuilder.build($0, org: org, query: query, projects: projects.sidebarProjects(on: $0.id), mirrors: mirrors, hits: content.hits(for: $0.id, query: query), agent: agentFilter, pendingOnly: pendingOnly)
+            SidebarBuilder.build($0, org: org, query: query, projects: projects.sidebarProjects(on: $0.id), mirrors: mirrors, hits: content.hits(for: $0.id, query: query), agent: agentFilter, activity: activityFilter)
         }
+        let timeline = org.activityView ? SidebarBuilder.timeline(sections) : nil
         let merged = SidebarBuilder.merge(sections, org: org)
-        let order = SidebarBuilder.visibleOrder(sections, merged: merged, org: org, showAll: showAllAgents)
+        let order = timeline?.map(\.id) ?? SidebarBuilder.visibleOrder(sections, merged: merged, org: org, showAll: showAllAgents)
         let sidebar = VStack(spacing: 0) {
             topBar(sections)
-            AgentFilterBar(connections: store.orderedConnections, selected: $agentFilter, pendingOnly: $pendingOnly)
+            AgentFilterBar(sections: sections, selected: $agentFilter, activity: $activityFilter)
+                .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in activityDate = Date() }
+                .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in activityDate = Date() }
                 .onChange(of: agentFilter) { _, _ in batch.removeAll() }
-                .onChange(of: pendingOnly) { _, _ in batch.removeAll() }
+                .onChange(of: activityFilter) { _, _ in batch.removeAll() }
             ScrollViewReader { proxy in
                 ScrollView {
-                    // Not lazy: a LazyVStack of these rows could keep placing
+                    // Keep grouped rows eager: a LazyVStack of these rows could keep placing
                     // them again every frame after the list changed under the
                     // pointer, hanging the app at full CPU. The list is a few
                     // hundred rows at most, cheap to lay out in full.
                     VStack(alignment: .leading, spacing: 2) {
-                        if let merged { mergedView(merged) }
-                        ForEach(sections) { section in
-                            sectionView(section, mirrors: mirrors, merged: merged != nil)
+                        if let timeline {
+                            if timeline.isEmpty { emptyLine(tr("No matches")) }
+                            // Flat rows never expand. Only mount visible history.
+                            LazyVStack(alignment: .leading, spacing: 2) {
+                                ForEach(ActivityPeriod.split(timeline, now: activityDate)) { period in
+                                    Text(period.label)
+                                        .font(theme.font(.caption).weight(.semibold))
+                                        .foregroundStyle(theme.c.textMuted)
+                                        .padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 3)
+                                    ForEach(period.items) { p in
+                                        tree(p.node, conn: p.conn, serverTag: serverTag(p.conn))
+                                    }
+                                }
+                            }
+                        } else {
+                            if let merged { mergedView(merged) }
+                            ForEach(sections) { section in
+                                sectionView(section, mirrors: mirrors, merged: merged != nil)
+                            }
                         }
                     }
                     .padding(.horizontal, 8)
@@ -165,15 +185,19 @@ struct SidebarView: View {
                 .strokeBorder(searchFocused ? theme.c.focus : theme.c.border, lineWidth: searchFocused ? 1.5 : 1))
 
             Menu {
-                Picker(tr("Show"), selection: Binding(get: { org.filter }, set: { org.filter = $0 })) {
+                Toggle(isOn: Binding(get: { org.activityView }, set: { org.activityView = $0 })) {
+                    Label(tr("Activity View"), systemImage: "clock")
+                }
+                Divider()
+                Picker(tr("Show"), selection: Binding(get: { org.filter }, set: { org.activityView = false; activityFilter = nil; org.filter = $0 })) {
                     ForEach(SessionFilter.allCases) { f in Text(f.label).tag(f) }
                 }
                 .pickerStyle(.inline)
                 Toggle(tr("Show Copies from Other Servers"), isOn: Binding(get: { org.showMirrors }, set: { org.showMirrors = $0 }))
                 Toggle(tr("Show Status Tags"), isOn: Binding(get: { org.showStatusTags }, set: { org.showStatusTags = $0 }))
                 Toggle(tr("Keep Unseen Done Sessions in Follow-up"), isOn: Binding(get: { org.keepUnseenInFollowUp }, set: { org.keepUnseenInFollowUp = $0 }))
-                Toggle(tr("Ungrouped Sessions by Project"), isOn: Binding(get: { org.grouping == .project }, set: { org.grouping = $0 ? .project : .groups }))
-                Picker(tr("Sort"), selection: Binding(get: { org.sort }, set: { org.sort = $0 })) {
+                Toggle(tr("Ungrouped Sessions by Project"), isOn: Binding(get: { org.grouping == .project }, set: { org.activityView = false; org.grouping = $0 ? .project : .groups }))
+                Picker(tr("Sort"), selection: Binding(get: { org.sort }, set: { org.activityView = false; org.sort = $0 })) {
                     ForEach(SessionSort.allCases) { s in Text(s.label).tag(s) }
                 }
                 .pickerStyle(.inline)
@@ -182,15 +206,15 @@ struct SidebarView: View {
                     Button(tr("New Group…")) { ask(.newGroup(first.id, [])) }
                 }
             } label: {
-                let plain = org.filter == .recent && org.sort == .updated && org.grouping == .groups
-                Image(systemName: plain ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                let plain = !org.activityView && org.filter == .recent && org.sort == .updated && org.grouping == .groups
+                Image(systemName: org.activityView ? "clock.fill" : plain ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
                     .font(.system(size: theme.size(.body) + 2))
                     .foregroundStyle(plain ? theme.c.textMuted : theme.c.focus)
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .help(org.grouping == .project
+            .help(org.activityView ? tr("Activity View") : org.grouping == .project
                   ? tr("Showing \(org.filter.label) · by project · sorted by \(org.sort.label)")
                   : tr("Showing \(org.filter.label) · sorted by \(org.sort.label)"))
         }
@@ -365,10 +389,10 @@ struct SidebarView: View {
         // Search shows matches even in folded servers, without unfolding them.
         let folded = org.isServerCollapsed(conn.id) && section.flat == nil
         let hiddenMirrors = org.showMirrors ? [] : mirrors.hidden(on: conn.id)
-        ServerHeader(conn: conn, collapsed: org.isServerCollapsed(conn.id), searching: section.flat != nil && !query.isEmpty,
+        ServerHeader(conn: conn, collapsed: org.isServerCollapsed(conn.id), searching: section.flat != nil && (!query.isEmpty || activityFilter != nil),
                      hidden: hiddenMirrors,
                      multipleServers: all.count > 1,
-                     onPending: { query = ""; agentFilter = nil; pendingOnly.toggle() },
+                     onPending: { query = ""; agentFilter = nil; activityFilter = activityFilter == .waiting ? nil : .waiting },
                      onToggle: {
                          if NSEvent.modifierFlags.contains(.option) {
                              // As in Finder: ⌥-click folds every other server.
@@ -385,8 +409,7 @@ struct SidebarView: View {
             EmptyView()
         } else if let flat = section.flat {
             if flat.isEmpty {
-                emptyLine(!query.isEmpty ? tr("No matches")
-                          : pendingOnly ? tr("No pending approvals") : tr("No archived sessions"))
+                emptyLine(!query.isEmpty || activityFilter != nil ? tr("No matches") : tr("No archived sessions"))
             }
             ForEach(flat) { n in tree(n, conn: conn) }
         } else {
@@ -534,12 +557,12 @@ struct SidebarView: View {
 
     /// A session row plus, when expanded, its child sessions and subagents.
     private func tree(_ n: SidebarNode, conn: ServerConnection, position: TreePosition = TreePosition(depth: 0, isLast: true), serverTag: String? = nil) -> AnyView {
-        let expanded = org.isExpanded(n.ref)
+        let expanded = !org.activityView && org.isExpanded(n.ref)
         let allAgents = conn.subagents[n.session.id] ?? []
         let showingAll = showAllAgents.contains(n.ref)
         let agents = SidebarBuilder.shownAgents(allAgents, showAll: showingAll)
         let canToggle = allAgents.count > SidebarBuilder.agentPreview + 1
-        let expandable = !n.children.isEmpty || (n.session.subagentCount ?? 0) > 0 || !allAgents.isEmpty
+        let expandable = !org.activityView && (!n.children.isEmpty || (n.session.subagentCount ?? 0) > 0 || !allAgents.isEmpty)
         let depth = position.depth
         // Ancestor lines continue past this row's subtree when this row has siblings below.
         let childContinues = depth == 0 ? [] : position.continues + [!position.isLast]
@@ -641,7 +664,7 @@ struct SidebarView: View {
         // pinned or grouped apart from its parent isn't under that parent.
         let mirrors = MirrorIndex(store.orderedConnections)
         let sections = store.orderedConnections.map {
-            SidebarBuilder.build($0, org: org, query: query, projects: projects.sidebarProjects(on: $0.id), mirrors: mirrors, hits: content.hits(for: $0.id, query: query), agent: agentFilter, pendingOnly: pendingOnly)
+            SidebarBuilder.build($0, org: org, query: query, projects: projects.sidebarProjects(on: $0.id), mirrors: mirrors, hits: content.hits(for: $0.id, query: query), agent: agentFilter, activity: activityFilter)
         }
         let place = SidebarBuilder.place(of: ref.sessionOnly, sections: sections, merged: SidebarBuilder.merge(sections, org: org))
         switch place?.area {

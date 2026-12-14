@@ -158,6 +158,10 @@ rl.on('line', (line) => {
         models: [{ value: 'fake', displayName: 'Fake', description: 'test model' }],
         account: {},
       });
+    } else if (req.subtype === 'get_usage') {
+      appendFileSync(join(configDir, 'usage.log'), 'read\n');
+      respond(msg.request_id, { subscription_type: 'max', rate_limits_available: true,
+        rate_limits: { seven_day: { utilization: 37 }, five_hour: null } });
     } else if (req.subtype === 'stop_task') {
       emit({ type: 'system', subtype: 'background_tasks_changed', session_id: sid, uuid: randomUUID(), tasks: [
         { task_id: 'watch_1', task_type: 'monitor', description: 'file watcher', ambient: true },

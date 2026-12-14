@@ -101,6 +101,76 @@ final class AgentTests: XCTestCase {
         XCTAssertEqual(node(terminal).busy, 0)
     }
 
+    @MainActor
+    func testRunningFilterAndTimelineAcrossServers() throws {
+        let a = ServerConnection(config: ServerConfig(name: "A", url: "http://localhost", token: "test"))
+        let b = ServerConnection(config: ServerConfig(name: "B", url: "http://localhost", token: "test"))
+        let org = SessionOrganizer()
+        var active = session("codex")
+        active.state = "running"
+        active.live = true
+        active.updatedAt = .distantPast
+        a.upsert(active)
+        active.updatedAt = .distantFuture
+        b.upsert(active)
+        var terminal = session(nil)
+        terminal.state = "external"
+        terminal.external = ExternalHold(busy: true, holder: "terminal")
+        a.upsert(terminal)
+        var history = session("agy")
+        history.state = "external"
+        history.requiresHandoff = true
+        a.upsert(history)
+        let first = SidebarBuilder.build(a, org: org, query: "", activity: .running)
+        XCTAssertEqual(first.activityCounts[.running], 2)
+        XCTAssertEqual(first.activityCounts[.history], 1)
+        let second = SidebarBuilder.build(b, org: org, query: "Review", agent: .codex, activity: .running)
+        let rows = SidebarBuilder.timeline([first, second])
+        XCTAssertEqual(rows.map(\.id.server), [b.id, a.id, a.id])
+        XCTAssertEqual(rows.map(\.id.session), [active.id, terminal.id, active.id])
+        active.state = "idle"
+        b.upsert(active)
+        XCTAssertEqual(SidebarBuilder.build(b, org: org, query: "", activity: .running).flat?.count, 0)
+    }
+
+    @MainActor
+    func testIdleProcessFilterSeparatesGreenRingFromBackgroundWork() {
+        let conn = ServerConnection(config: ServerConfig(name: "A", url: "http://localhost", token: "test"))
+        let org = SessionOrganizer()
+        var live = session("codex")
+        live.live = true
+        var background = session(nil)
+        background.live = true
+        background.tasks = [BackgroundTask(id: "1", type: "shell", description: "build")]
+        for item in [live, background, session("agy")] { conn.upsert(item) }
+        let filtered = SidebarBuilder.build(conn, org: org, query: "", activity: .liveIdle)
+        XCTAssertEqual(filtered.flat?.map(\.session.id), [live.id])
+        XCTAssertEqual(filtered.activityCounts, [.liveIdle: 1, .idle: 1, .background: 1])
+        live.state = "running"
+        conn.upsert(live)
+        XCTAssertEqual(SidebarBuilder.build(conn, org: org, query: "", activity: .liveIdle).flat?.count, 0)
+    }
+
+    @MainActor
+    func testActivityPeriodsUseLocalMidnightAndSkipEmptyRanges() throws {
+        let conn = ServerConnection(config: ServerConfig(name: "A", url: "http://localhost", token: "test"))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 9, hour: 1)))
+        let today = calendar.startOfDay(for: now)
+        let rows = try [0, -1, -2, -6, -7, -29, -30].map { offset -> PlacedNode in
+            var s = session(nil)
+            s.id = String(offset)
+            s.updatedAt = try XCTUnwrap(calendar.date(byAdding: .day, value: offset, to: today))
+            let node = SidebarNode(session: s, ref: SessionRef(server: conn.id, session: s.id))
+            return PlacedNode(node: node, conn: conn)
+        }
+        let periods = ActivityPeriod.split(rows, now: now, calendar: calendar)
+        XCTAssertEqual(periods.map(\.id), [.today, .yesterday, .week, .month, .older])
+        XCTAssertEqual(periods.map { $0.items.count }, [1, 1, 2, 2, 1])
+        XCTAssertEqual(ActivityPeriod.split([rows[0], rows[6]], now: now, calendar: calendar).map(\.id), [.today, .older])
+    }
+
     func testTerminalUsesNativeSessionID() {
         XCTAssertEqual(session(nil).resumeCommand, "cd /repo && claude --resume native")
         XCTAssertEqual(session("codex").resumeCommand, "cd /repo && codex resume native")
@@ -116,7 +186,7 @@ final class AgentTests: XCTestCase {
         var pending = session("agy")
         pending.pending = 1
         conn.upsert(pending)
-        XCTAssertEqual(SidebarBuilder.build(conn, org: org, query: "", pendingOnly: true).flat?.first?.session.id, pending.id)
+        XCTAssertEqual(SidebarBuilder.build(conn, org: org, query: "", activity: .waiting).flat?.first?.session.id, pending.id)
         XCTAssertEqual(SidebarBuilder.build(conn, org: org, query: "Review").flat?.count, 3)
         let matches = SidebarBuilder.build(conn, org: org, query: "Review", agent: .codex)
         XCTAssertEqual(matches.flat?.map(\.session.id), ["codex-native"])

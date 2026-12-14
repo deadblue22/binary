@@ -26,7 +26,7 @@ import {
 import { lastMessageAt } from './activity.js';
 import { readTaskOutput, runningTasks } from './bgtasks.js';
 import { resumeNote, saveInterrupted, takeInterrupted, type Interrupted } from './restart.js';
-import { activeAgents, type ActiveAgent } from './claude.js';
+import { activeAgents, withClaudeProbe, type ActiveAgent } from './claude.js';
 import { CommandProbe, toCommands, type Command } from './commands.js';
 
 /** An MCP server of a session, as clients get it. */
@@ -48,7 +48,7 @@ import { DEFAULT_LANG, encode, LocalizedError, T, type Lang, type Msg, type Text
 import { event, Subscriber, type Event, type Sink } from './log.js';
 import { preview, titleFromPrompt, toEntries, type Entry, type RawMessage } from './normalize.js';
 import { isUnder, mainCheckout, tempRoots } from './recent.js';
-import { checkImages, NotLiveError, Session, type ImageInput, type BackgroundTask, type PlanUsage, type SessionHost, type SettingsUpdate } from './session.js';
+import { checkImages, NotLiveError, readPlanUsage, Session, type ImageInput, type BackgroundTask, type PlanUsage, type SessionHost, type SettingsUpdate } from './session.js';
 import { LAYOUT_FIELDS, type Layout, type LayoutStamps, type Store } from './store.js';
 
 export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -940,9 +940,9 @@ export class Manager implements SessionHost, SessionToolHost {
    * turn ends, or when a client asks with refresh; a
    * client polling only gets the cached reading.
    */
-  async planUsage(refresh = false): Promise<PlanUsage | undefined> {
+  async planUsage(refresh = false, allowProbe = false): Promise<PlanUsage | undefined> {
     if (!refresh) return this.usage;
-    this.usageReading ??= this.readUsage().finally(() => (this.usageReading = undefined));
+    this.usageReading ??= this.readUsage(allowProbe).finally(() => (this.usageReading = undefined));
     return this.usageReading;
   }
 
@@ -993,16 +993,29 @@ export class Manager implements SessionHost, SessionToolHost {
     return l;
   }
 
-  /**
-   * Through a live process only: with no session running, binaryd starts no
-   * claude process and keeps the last reading.
-   */
-  private async readUsage(): Promise<PlanUsage | undefined> {
+  // Polling never launches a process. Only an explicit user refresh can
+  // request a temporary, non-persistent SDK connection without a prompt.
+  private async readUsage(allowProbe: boolean): Promise<PlanUsage | undefined> {
     let u: PlanUsage | undefined;
     // A long-running process can report a plan but no limits; ask the next one then.
-    const settled = (x?: PlanUsage) => !!x && (x.available || !x.plan);
+    const settled = (x?: PlanUsage) => !!x && (x.available ? x.windows.length > 0 : !x.plan);
     for (const s of this.sessions.values()) {
-      if (s.live && settled((u = await s.planUsage()))) break;
+      if (s instanceof AgentSession || !s.live) continue;
+      const next = await s.planUsage();
+      if (next) u = next;
+      if (settled(u)) break;
+    }
+    if (allowProbe && !settled(u) && !this.closing && this.registry.enabled('claude')) {
+      const options = { ...this.probeOptions(homedir()), persistSession: false, strictMcpConfig: true };
+      try {
+        const result = await withClaudeProbe(options, async q => {
+          await q.initializationResult();
+          return readPlanUsage(q);
+        }, 20_000);
+        if (result) u = result;
+      } catch {
+        this.log('Could not refresh Claude plan usage');
+      }
     }
     // Keep a good reading over a half answer, unless the plan changed: the old windows no longer apply.
     if (u && (settled(u) || !this.usage || u.plan !== this.usage.plan)) {

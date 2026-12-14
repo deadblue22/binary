@@ -123,14 +123,15 @@ struct SessionListRow: View {
             if pending > 0 { CountBadge(count: pending, tint: theme.c.warning) }
             else if unseen { UnseenDot() }
             else if s.requiresHandoff == true && !viewOnly { HandoffIcon(session: s).foregroundStyle(theme.c.textMuted) }
-            else if s.shownState != .idle { StatusDot(state: s.shownState, live: s.live) }
-            else { Color.clear.frame(height: 1) }
-        }.frame(width: 18)
+            else if s.shownState != .idle || s.live || s.hasBackgroundWork {
+                StatusDot(state: s.shownState, live: s.live, background: s.hasBackgroundWork)
+            }
+        }.fixedSize()
         Text(Format.relative(s.updatedAt, short: true))
             .font(theme.font(.caption).monospacedDigit())
             .foregroundStyle(theme.c.textFaint)
-            .lineLimit(1).minimumScaleFactor(0.72)
-            .frame(width: theme.size(.caption) * 4, alignment: .trailing)
+            .lineLimit(1)
+            .fixedSize()
         if expandable {
             subtaskCount.hidden()
         }
