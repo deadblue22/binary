@@ -78,7 +78,6 @@ struct SidebarView: View {
                                 sectionView(section, mirrors: mirrors, merged: merged != nil)
                             }
                         }
-                        hiddenServersLine
                     }
                     .padding(.horizontal, 8)
                     .padding(.bottom, 16)
@@ -253,26 +252,6 @@ struct SidebarView: View {
                                                     set: { org.setServerHidden(c.id, !$0, among: all) }))
                     .disabled(!org.isServerHidden(c.id) && !org.canHideServer(c.id, among: all))
             }
-        }
-    }
-
-    /// At the end of the list: which servers are hidden, their pending
-    /// requests and, while searching, their matches.
-    @ViewBuilder
-    private var hiddenServersLine: some View {
-        let hidden = org.hidden(store.orderedConnections)
-        if !hidden.isEmpty {
-            let matches = query.isEmpty ? 0 : hidden.reduce(0) { n, c in
-                n + (SidebarBuilder.build(c, org: org, query: query, projects: projects.sidebarProjects(on: c.id),
-                                          hits: content.hits(for: c.id, query: query)).flat?.count ?? 0)
-            }
-            HiddenServersLine(names: hidden.map(\.displayName),
-                              pending: hidden.reduce(0) { $0 + $1.pendingCount },
-                              matches: matches) {
-                let all = store.orderedConnections.map(\.id)
-                for c in hidden { org.setServerHidden(c.id, false, among: all) }
-            }
-            .padding(.top, 8)
         }
     }
 

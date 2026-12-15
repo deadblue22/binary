@@ -636,8 +636,6 @@
  "Servers in Sidebar": "侧栏显示的服务器",
  "Hide from Sidebar": "在侧栏隐藏",
  "Show in Sidebar": "在侧栏显示",
- "Hidden: {0}": "已隐藏：{0}",
- "{0} matches": "{0} 条匹配",
  "{0} (hidden)": "{0}（已隐藏）",
  "Hidden on this device only. Binary stays connected: notifications and pending requests still come through.": "只在这台设备上隐藏。Binary 保持连接，通知和待审批请求照常送达。"
 }

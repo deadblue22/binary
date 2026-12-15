@@ -61,7 +61,6 @@ struct SessionListView: View {
                     serverSection(section, mirrors: mirrors, merged: merged != nil)
                 }
             }
-            hiddenServersRow
             usageSection
         }
         .listStyle(.plain)
@@ -355,32 +354,6 @@ struct SessionListView: View {
             return
         }
         nav.newSession(template: latest, folder: p.hasFolder ? p.folder : nil)
-    }
-
-    /// After the servers: which ones this device hides, their pending
-    /// requests and, while searching, their matches.
-    @ViewBuilder
-    private var hiddenServersRow: some View {
-        let hidden = org.hidden(store.orderedConnections)
-        if !hidden.isEmpty {
-            let pending = hidden.reduce(0) { $0 + $1.pendingCount }
-            let matches = !searching ? 0 : hidden.reduce(0) { n, c in
-                n + (SidebarBuilder.build(c, org: org, query: query, projects: projects.sidebarProjects(on: c.id),
-                                          hits: content.hits(for: c.id, query: query)).flat?.count ?? 0)
-            }
-            Button {
-                let all = store.orderedConnections.map(\.id)
-                for c in hidden { org.setServerHidden(c.id, false, among: all) }
-            } label: {
-                let parts = [tr("Hidden: \(hidden.map(\.displayName).joined(separator: tr(", ")))")]
-                    + (pending > 0 ? [tr("\(pending) pending")] : [])
-                    + (matches > 0 ? [tr("\(matches) matches")] : [])
-                Label((parts + [tr("Show")]).joined(separator: " · "), systemImage: "eye.slash")
-                    .font(theme.font(.caption))
-                    .foregroundStyle(pending > 0 ? theme.c.warning : theme.c.textFaint)
-            }
-            .compactRow()
-        }
     }
 
     /// Server names on rows only when the list shows more than one server.
