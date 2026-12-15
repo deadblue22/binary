@@ -3,6 +3,7 @@ import SwiftUI
 /// Servers, appearance and the local cache.
 struct SettingsSheet: View {
     @Environment(ServerStore.self) private var store
+    @Environment(SessionOrganizer.self) private var org
     @Environment(AppearanceStore.self) private var appearance
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
@@ -35,6 +36,21 @@ struct SettingsSheet: View {
                     Text(tr("Servers"))
                 } footer: {
                     Text(tr("The token grants shell access to that machine. Reach servers over Tailscale (HTTPS), a VPN or your local network, never plain HTTP on the internet."))
+                }
+
+                if store.orderedConnections.count > 1 {
+                    let all = store.orderedConnections.map(\.id)
+                    Section {
+                        ForEach(store.orderedConnections) { c in
+                            Toggle(c.displayName, isOn: Binding(get: { !org.isServerHidden(c.id) },
+                                                                set: { org.setServerHidden(c.id, !$0, among: all) }))
+                                .disabled(!org.isServerHidden(c.id) && !org.canHideServer(c.id, among: all))
+                        }
+                    } header: {
+                        Text(tr("Servers in Sidebar"))
+                    } footer: {
+                        Text(tr("Hidden on this device only. Binary stays connected: notifications and pending requests still come through."))
+                    }
                 }
 
                 Section(tr("Appearance")) {

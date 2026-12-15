@@ -90,6 +90,10 @@ final class SessionOrganizer {
     /// Follow-up keeps done sessions changed since the user last looked, and
     /// rows mark them with a dot. Off: done sessions leave Follow-up at once.
     var keepUnseenInFollowUp = false { didSet { save() } }
+    /// Servers this device leaves out of the sidebar. Only the view changes:
+    /// their connections, notifications and pending counts stay. Kept on this
+    /// device, not on the servers.
+    private(set) var hiddenServers: Set<UUID> = []
     /// Groups span servers: one display order and folded state for a name,
     /// whichever servers have sessions tagged with it.
     private(set) var groupOrder: [String] = []
@@ -105,6 +109,38 @@ final class SessionOrganizer {
     /// Servers whose sessions past the Recent window are shown anyway, after
     /// "Show more". Not saved: the list starts short again next launch.
     private(set) var showingOlder: Set<UUID> = []
+
+    func isServerHidden(_ server: UUID) -> Bool { hiddenServers.contains(server) }
+
+    /// Hides or shows a server in the sidebar. The last server shown can't be
+    /// hidden: an empty sidebar would look like lost data.
+    func setServerHidden(_ server: UUID, _ hidden: Bool, among all: [UUID]) {
+        if hidden {
+            guard all.contains(where: { $0 != server && !hiddenServers.contains($0) }) else { return }
+            hiddenServers.insert(server)
+        } else {
+            hiddenServers.remove(server)
+        }
+        save()
+    }
+
+    /// Whether hiding `server` would leave at least one server shown.
+    func canHideServer(_ server: UUID, among all: [UUID]) -> Bool {
+        !hiddenServers.contains(server) && all.contains { $0 != server && !hiddenServers.contains($0) }
+    }
+
+    /// The connections the sidebar shows, in order. All of them when every one
+    /// is hidden (servers removed or added since), so the sidebar never empties.
+    func visible(_ conns: [ServerConnection]) -> [ServerConnection] {
+        let shown = conns.filter { !hiddenServers.contains($0.id) }
+        return shown.isEmpty ? conns : shown
+    }
+
+    /// The connections left out of the sidebar, in order.
+    func hidden(_ conns: [ServerConnection]) -> [ServerConnection] {
+        let shown = visible(conns)
+        return conns.filter { c in !shown.contains { $0.id == c.id } }
+    }
 
     func setShowingOlder(_ server: UUID, _ on: Bool) {
         if on { showingOlder.insert(server) } else { showingOlder.remove(server) }
@@ -122,6 +158,7 @@ final class SessionOrganizer {
         var showMirrors: Bool?
         var showStatusTags: Bool?
         var keepUnseenInFollowUp: Bool?
+        var hiddenServers: [UUID]?
         var groupOrder: [String]?
         var groupOrderAt: Double?
         var collapsedGroups: Set<String>?
@@ -145,6 +182,7 @@ final class SessionOrganizer {
         showMirrors = s.showMirrors ?? false
         showStatusTags = s.showStatusTags ?? true
         keepUnseenInFollowUp = s.keepUnseenInFollowUp ?? false
+        hiddenServers = Set(s.hiddenServers ?? [])
         for (k, v) in s.servers ?? [:] {
             if let id = UUID(uuidString: k) { layouts[id] = v }
         }
@@ -419,7 +457,7 @@ final class SessionOrganizer {
     private func save() {
         guard !loading else { return }
         let stored = Stored(sort: sort, filter: filter, activityView: activityView, grouping: grouping, showMirrors: showMirrors, showStatusTags: showStatusTags,
-                            keepUnseenInFollowUp: keepUnseenInFollowUp,
+                            keepUnseenInFollowUp: keepUnseenInFollowUp, hiddenServers: hiddenServers.isEmpty ? nil : hiddenServers.sorted { $0.uuidString < $1.uuidString },
                             groupOrder: groupOrder, groupOrderAt: groupOrderAt, collapsedGroups: collapsedGroups, pinnedCollapsed: pinnedCollapsed,
                             collapsedProjects: collapsedProjects, openOtherProjects: openOtherProjects,
                             servers: Dictionary(uniqueKeysWithValues: layouts.map { ($0.key.uuidString, $0.value) }))

@@ -13,6 +13,8 @@ struct ServerHeader: View {
     var onCollapseOthers: () -> Void = {}
     var onExpandAll: () -> Void = {}
     var onNewGroup: () -> Void = {}
+    /// Leaves this server out of the sidebar; nil when it's the only one shown.
+    var onHide: (() -> Void)? = nil
     @Environment(\.theme) private var theme
     @State private var hover = false
 
@@ -92,6 +94,10 @@ struct ServerHeader: View {
         Divider()
         Button(tr("Reconnect")) { conn.reconnect() }
         Button(tr("New Group…"), action: onNewGroup)
+        if let onHide {
+            Divider()
+            Button(tr("Hide from Sidebar"), action: onHide)
+        }
     }
 
     private var color: Color {
@@ -638,6 +644,46 @@ struct HiddenMirrorsLine: View {
         .buttonStyle(.plain)
         .onHover { hover = $0 }
         .help(tr("View-only copies Claude desktop keeps on this Mac of sessions that run on \(hosts.joined(separator: tr(", "))). They're listed under that server."))
+    }
+}
+
+/// At the end of the sidebar: the servers this device hides, with what still
+/// needs the user there, and a way to show them again.
+struct HiddenServersLine: View {
+    let names: [String]
+    let pending: Int
+    let matches: Int
+    let onShow: () -> Void
+    @Environment(\.theme) private var theme
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: onShow) {
+            HStack(spacing: 6) {
+                Image(systemName: "eye.slash")
+                    .font(.system(size: theme.size(.small)))
+                Text(summary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Text(tr("Show"))
+                    .foregroundStyle(hover ? theme.c.text : theme.c.focus)
+            }
+            .font(theme.font(.rowMeta))
+            .foregroundStyle(pending > 0 ? theme.c.warning : theme.c.textFaint)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .help(tr("Hidden on this device only. Binary stays connected: notifications and pending requests still come through."))
+    }
+
+    private var summary: String {
+        var parts = [tr("Hidden: \(names.joined(separator: tr(", ")))")]
+        if pending > 0 { parts.append(tr("\(pending) pending")) }
+        if matches > 0 { parts.append(tr("\(matches) matches")) }
+        return parts.joined(separator: " · ")
     }
 }
 
