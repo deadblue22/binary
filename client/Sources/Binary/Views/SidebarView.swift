@@ -814,6 +814,16 @@ struct SidebarView: View {
             }
         }
         if multi {
+            // The batch can span servers: stop each on its own server.
+            let live = refs.compactMap { ref in
+                store.connection(ref.server).flatMap { c in c.sessions[ref.session].map { (c, $0) } }
+            }.filter { $0.1.live }
+            if !live.isEmpty {
+                Divider()
+                Button(tr("Stop \(live.count) Processes")) {
+                    Task { for (c, s) in live { try? await c.stop(s.id) } }
+                }
+            }
             Divider()
             Button(tr("Clear Selection")) { batch = [] }
         } else {
