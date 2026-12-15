@@ -249,7 +249,14 @@ final class SessionOrganizer {
         }
     }
 
+    /// Archiving clears a session away: its process stops too, even mid-turn.
     func setArchived(_ refs: [SessionRef], _ on: Bool) {
+        if on {
+            for r in refs {
+                guard let conn = store?.connection(r.server), conn.sessions[r.session]?.live == true else { continue }
+                Task { try? await conn.stop(r.session) }
+            }
+        }
         for (server, ids) in Dictionary(grouping: refs, by: \.server) {
             edit(server) { l in
                 for r in ids {
