@@ -144,7 +144,6 @@ struct SessionListView: View {
                         ForEach(store.orderedConnections) { c in
                             Toggle(c.displayName, isOn: Binding(get: { !org.isServerHidden(c.id) },
                                                                 set: { org.setServerHidden(c.id, !$0, among: all) }))
-                                .disabled(!org.isServerHidden(c.id) && !org.canHideServer(c.id, among: all))
                         }
                     }
                 }

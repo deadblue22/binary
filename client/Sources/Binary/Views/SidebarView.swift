@@ -243,7 +243,9 @@ struct SidebarView: View {
 
     // MARK: Hidden servers
 
-    /// One switch per server in the filter menu; the last one shown can't be turned off.
+    /// One switch per server in the filter menu. Not disabled for the last one shown:
+    /// a disabled menu item turns gray, so the checked one would look off.
+    /// setServerHidden ignores turning it off.
     @ViewBuilder
     private var serverToggles: some View {
         let all = store.orderedConnections.map(\.id)
@@ -251,7 +253,6 @@ struct SidebarView: View {
             ForEach(store.orderedConnections) { c in
                 Toggle(c.displayName, isOn: Binding(get: { !org.isServerHidden(c.id) },
                                                     set: { org.setServerHidden(c.id, !$0, among: all) }))
-                    .disabled(!org.isServerHidden(c.id) && !org.canHideServer(c.id, among: all))
             }
         }
     }
