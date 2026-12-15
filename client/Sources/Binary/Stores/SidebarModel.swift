@@ -320,7 +320,7 @@ enum SidebarBuilder {
     /// `hits`: sessions whose messages match `query` (ContentSearch), by id.
     /// `projects`: the server's saved projects, for grouping by project.
     static func build(_ conn: ServerConnection, org: SessionOrganizer, query: String, projects: SidebarProjects = SidebarProjects(),
-                      mirrors: MirrorIndex = MirrorIndex(), hits: [String: ContentHit] = [:], agent: AgentKind? = nil, activity: SessionActivity? = nil) -> SidebarSection {
+                      mirrors: MirrorIndex = MirrorIndex(), hits: [String: ContentHit] = [:], agent: AgentKind? = nil, activity: Set<SessionActivity> = []) -> SidebarSection {
         let layout = org.layout(conn.id)
         let hidden = org.showMirrors ? [] : mirrors.hidden(on: conn.id)
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
@@ -329,10 +329,10 @@ enum SidebarBuilder {
         // agents or states always shows the number of matching rows.
         let all = conn.sessions.filter { id, session in
             guard !hidden.contains(id), q.isEmpty || hits[id] != nil || matches(session, q) else { return false }
-            if org.activityView && q.isEmpty && activity == nil && layout.archived.contains(id) { return false }
+            if org.activityView && q.isEmpty && activity.isEmpty && layout.archived.contains(id) { return false }
             let state = SessionActivity(session)
             let agentMatches = agent == nil || session.provider == agent
-            let stateMatches = activity == nil || state == activity
+            let stateMatches = activity.isEmpty || activity.contains(state)
             if agentMatches { section.activityCounts[state, default: 0] += 1 }
             if stateMatches { section.agentCounts[session.provider, default: 0] += 1 }
             return agentMatches && stateMatches
@@ -347,7 +347,9 @@ enum SidebarBuilder {
                         pinned: layout.pinned.contains(s.id), archived: layout.archived.contains(s.id))
         }
 
-        if org.activityView || !q.isEmpty || activity != nil {
+        // A status filter narrows the grouped view in place; only search
+        // and Activity View list sessions flat.
+        if org.activityView || !q.isEmpty {
             section.flat = all.values.map {
                 var n = node($0)
                 if !q.isEmpty { n.hit = hits[$0.id] }
@@ -371,7 +373,7 @@ enum SidebarBuilder {
             // Archived sessions come back while they wait for an approval.
             if layout.archived.contains(s.id) && s.pending == 0 { return false }
             if dropped(s) { return false }
-            if org.filter == .all { return true }
+            if org.filter == .all || !activity.isEmpty { return true }
             if isRecent(s, pinned: layout.pinned.contains(s.id), cutoff: cutoff) { return true }
             section.older += 1
             return showingOlder
@@ -429,7 +431,7 @@ enum SidebarBuilder {
             let starred = Set(projects.starred)
             let isStarred = { (n: SidebarNode) in starred.contains(ProjectGroup.folder(of: n.session.projectDir)) }
             section.projects = projectGroups(ungrouped.filter(isStarred), server: conn.id, org: org,
-                                             names: projects.names, order: projects.starred)
+                                             names: projects.names, order: activity.isEmpty ? projects.starred : nil)
             section.otherProjects = projectGroups(ungrouped.filter { !isStarred($0) }, server: conn.id, org: org,
                                                   names: projects.names)
             section.otherProjectsCollapsed = org.isOtherProjectsCollapsed(conn.id)

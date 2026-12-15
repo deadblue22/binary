@@ -11,7 +11,7 @@ struct SidebarView: View {
     @State private var dropHover: Set<String> = []
     @State private var agentFilter: AgentKind?
     @State private var activityDate = Date()
-    @State private var activityFilter: SessionActivity?
+    @State private var activityFilter: Set<SessionActivity> = []
     @State private var query = ""
     @State private var content = ContentSearch()
     @FocusState private var searchFocused: Bool
@@ -188,7 +188,7 @@ struct SidebarView: View {
                 .strokeBorder(searchFocused ? theme.c.focus : theme.c.border, lineWidth: searchFocused ? 1.5 : 1))
 
             Menu {
-                Picker(tr("Show"), selection: Binding(get: { org.filter }, set: { org.activityView = false; activityFilter = nil; org.filter = $0 })) {
+                Picker(tr("Show"), selection: Binding(get: { org.filter }, set: { org.activityView = false; activityFilter = []; org.filter = $0 })) {
                     ForEach(SessionFilter.allCases) { f in Text(f.label).tag(f) }
                 }
                 .pickerStyle(.inline)
@@ -412,10 +412,10 @@ struct SidebarView: View {
         // Search shows matches even in folded servers, without unfolding them.
         let folded = org.isServerCollapsed(conn.id) && section.flat == nil
         let hiddenMirrors = org.showMirrors ? [] : mirrors.hidden(on: conn.id)
-        ServerHeader(conn: conn, collapsed: org.isServerCollapsed(conn.id), searching: section.flat != nil && (!query.isEmpty || activityFilter != nil),
+        ServerHeader(conn: conn, collapsed: org.isServerCollapsed(conn.id), searching: section.flat != nil && (!query.isEmpty || !activityFilter.isEmpty),
                      hidden: hiddenMirrors,
                      multipleServers: all.count > 1,
-                     onPending: { query = ""; agentFilter = nil; activityFilter = activityFilter == .waiting ? nil : .waiting },
+                     onPending: { query = ""; agentFilter = nil; activityFilter = activityFilter == [.waiting] ? [] : [.waiting] },
                      onToggle: {
                          if NSEvent.modifierFlags.contains(.option) {
                              // As in Finder: ⌥-click folds every other server.
@@ -433,7 +433,7 @@ struct SidebarView: View {
             EmptyView()
         } else if let flat = section.flat {
             if flat.isEmpty {
-                emptyLine(!query.isEmpty || activityFilter != nil ? tr("No matches") : tr("No archived sessions"))
+                emptyLine(!query.isEmpty || !activityFilter.isEmpty ? tr("No matches") : tr("No archived sessions"))
             }
             ForEach(flat) { n in tree(n, conn: conn) }
         } else {

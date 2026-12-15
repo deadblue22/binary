@@ -68,7 +68,8 @@ struct AgentPicker: View {
 struct AgentFilterBar: View {
     let sections: [SidebarSection]
     @Binding var selected: AgentKind?
-    @Binding var activity: SessionActivity?
+    /// Shown statuses; empty shows all. Each toggles on its own.
+    @Binding var activity: Set<SessionActivity>
     @Environment(SessionOrganizer.self) private var org
     @Environment(\.theme) private var theme
 
@@ -80,25 +81,26 @@ struct AgentFilterBar: View {
             let counts = sections.reduce(into: [AgentKind: Int]()) { $0.merge($1.agentCounts, uniquingKeysWith: +) }
             let states = sections.reduce(into: [SessionActivity: Int]()) { $0.merge($1.activityCounts, uniquingKeysWith: +) }
             let multi = sections.contains { $0.conn.info?.agents != nil }
+            let others = SessionActivity.allCases.filter { activity.contains($0) && !Self.quick.contains($0) }
             VStack(spacing: 5) {
                 HStack(spacing: 2) {
                     activityToggle
                     Divider().frame(height: 14).padding(.horizontal, 3)
                     ForEach(Self.quick, id: \.self) { state in
                         let n = states[state, default: 0]
-                        if state != .waiting || n > 0 || activity == state {
+                        if state != .waiting || n > 0 || activity.contains(state) {
                             quickChip(state, n)
                         }
                     }
                     Spacer(minLength: 4)
                     menu(counts: counts, states: states, multi: multi)
                 }
-                if let state = activity, !Self.quick.contains(state) {
-                    Button { activity = nil } label: {
+                if !others.isEmpty {
+                    Button { activity.subtract(others) } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: state.symbol)
-                            Text(state.label).fontWeight(.medium)
-                            Text("\(states[state, default: 0])").monospacedDigit()
+                            ForEach(others, id: \.self) { Image(systemName: $0.symbol) }
+                            Text(others.map(\.label).joined(separator: ", ")).fontWeight(.medium).lineLimit(1)
+                            Text("\(others.reduce(0) { $0 + states[$1, default: 0] })").monospacedDigit()
                             Spacer()
                             Image(systemName: "xmark")
                         }
@@ -117,15 +119,13 @@ struct AgentFilterBar: View {
     private var activityToggle: some View {
         let on = org.activityView
         return Button { org.activityView.toggle() } label: {
-            HStack(spacing: 4) {
-                Image(systemName: on ? "clock.fill" : "clock").imageScale(.small)
-                Text(tr("Activity"))
-            }
-            .font(theme.font(.caption))
-            .foregroundStyle(on ? theme.c.focus : theme.c.textMuted)
-            .padding(.horizontal, 7).frame(minHeight: 26)
-            .background(on ? theme.c.focus.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 7))
-            .contentShape(Rectangle())
+            Image(systemName: on ? "clock.fill" : "clock")
+                .font(theme.font(.caption))
+                .foregroundStyle(on ? theme.c.focus : theme.c.textMuted)
+                .frame(width: 28, height: 26)
+                .background(on ? theme.c.focus.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(on ? theme.c.focus.opacity(0.5) : Color.clear))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(tr("Activity View"))
@@ -134,13 +134,13 @@ struct AgentFilterBar: View {
     }
 
     private func quickChip(_ state: SessionActivity, _ count: Int) -> some View {
-        let on = activity == state
+        let on = activity.contains(state)
         let tint: Color = switch state {
         case .running: theme.c.running
         case .waiting: theme.c.warning
         default: theme.c.success
         }
-        return Button { activity = on ? nil : state } label: {
+        return Button { toggle(state) } label: {
             HStack(spacing: 3) {
                 Image(systemName: state.symbol).imageScale(.small)
                 Text("\(count)").monospacedDigit()
@@ -159,8 +159,12 @@ struct AgentFilterBar: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
+    private func toggle(_ state: SessionActivity) {
+        if activity.contains(state) { activity.remove(state) } else { activity.insert(state) }
+    }
+
     private func menu(counts: [AgentKind: Int], states: [SessionActivity: Int], multi: Bool) -> some View {
-        let otherStatus = activity.map { !Self.quick.contains($0) } ?? false
+        let otherStatus = activity.contains { !Self.quick.contains($0) }
         let active = selected != nil || otherStatus
         return Menu {
             if multi || selected != nil {
@@ -171,13 +175,14 @@ struct AgentFilterBar: View {
                     }
                 }.pickerStyle(.inline)
             }
-            Picker(tr("Filter by status"), selection: $activity) {
-                Text(tr("All statuses")).tag(SessionActivity?.none)
+            Section(tr("Filter by status")) {
+                Button(tr("All statuses")) { activity = [] }.disabled(activity.isEmpty)
                 ForEach(SessionActivity.allCases, id: \.self) { state in
-                    Label("\(state.label)  \(states[state, default: 0])", systemImage: state.symbol)
-                        .tag(Optional(state))
+                    Toggle(isOn: Binding(get: { activity.contains(state) }, set: { _ in toggle(state) })) {
+                        Label("\(state.label)  \(states[state, default: 0])", systemImage: state.symbol)
+                    }
                 }
-            }.pickerStyle(.inline)
+            }
         } label: {
             Group {
                 if let selected { AgentIcon(kind: selected, size: 15) }

@@ -121,16 +121,23 @@ final class AgentTests: XCTestCase {
         history.state = "external"
         history.requiresHandoff = true
         a.upsert(history)
-        let first = SidebarBuilder.build(a, org: org, query: "", activity: .running)
+        let was = org.activityView
+        org.activityView = true
+        defer { org.activityView = was }
+        let first = SidebarBuilder.build(a, org: org, query: "", activity: [.running])
         XCTAssertEqual(first.activityCounts[.running], 2)
         XCTAssertEqual(first.activityCounts[.history], 1)
-        let second = SidebarBuilder.build(b, org: org, query: "Review", agent: .codex, activity: .running)
+        let second = SidebarBuilder.build(b, org: org, query: "Review", agent: .codex, activity: [.running])
         let rows = SidebarBuilder.timeline([first, second])
         XCTAssertEqual(rows.map(\.id.server), [b.id, a.id, a.id])
         XCTAssertEqual(rows.map(\.id.session), [active.id, terminal.id, active.id])
         active.state = "idle"
         b.upsert(active)
-        XCTAssertEqual(SidebarBuilder.build(b, org: org, query: "", activity: .running).flat?.count, 0)
+        XCTAssertEqual(SidebarBuilder.build(b, org: org, query: "", activity: [.running]).flat?.count, 0)
+        org.activityView = false
+        XCTAssertEqual(shownIDs(SidebarBuilder.build(a, org: org, query: "", activity: [.running])).sorted(),
+                       [active.id, terminal.id].sorted())
+        XCTAssertNil(SidebarBuilder.build(a, org: org, query: "", activity: [.running]).flat)
     }
 
     @MainActor
@@ -143,12 +150,14 @@ final class AgentTests: XCTestCase {
         background.live = true
         background.tasks = [BackgroundTask(id: "1", type: "shell", description: "build")]
         for item in [live, background, session("agy")] { conn.upsert(item) }
-        let filtered = SidebarBuilder.build(conn, org: org, query: "", activity: .liveIdle)
-        XCTAssertEqual(filtered.flat?.map(\.session.id), [live.id])
+        let filtered = SidebarBuilder.build(conn, org: org, query: "", activity: [.liveIdle])
+        XCTAssertEqual(shownIDs(filtered), [live.id])
+        let both = SidebarBuilder.build(conn, org: org, query: "", activity: [.liveIdle, .background])
+        XCTAssertEqual(shownIDs(both).sorted(), [live.id, background.id].sorted())
         XCTAssertEqual(filtered.activityCounts, [.liveIdle: 1, .idle: 1, .background: 1])
         live.state = "running"
         conn.upsert(live)
-        XCTAssertEqual(SidebarBuilder.build(conn, org: org, query: "", activity: .liveIdle).flat?.count, 0)
+        XCTAssertEqual(shownIDs(SidebarBuilder.build(conn, org: org, query: "", activity: [.liveIdle])), [])
     }
 
     @MainActor
@@ -186,9 +195,18 @@ final class AgentTests: XCTestCase {
         var pending = session("agy")
         pending.pending = 1
         conn.upsert(pending)
-        XCTAssertEqual(SidebarBuilder.build(conn, org: org, query: "", activity: .waiting).flat?.first?.session.id, pending.id)
+        XCTAssertEqual(shownIDs(SidebarBuilder.build(conn, org: org, query: "", activity: [.waiting])), [pending.id])
         XCTAssertEqual(SidebarBuilder.build(conn, org: org, query: "Review").flat?.count, 3)
         let matches = SidebarBuilder.build(conn, org: org, query: "Review", agent: .codex)
         XCTAssertEqual(matches.flat?.map(\.session.id), ["codex-native"])
+    }
+
+    /// Every session row a section lists, flat or grouped.
+    @MainActor
+    private func shownIDs(_ s: SidebarSection) -> [String] {
+        func walk(_ n: SidebarNode) -> [String] { [n.session.id] + n.children.flatMap(walk) }
+        let nodes = (s.flat ?? []) + s.pinned + s.groups.flatMap(\.nodes) + s.ungrouped
+            + s.projects.flatMap(\.nodes) + s.otherProjects.flatMap(\.nodes)
+        return nodes.flatMap(walk)
     }
 }
