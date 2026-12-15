@@ -242,7 +242,7 @@ struct ComposerView: View {
 
     private var placeholder: String {
         if let s = summary, s.provider != .claude {
-            if busy { return steer || s.provider == .agy ? tr("Add to current turn") : tr("Queue for next turn") }
+            if busy && s.provider != .agy { return steer ? tr("Add to current turn") : tr("Queue for next turn") }
             return tr("Message \(s.provider.name)…")
         }
         if heldBusy, let h = hold { return tr("Message… sent when \(h.shortName) finishes this turn") }
