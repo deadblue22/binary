@@ -27,6 +27,7 @@ struct SidebarView: View {
     /// The project editor opened from a project's menu.
     @State private var editing: ProjectEdit?
     @State private var deleting: Project?
+    @State private var agentSettings = false
 
     private struct ProjectEdit: Identifiable {
         let project: Project
@@ -187,10 +188,6 @@ struct SidebarView: View {
                 .strokeBorder(searchFocused ? theme.c.focus : theme.c.border, lineWidth: searchFocused ? 1.5 : 1))
 
             Menu {
-                Toggle(isOn: Binding(get: { org.activityView }, set: { org.activityView = $0 })) {
-                    Label(tr("Activity View"), systemImage: "clock")
-                }
-                Divider()
                 Picker(tr("Show"), selection: Binding(get: { org.filter }, set: { org.activityView = false; activityFilter = nil; org.filter = $0 })) {
                     ForEach(SessionFilter.allCases) { f in Text(f.label).tag(f) }
                 }
@@ -211,22 +208,26 @@ struct SidebarView: View {
                 if let first = store.orderedConnections.first {
                     Button(tr("New Group…")) { ask(.newGroup(first.id, [])) }
                 }
+                if store.orderedConnections.contains(where: { $0.info?.agents != nil }) {
+                    Button(tr("Agent settings…")) { agentSettings = true }
+                }
             } label: {
-                let plain = !org.activityView && org.filter == .recent && org.sort == .updated && org.grouping == .groups
-                Image(systemName: org.activityView ? "clock.fill" : plain ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                let plain = org.filter == .recent && org.sort == .updated && org.grouping == .groups
+                Image(systemName: plain ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
                     .font(.system(size: theme.size(.body) + 2))
                     .foregroundStyle(plain ? theme.c.textMuted : theme.c.focus)
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .help(org.activityView ? tr("Activity View") : org.grouping == .project
+            .help(org.grouping == .project
                   ? tr("Showing \(org.filter.label) · by project · sorted by \(org.sort.label)")
                   : tr("Showing \(org.filter.label) · sorted by \(org.sort.label)"))
         }
         .padding(.horizontal, 10)
         .padding(.top, 6)
         .padding(.bottom, 8)
+        .sheet(isPresented: $agentSettings) { AgentSettings(initial: sections.first?.conn.id) }
     }
 
     // MARK: Sections

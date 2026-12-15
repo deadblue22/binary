@@ -63,12 +63,17 @@ struct AgentPicker: View {
     }
 }
 
+/// The row under the search field: Activity View, one-click status filters
+/// for the states worth watching, and a menu for agent and other statuses.
 struct AgentFilterBar: View {
     let sections: [SidebarSection]
     @Binding var selected: AgentKind?
     @Binding var activity: SessionActivity?
+    @Environment(SessionOrganizer.self) private var org
     @Environment(\.theme) private var theme
-    @State private var settings = false
+
+    /// States kept one click away; the rest live in the menu.
+    private static let quick: [SessionActivity] = [.running, .liveIdle, .waiting]
 
     var body: some View {
         if !sections.isEmpty {
@@ -76,43 +81,19 @@ struct AgentFilterBar: View {
             let states = sections.reduce(into: [SessionActivity: Int]()) { $0.merge($1.activityCounts, uniquingKeysWith: +) }
             let multi = sections.contains { $0.conn.info?.agents != nil }
             VStack(spacing: 5) {
-                HStack(spacing: 3) {
-                    if multi || selected != nil {
-                        filter(nil, counts.values.reduce(0, +))
-                        ForEach(AgentKind.allCases) { kind in filter(kind, counts[kind, default: 0]) }
-                    } else {
-                        Spacer()
+                HStack(spacing: 2) {
+                    activityToggle
+                    Divider().frame(height: 14).padding(.horizontal, 3)
+                    ForEach(Self.quick, id: \.self) { state in
+                        let n = states[state, default: 0]
+                        if state != .waiting || n > 0 || activity == state {
+                            quickChip(state, n)
+                        }
                     }
-                    if let running = states[.running], running > 0, activity != .running {
-                        Button { activity = .running } label: {
-                            HStack(spacing: 3) {
-                                Image(systemName: "play.fill").imageScale(.small)
-                                Text("\(running)").monospacedDigit()
-                            }.font(theme.font(.caption)).foregroundStyle(theme.c.running)
-                                .padding(.horizontal, 4).frame(minHeight: 28).contentShape(Rectangle())
-                        }.buttonStyle(.plain).help(SessionState.running.label)
-                            .accessibilityLabel(SessionState.running.label).accessibilityValue("\(running)")
-                    }
-                    Menu {
-                        Picker(tr("Filter by status"), selection: $activity) {
-                            Text(tr("All statuses")).tag(SessionActivity?.none)
-                            ForEach(SessionActivity.allCases, id: \.self) { state in
-                                Label("\(state.label)  \(states[state, default: 0])", systemImage: state.symbol)
-                                    .tag(Optional(state))
-                            }
-                        }.pickerStyle(.inline)
-                    } label: {
-                        Image(systemName: "checklist").frame(width: 26, height: 28)
-                            .foregroundStyle(activity == nil ? theme.c.textMuted : theme.c.focus)
-                    }.plainMenu().help(tr("Filter by status")).accessibilityLabel(tr("Filter by status"))
-                    if multi {
-                        Button { settings = true } label: {
-                            Image(systemName: "slider.horizontal.3").frame(width: 26, height: 28)
-                                .foregroundStyle(theme.c.textMuted)
-                        }.buttonStyle(.plain).help(tr("Agent settings")).accessibilityLabel(tr("Agent settings"))
-                    }
+                    Spacer(minLength: 4)
+                    menu(counts: counts, states: states, multi: multi)
                 }
-                if let state = activity {
+                if let state = activity, !Self.quick.contains(state) {
                     Button { activity = nil } label: {
                         HStack(spacing: 6) {
                             Image(systemName: state.symbol)
@@ -130,26 +111,85 @@ struct AgentFilterBar: View {
                 }
             }
             .padding(.horizontal, 9).padding(.bottom, 6)
-            .sheet(isPresented: $settings) { AgentSettings(initial: sections.first?.conn.id) }
         }
     }
 
-    private func filter(_ kind: AgentKind?, _ count: Int) -> some View {
-        Button { selected = selected == kind ? nil : kind } label: {
+    private var activityToggle: some View {
+        let on = org.activityView
+        return Button { org.activityView.toggle() } label: {
             HStack(spacing: 4) {
-                if let kind { AgentIcon(kind: kind, size: 16) }
-                else { Text(tr("All")).font(theme.font(.caption)) }
-                Text("\(count)").font(theme.font(.small).monospacedDigit())
+                Image(systemName: on ? "clock.fill" : "clock").imageScale(.small)
+                Text(tr("Activity"))
             }
-            .lineLimit(1).minimumScaleFactor(0.65)
-            .frame(maxWidth: .infinity, minHeight: 29)
-            .foregroundStyle(kind == selected ? theme.c.focus : theme.c.textMuted)
-            .background(kind == selected ? theme.c.surface : Color.clear, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(kind == selected ? theme.c.border : Color.clear))
+            .font(theme.font(.caption))
+            .foregroundStyle(on ? theme.c.focus : theme.c.textMuted)
+            .padding(.horizontal, 7).frame(minHeight: 26)
+            .background(on ? theme.c.focus.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 7))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(kind == selected ? .isSelected : [])
+        .help(tr("Activity View"))
+        .accessibilityLabel(tr("Activity View"))
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func quickChip(_ state: SessionActivity, _ count: Int) -> some View {
+        let on = activity == state
+        let tint: Color = switch state {
+        case .running: theme.c.running
+        case .waiting: theme.c.warning
+        default: theme.c.success
+        }
+        return Button { activity = on ? nil : state } label: {
+            HStack(spacing: 3) {
+                Image(systemName: state.symbol).imageScale(.small)
+                Text("\(count)").monospacedDigit()
+            }
+            .font(theme.font(.caption))
+            .foregroundStyle(tint)
+            .opacity(count == 0 && !on ? 0.4 : 1)
+            .padding(.horizontal, 6).frame(minHeight: 26)
+            .background(on ? tint.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(on ? tint.opacity(0.5) : Color.clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(state.label)
+        .accessibilityLabel(state.label).accessibilityValue("\(count)")
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func menu(counts: [AgentKind: Int], states: [SessionActivity: Int], multi: Bool) -> some View {
+        let otherStatus = activity.map { !Self.quick.contains($0) } ?? false
+        let active = selected != nil || otherStatus
+        return Menu {
+            if multi || selected != nil {
+                Picker(tr("Agent"), selection: $selected) {
+                    Text("\(tr("All"))  \(counts.values.reduce(0, +))").tag(AgentKind?.none)
+                    ForEach(AgentKind.allCases) { kind in
+                        Text("\(kind.name)  \(counts[kind, default: 0])").tag(Optional(kind))
+                    }
+                }.pickerStyle(.inline)
+            }
+            Picker(tr("Filter by status"), selection: $activity) {
+                Text(tr("All statuses")).tag(SessionActivity?.none)
+                ForEach(SessionActivity.allCases, id: \.self) { state in
+                    Label("\(state.label)  \(states[state, default: 0])", systemImage: state.symbol)
+                        .tag(Optional(state))
+                }
+            }.pickerStyle(.inline)
+        } label: {
+            Group {
+                if let selected { AgentIcon(kind: selected, size: 15) }
+                else { Image(systemName: "line.3.horizontal.decrease") }
+            }
+            .frame(width: 28, height: 26)
+            .foregroundStyle(active ? theme.c.focus : theme.c.textMuted)
+            .background(active ? theme.c.focus.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+        }
+        .plainMenu()
+        .help(tr("Filter by agent or status"))
+        .accessibilityLabel(tr("Filter by agent or status"))
     }
 }
 
