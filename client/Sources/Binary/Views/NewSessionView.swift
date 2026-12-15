@@ -342,7 +342,9 @@ struct NewSessionView: View {
 
     private func serverMenu(_ showText: Bool) -> some View {
         Menu {
-            ForEach(store.orderedConnections) { c in
+            // Servers hidden from the sidebar still take new sessions; they come last.
+            ForEach(org.visible(store.orderedConnections) + org.hidden(store.orderedConnections)) { c in
+                let name = org.isServerHidden(c.id) ? tr("\(c.displayName) (hidden)") : c.displayName
                 Button {
                     guard c.id != conn?.id else { return }
                     target = StartTarget(server: c.id, folder: "", project: nil)
@@ -353,9 +355,9 @@ struct NewSessionView: View {
                     error = nil
                 } label: {
                     if c.id == conn?.id {
-                        Label(c.displayName, systemImage: "checkmark")
+                        Label(name, systemImage: "checkmark")
                     } else {
-                        Text(c.displayName)
+                        Text(name)
                     }
                 }
             }

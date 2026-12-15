@@ -24,11 +24,14 @@ struct SessionListView: View {
     @State private var orderingGroups = false
 
     private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
-    private var multipleServers: Bool { store.orderedConnections.count > 1 }
+    /// More than one server shown in the list.
+    private var multipleServers: Bool { org.visible(store.orderedConnections).count > 1 }
 
     var body: some View {
-        let mirrors = MirrorIndex(store.orderedConnections)
-        let sections = store.orderedConnections.map {
+        let shown = org.visible(store.orderedConnections)
+        // Only shown servers: a copy whose server is hidden stays listed.
+        let mirrors = MirrorIndex(shown)
+        let sections = shown.map {
             SidebarBuilder.build($0, org: org, query: query, projects: projects.sidebarProjects(on: $0.id), mirrors: mirrors, hits: content.hits(for: $0.id, query: query), agent: agentFilter, activity: activityFilter)
         }
         let timeline = org.activityView ? SidebarBuilder.timeline(sections) : nil
@@ -58,6 +61,7 @@ struct SessionListView: View {
                     serverSection(section, mirrors: mirrors, merged: merged != nil)
                 }
             }
+            hiddenServersRow
             usageSection
         }
         .listStyle(.plain)
@@ -133,6 +137,16 @@ struct SessionListView: View {
                 .pickerStyle(.menu)
                 if multipleServers {
                     Toggle(tr("Show Copies from Other Servers"), isOn: Binding(get: { org.showMirrors }, set: { org.showMirrors = $0 }))
+                }
+                if store.orderedConnections.count > 1 {
+                    let all = store.orderedConnections.map(\.id)
+                    Menu(tr("Servers in Sidebar")) {
+                        ForEach(store.orderedConnections) { c in
+                            Toggle(c.displayName, isOn: Binding(get: { !org.isServerHidden(c.id) },
+                                                                set: { org.setServerHidden(c.id, !$0, among: all) }))
+                                .disabled(!org.isServerHidden(c.id) && !org.canHideServer(c.id, among: all))
+                        }
+                    }
                 }
                 Divider()
                 if let first = store.orderedConnections.first {
@@ -216,7 +230,7 @@ struct SessionListView: View {
     @ViewBuilder
     private func serverSection(_ section: SidebarSection, mirrors: MirrorIndex, merged: Bool) -> some View {
         let conn = section.conn
-        let all = store.orderedConnections.map(\.id)
+        let all = org.visible(store.orderedConnections).map(\.id)
         let hiddenMirrors = org.showMirrors ? [] : mirrors.hidden(on: conn.id)
         // Search shows matches even in folded servers, without unfolding them.
         let expanded = section.flat != nil && (searching || activityFilter != nil) ? true : !org.isServerCollapsed(conn.id)
@@ -269,6 +283,10 @@ struct SessionListView: View {
                     Divider()
                     Button { org.collapseOthers(conn.id, among: all) } label: { Label(tr("Collapse Others"), systemImage: "rectangle.compress.vertical") }
                     Button { org.expandAll(all) } label: { Label(tr("Expand All"), systemImage: "rectangle.expand.vertical") }
+                    Divider()
+                    Button { org.setServerHidden(conn.id, true, among: store.orderedConnections.map(\.id)) } label: {
+                        Label(tr("Hide from Sidebar"), systemImage: "eye.slash")
+                    }
                 }
             }
         }
@@ -339,7 +357,33 @@ struct SessionListView: View {
         nav.newSession(template: latest, folder: p.hasFolder ? p.folder : nil)
     }
 
-    /// Server names on rows only when there is more than one server.
+    /// After the servers: which ones this device hides, their pending
+    /// requests and, while searching, their matches.
+    @ViewBuilder
+    private var hiddenServersRow: some View {
+        let hidden = org.hidden(store.orderedConnections)
+        if !hidden.isEmpty {
+            let pending = hidden.reduce(0) { $0 + $1.pendingCount }
+            let matches = !searching ? 0 : hidden.reduce(0) { n, c in
+                n + (SidebarBuilder.build(c, org: org, query: query, projects: projects.sidebarProjects(on: c.id),
+                                          hits: content.hits(for: c.id, query: query)).flat?.count ?? 0)
+            }
+            Button {
+                let all = store.orderedConnections.map(\.id)
+                for c in hidden { org.setServerHidden(c.id, false, among: all) }
+            } label: {
+                let parts = [tr("Hidden: \(hidden.map(\.displayName).joined(separator: tr(", ")))")]
+                    + (pending > 0 ? [tr("\(pending) pending")] : [])
+                    + (matches > 0 ? [tr("\(matches) matches")] : [])
+                Label((parts + [tr("Show")]).joined(separator: " · "), systemImage: "eye.slash")
+                    .font(theme.font(.caption))
+                    .foregroundStyle(pending > 0 ? theme.c.warning : theme.c.textFaint)
+            }
+            .compactRow()
+        }
+    }
+
+    /// Server names on rows only when the list shows more than one server.
     private func serverTag(_ conn: ServerConnection) -> String? {
         multipleServers ? conn.displayName : nil
     }

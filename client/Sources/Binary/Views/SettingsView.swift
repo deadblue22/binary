@@ -215,6 +215,7 @@ extension Color {
 
 struct ServersSettings: View {
     @Environment(ServerStore.self) private var store
+    @Environment(SessionOrganizer.self) private var org
     @State private var selection: UUID?
     @State private var adding = false
 
@@ -238,6 +239,15 @@ struct ServersSettings: View {
                                 .fill(c.status == .online ? Color.green : (c.status == .connecting ? .yellow : .red))
                                 .frame(width: 7, height: 7)
                             Text(c.displayName)
+                                .foregroundStyle(org.isServerHidden(c.id) ? .secondary : .primary)
+                            Spacer()
+                            let all = store.orderedConnections.map(\.id)
+                            Toggle(tr("Show in Sidebar"), isOn: Binding(get: { !org.isServerHidden(c.id) },
+                                                                      set: { org.setServerHidden(c.id, !$0, among: all) }))
+                                .labelsHidden()
+                                .toggleStyle(.checkbox)
+                                .disabled(!org.isServerHidden(c.id) && !org.canHideServer(c.id, among: all))
+                                .help(tr("Show in Sidebar"))
                         }
                         .tag(c.id)
                     }
