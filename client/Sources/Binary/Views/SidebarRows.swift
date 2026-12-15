@@ -380,7 +380,7 @@ struct SessionRow: View {
                 Color.clear.frame(width: TreeMetrics.contentX(position.depth) - 6, height: 1)
             }
             disclosure
-            if !nested { AgentIcon(kind: s.provider).frame(width: 18) }
+            if !nested && org.showAgentIcons { AgentIcon(kind: s.provider).frame(width: 18) }
             if let status = titleStatus {
                 StatusChip(status: status, lit: lit)
             }

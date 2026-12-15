@@ -87,6 +87,8 @@ final class SessionOrganizer {
     var showMirrors = false { didSet { save() } }
     /// Show a title's leading `[status]` as a chip; off shows the title as written.
     var showStatusTags = true { didSet { save() } }
+    /// Show each session row's agent icon; off leaves the width to the title.
+    var showAgentIcons = true { didSet { save() } }
     /// Follow-up keeps done sessions changed since the user last looked, and
     /// rows mark them with a dot. Off: done sessions leave Follow-up at once.
     var keepUnseenInFollowUp = false { didSet { save() } }
@@ -157,6 +159,7 @@ final class SessionOrganizer {
         var grouping: SessionGrouping?
         var showMirrors: Bool?
         var showStatusTags: Bool?
+        var showAgentIcons: Bool?
         var keepUnseenInFollowUp: Bool?
         var hiddenServers: [UUID]?
         var groupOrder: [String]?
@@ -181,6 +184,7 @@ final class SessionOrganizer {
         openOtherProjects = s.openOtherProjects ?? []
         showMirrors = s.showMirrors ?? false
         showStatusTags = s.showStatusTags ?? true
+        showAgentIcons = s.showAgentIcons ?? true
         keepUnseenInFollowUp = s.keepUnseenInFollowUp ?? false
         hiddenServers = Set(s.hiddenServers ?? [])
         for (k, v) in s.servers ?? [:] {
@@ -456,7 +460,7 @@ final class SessionOrganizer {
 
     private func save() {
         guard !loading else { return }
-        let stored = Stored(sort: sort, filter: filter, activityView: activityView, grouping: grouping, showMirrors: showMirrors, showStatusTags: showStatusTags,
+        let stored = Stored(sort: sort, filter: filter, activityView: activityView, grouping: grouping, showMirrors: showMirrors, showStatusTags: showStatusTags, showAgentIcons: showAgentIcons,
                             keepUnseenInFollowUp: keepUnseenInFollowUp, hiddenServers: hiddenServers.isEmpty ? nil : hiddenServers.sorted { $0.uuidString < $1.uuidString },
                             groupOrder: groupOrder, groupOrderAt: groupOrderAt, collapsedGroups: collapsedGroups, pinnedCollapsed: pinnedCollapsed,
                             collapsedProjects: collapsedProjects, openOtherProjects: openOtherProjects,

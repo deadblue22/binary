@@ -102,7 +102,7 @@ struct SessionListRow: View {
 
     @ViewBuilder
     private func title(_ font: Font) -> some View {
-        AgentIcon(kind: s.provider, size: 19)
+        if org.showAgentIcons { AgentIcon(kind: s.provider, size: 19) }
         if let status = titleStatus {
             StatusChip(status: status)
         }
