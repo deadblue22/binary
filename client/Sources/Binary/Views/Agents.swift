@@ -141,7 +141,9 @@ struct AgentFilterBar: View {
         }
         return Button { toggle(state) } label: {
             HStack(spacing: 3) {
-                Image(systemName: state.symbol).imageScale(.small)
+                // Symbols differ in height (the raised hand is tall): fit each in one box.
+                Image(systemName: state.symbol).resizable().scaledToFit()
+                    .frame(width: 10, height: 10)
                 Text("\(count)").monospacedDigit()
             }
             .font(theme.font(.caption))
