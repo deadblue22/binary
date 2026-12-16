@@ -76,7 +76,7 @@ struct AgentFilterBar: View {
     @Environment(\.theme) private var theme
 
     /// States kept one click away; the rest live in the menu.
-    private static let quick: [SessionActivity] = [.running, .liveIdle, .waiting]
+    private static let quick: [SessionActivity] = [.running, .liveIdle, .background, .waiting]
 
     var body: some View {
         if !sections.isEmpty {
@@ -89,10 +89,7 @@ struct AgentFilterBar: View {
                     activityToggle
                     Divider().frame(height: 14).padding(.horizontal, 3)
                     ForEach(Self.quick, id: \.self) { state in
-                        let n = states[state, default: 0]
-                        if state != .waiting || n > 0 || activity.contains(state) {
-                            quickChip(state, n)
-                        }
+                        quickChip(state, states[state, default: 0])
                     }
                     Spacer(minLength: 4)
                     menu(counts: counts, states: states, multi: multi)
