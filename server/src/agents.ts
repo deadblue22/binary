@@ -6,6 +6,31 @@ import { LocalizedError, T } from './i18n.js';
 import type { Config } from './config.js';
 import { titleFromPrompt } from './normalize.js';
 import { subagentCounts } from './native-subagents.js';
+import type { PlanUsage } from './session.js';
+
+/** Codex window lengths, in minutes, under the names Claude's /usage gives them. */
+const CODEX_WINDOWS: Record<number, string> = { 300: 'five_hour', 10080: 'seven_day' };
+
+/**
+ * Codex's account/rateLimits/read answer as plan usage: the `codex` bucket
+ * (or the single legacy one), its primary and secondary windows.
+ */
+export function codexPlanUsage(r: Payload): PlanUsage | undefined {
+  const snap = r?.rateLimitsByLimitId?.codex ?? r?.rateLimits;
+  if (!snap || typeof snap !== 'object') return undefined;
+  const windows: PlanUsage['windows'] = [];
+  for (const w of [snap.primary, snap.secondary]) {
+    if (!w || typeof w.usedPercent !== 'number') continue;
+    const mins = Number(w.windowDurationMins);
+    const kind = CODEX_WINDOWS[mins] ?? (mins > 0 ? (mins % 1440 === 0 ? `${mins / 1440}_day` : `${mins}_minute`) : 'window');
+    if (windows.some(x => x.kind === kind)) continue;
+    windows.push({ kind, percent: w.usedPercent,
+      ...(typeof w.resetsAt === 'number' && { resetsAt: new Date(w.resetsAt * 1000).toISOString() }) });
+  }
+  windows.sort((a, b) => (a.kind === 'seven_day' ? 1 : 0) - (b.kind === 'seven_day' ? 1 : 0));
+  const plan = typeof snap.planType === 'string' && snap.planType !== 'unknown' ? snap.planType : undefined;
+  return { available: windows.length > 0, windows, at: new Date().toISOString(), ...(plan && { plan }) };
+}
 
 export type Agent = 'claude' | RemoteAgent;
 export interface AgentModel { value: string; displayName: string; supportedEffortLevels?: string[]; defaultEffort?: string; isDefault?: boolean }
@@ -106,6 +131,17 @@ export class AgentRegistry {
     this.stopped = true;
     clearInterval(this.timer);
     for (const c of this.catalogs.values()) c.close();
+  }
+
+  /** Codex plan limits, read over the catalog connection; undefined when Codex isn't ready. */
+  async codexUsage(): Promise<PlanUsage | undefined> {
+    const rpc = this.catalogs.get('codex');
+    if (!rpc || !this.enabled('codex') || this.info.codex.status !== 'ready') return undefined;
+    try {
+      return codexPlanUsage(await rpc.call('account/rateLimits/read', {}, 20_000));
+    } catch {
+      return undefined;
+    }
   }
 
   checkMode(a: RemoteAgent, mode?: string) {

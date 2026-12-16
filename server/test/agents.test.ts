@@ -5,6 +5,7 @@ import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { AgentSession } from '../src/agent-session.js';
+import { codexPlanUsage } from '../src/agents.js';
 import { createHandler } from '../src/api.js';
 import { FAKE, harness, waitFor } from './helpers.js';
 
@@ -294,4 +295,27 @@ test('Codex and Antigravity subagents come from their indexes and open from the 
       : { description: 'Bug Hunter', prompt: 'Find the bug', subagent_type: 'research' });
   }
   assert.equal((await m.subagents('codex-shared'))[0].running, true);
+});
+
+test('Codex rate limits map onto plan windows and reach clients beside Claude usage', async t => {
+  const u = codexPlanUsage({
+    rateLimits: { primary: { usedPercent: 1, windowDurationMins: 300 } },
+    rateLimitsByLimitId: { codex: {
+      primary: { usedPercent: 30, windowDurationMins: 10080, resetsAt: 1800000000 },
+      secondary: { usedPercent: 5, windowDurationMins: 300 }, planType: 'pro' } },
+  });
+  assert.deepEqual(u?.windows, [
+    { kind: 'five_hour', percent: 5 },
+    { kind: 'seven_day', percent: 30, resetsAt: new Date(1800000000 * 1000).toISOString() },
+  ]);
+  assert.equal(u?.plan, 'pro');
+  assert.equal(u?.available, true);
+  assert.equal(codexPlanUsage({ rateLimits: { primary: null, secondary: null, planType: 'unknown' } })?.available, false);
+  assert.equal(codexPlanUsage({}), undefined);
+
+  const { m } = await setup(t);
+  const read = await m.codexUsage();
+  assert.deepEqual(read?.windows.map(w => [w.kind, w.percent]), [['five_hour', 12], ['seven_day', 40]]);
+  assert.equal(m.cachedAgentUsage()?.codex?.plan, 'plus');
+  assert.equal(m.cachedUsage(), undefined);
 });

@@ -47,6 +47,9 @@ for await (const line of createInterface({ input: process.stdin })) {
       break;
     case 'initialized': break;
     case 'account/read': reply(id, { requiresOpenaiAuth: existsSync(join(cwd, 'signed-out')) }); break;
+    case 'account/rateLimits/read': reply(id, { rateLimits: {
+      primary: { usedPercent: 12, windowDurationMins: 300, resetsAt: 1800000000 },
+      secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: 1800500000 }, planType: 'plus' } }); break;
     case 'model/list': reply(id, { data: [{ model: 'gpt', supportedReasoningEfforts: [{ reasoningEffort: 'high' }] }, { model: 'gpt-6.3-astra', isDefault: true, supportedReasoningEfforts: [{ reasoningEffort: 'high' }, { reasoningEffort: 'persistent' }] }] }); break;
     case 'thread/list': reply(id, { data: [{ id: 'shared', name: 'Terminal', cwd, updatedAt: 1000, source: 'exec' }] }); break;
     case 'session/list': reply(id, { sessions: [{ sessionId: 'shared', title: 'CLI', cwd, updatedAt: new Date(1000000).toISOString() }] }); break;

@@ -155,6 +155,7 @@ export function createHandler(o: ApiOptions): (req: IncomingMessage, res: Server
       permissionModes: m.permissionModes(),
       defaultPermissionMode: m.defaultMode,
       ...(m.cachedUsage() && { usage: m.cachedUsage() }),
+      ...(m.cachedAgentUsage() && { agentUsage: m.cachedAgentUsage() }),
     }),
   );
 
@@ -371,8 +372,9 @@ export function createHandler(o: ApiOptions): (req: IncomingMessage, res: Server
 
   // The account's plan usage (5-hour and weekly windows). ?refresh=1 reads it again now.
   route('GET', '/api/v1/usage', async ({ url }) => {
-    const usage = await m.planUsage(url.searchParams.get('refresh') === '1', url.searchParams.get('probe') === '1');
-    return ok({ usage: usage ?? null });
+    const refresh = url.searchParams.get('refresh') === '1';
+    const [usage] = await Promise.all([m.planUsage(refresh, url.searchParams.get('probe') === '1'), refresh ? m.codexUsage() : undefined]);
+    return ok({ usage: usage ?? null, ...(m.cachedAgentUsage() && { agentUsage: m.cachedAgentUsage() }) });
   });
 
   route('GET', '/api/v1/events', ({ req, res, url, lang }) => {

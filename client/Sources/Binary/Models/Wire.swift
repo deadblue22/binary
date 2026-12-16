@@ -19,6 +19,8 @@ struct ServerInfo: Decodable, Sendable {
     var defaultPermissionMode: String
     /// Newer servers: the account's plan usage as last read.
     var usage: PlanUsage?
+    /// Newer servers: other agents' plan usage (Codex), by agent id.
+    var agentUsage: [String: PlanUsage]?
 }
 
 /// The account's plan usage windows (5 hours, 7 days, per model), as Claude Code's /usage reports them.
@@ -31,6 +33,8 @@ struct PlanUsage: Codable, Hashable, Sendable {
     var available: Bool
     var windows: [Window]
     var at: String
+    /// The subscription (pro, max, plus, ...), when the server reports it.
+    var plan: String?
 
     func window(_ kind: String) -> Window? { windows.first { $0.kind == kind } }
 }

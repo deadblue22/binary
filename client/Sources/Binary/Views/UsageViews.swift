@@ -26,11 +26,14 @@ struct PlanWindowRow: View {
     let label: String
     let window: PlanUsage.Window
     var showReset = false
+    /// Whose account the window belongs to, drawn before the label.
+    var agent: AgentKind? = nil
     @Environment(\.theme) private var theme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 8) {
+                if let agent { AgentIcon(kind: agent, size: 12).frame(width: 14) }
                 Text(label)
                     .font(theme.font(.caption))
                     .foregroundStyle(theme.c.textMuted)
@@ -54,7 +57,7 @@ struct PlanWindowRow: View {
                 Text(r)
                     .font(theme.font(.small))
                     .foregroundStyle(theme.c.textFaint)
-                    .padding(.leading, 56)
+                    .padding(.leading, agent == nil ? 56 : 78)
             }
         }
         .help(Format.planWindow(window))
@@ -62,8 +65,9 @@ struct PlanWindowRow: View {
 }
 
 #if os(macOS)
-/// Plan usage at the bottom of the sidebar: one server's weekly and 5-hour
-/// windows, with a menu to pick the server and a popover listing them all.
+/// Plan usage at the bottom of the sidebar: one server's windows, each row
+/// marked with its agent (one agent: weekly and 5-hour; several: weekly each),
+/// with a menu to pick the server and a popover listing them all.
 struct UsageFooter: View {
     @Environment(ServerStore.self) private var store
     @Environment(Navigation.self) private var nav
@@ -73,7 +77,7 @@ struct UsageFooter: View {
     @State private var showAll = false
 
     private var withUsage: [ServerConnection] {
-        store.orderedConnections.filter { $0.usage?.available == true }
+        store.orderedConnections.filter { !$0.usages.isEmpty }
     }
 
     private var shown: ServerConnection? {
@@ -84,7 +88,7 @@ struct UsageFooter: View {
     }
 
     var body: some View {
-        if let conn = shown, let u = conn.usage {
+        if let conn = shown, case let list = conn.usages, !list.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 4) {
                     Menu {
@@ -105,7 +109,7 @@ struct UsageFooter: View {
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
                     .fixedSize()
-                    .help(tr("Plan usage of this server's Claude account"))
+                    .help(tr("Plan usage of this server's agent accounts"))
                     Spacer()
                     Button { showAll = true } label: {
                         Image(systemName: "chart.bar.xaxis").font(.system(size: 11))
@@ -115,8 +119,10 @@ struct UsageFooter: View {
                     .help(tr("All servers"))
                     .popover(isPresented: $showAll, arrowEdge: .top) { UsageDetail() }
                 }
-                if let w = u.window("seven_day") { PlanWindowRow(label: tr("Week"), window: w) }
-                if let w = u.window("five_hour") { PlanWindowRow(label: tr("5 hours"), window: w) }
+                ForEach(list, id: \.agent) { item in
+                    if let w = item.usage.window("seven_day") { PlanWindowRow(label: tr("Week"), window: w, agent: item.agent) }
+                    if list.count == 1, let w = item.usage.window("five_hour") { PlanWindowRow(label: tr("5 hours"), window: w, agent: item.agent) }
+                }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
@@ -125,7 +131,7 @@ struct UsageFooter: View {
         } else if !store.orderedConnections.isEmpty {
             Button { showAll = true } label: {
                 HStack {
-                    Label(tr("Claude plan usage"), systemImage: "chart.bar.xaxis")
+                    Label(tr("Plan usage"), systemImage: "chart.bar.xaxis")
                     Spacer()
                     Image(systemName: "chevron.up")
                 }
@@ -159,9 +165,21 @@ struct UsageDetail: View {
                                 .font(theme.font(.small)).foregroundStyle(theme.c.textFaint)
                         }
                     }
-                    if let u = c.usage, u.available, !u.windows.isEmpty {
-                        ForEach(u.windows, id: \.kind) { w in
-                            PlanWindowRow(label: Format.planWindowName(w.kind), window: w, showReset: true)
+                    let list = c.usages
+                    if !list.isEmpty {
+                        ForEach(list, id: \.agent) { item in
+                            if list.count > 1 || item.agent != .claude {
+                                HStack(spacing: 5) {
+                                    AgentIcon(kind: item.agent, size: 13)
+                                    Text(item.agent.name)
+                                    if let plan = item.usage.plan { Text(plan.capitalized).foregroundStyle(theme.c.textFaint) }
+                                }
+                                .font(theme.font(.caption).weight(.medium)).foregroundStyle(theme.c.textMuted)
+                                .padding(.top, 2)
+                            }
+                            ForEach(item.usage.windows, id: \.kind) { w in
+                                PlanWindowRow(label: Format.planWindowName(w.kind), window: w, showReset: true)
+                            }
                         }
                     } else {
                         Text(tr("No plan usage (API key, or not read yet)"))

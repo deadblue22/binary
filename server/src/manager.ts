@@ -376,6 +376,9 @@ export class Manager implements SessionHost, SessionToolHost {
   /** The account's plan usage (5-hour, weekly windows), as last read. */
   private usage?: PlanUsage;
   private usageReading?: Promise<PlanUsage | undefined>;
+  /** Plan usage of the other agents' accounts (Codex), by agent. */
+  private agentUsage: { codex?: PlanUsage } = {};
+  private codexReading?: Promise<PlanUsage | undefined>;
   private subagentCounts = new Map<string, number>();
   private pendingTitles = new Map<string, string>();
   private pendingTags = new Map<string, string>();
@@ -907,6 +910,8 @@ export class Manager implements SessionHost, SessionToolHost {
   onTurnEnd(s: Session): void {
     if (s instanceof AgentSession) {
       if (s.queued.length) setImmediate(() => void this.drainQueues());
+      const u = this.agentUsage.codex;
+      if (s.agent === 'codex' && (!u || Date.now() - Date.parse(u.at) > 120_000)) void this.codexUsage();
       return;
     }
     if (s.context) this.store.update(s.id, (r) => (r.context = s.context));
@@ -920,6 +925,9 @@ export class Manager implements SessionHost, SessionToolHost {
    * client polling only gets the cached reading.
    */
   async planUsage(refresh = false, allowProbe = false): Promise<PlanUsage | undefined> {
+    // Codex's limits come over a connection already open, so polling may read them.
+    const cu = this.agentUsage.codex;
+    if (!cu || Date.now() - Date.parse(cu.at) > 300_000) void this.codexUsage();
     if (!refresh) return this.usage;
     this.usageReading ??= this.readUsage(allowProbe).finally(() => (this.usageReading = undefined));
     return this.usageReading;
@@ -927,6 +935,23 @@ export class Manager implements SessionHost, SessionToolHost {
 
   cachedUsage(): PlanUsage | undefined {
     return this.usage;
+  }
+
+  /** Other agents' plan usage, when known; sent beside Claude's `usage`. */
+  cachedAgentUsage(): { codex?: PlanUsage } | undefined {
+    return this.agentUsage.codex ? this.agentUsage : undefined;
+  }
+
+  /** Reads Codex's limits again; a failed read keeps the last good one. */
+  async codexUsage(): Promise<PlanUsage | undefined> {
+    this.codexReading ??= this.registry.codexUsage().then((u) => {
+      if (u && (u.available || !this.agentUsage.codex)) {
+        this.agentUsage.codex = u;
+        this.broadcastGlobal(event('agentUsage', { agent: 'codex', usage: u }));
+      }
+      return this.agentUsage.codex;
+    }).finally(() => (this.codexReading = undefined));
+    return this.codexReading;
   }
 
   // ------------------------------------------------------------ layout

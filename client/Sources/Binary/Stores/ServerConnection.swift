@@ -37,6 +37,16 @@ final class ServerConnection: Identifiable {
     }
     /// The account's plan usage on this server (5-hour and weekly windows).
     private(set) var usage: PlanUsage?
+    /// Other agents' plan usage on this server (Codex), by agent id.
+    private(set) var agentUsage: [String: PlanUsage] = [:]
+    /// Each agent's readable plan usage, Claude first.
+    var usages: [(agent: AgentKind, usage: PlanUsage)] {
+        AgentKind.allCases.compactMap { kind in
+            let u = kind == .claude ? usage : agentUsage[kind.rawValue]
+            guard let u, u.available, !u.windows.isEmpty else { return nil }
+            return (kind, u)
+        }
+    }
     private(set) var refreshingUsage = false
     @ObservationIgnored private var usageTask: Task<Void, Never>?
     private(set) var sessions: [String: SessionSummary] = [:] {
@@ -104,6 +114,7 @@ final class ServerConnection: Identifiable {
                     let info: ServerInfo = try await api.get("/info")
                     self.info = info
                     if let u = info.usage { self.usage = u }
+                    if let a = info.agentUsage { self.agentUsage.merge(a) { _, new in new } }
                     self.status = .online
                     self.usageTask?.cancel()
                     self.usageTask = Task { [weak self] in
@@ -131,12 +142,14 @@ final class ServerConnection: Identifiable {
 
     /// Plan usage, read through GET /usage (the server caches it a few minutes).
     func refreshUsage(force: Bool = false) async {
-        struct R: Decodable { var usage: PlanUsage? }
+        struct R: Decodable { var usage: PlanUsage?; var agentUsage: [String: PlanUsage]? }
         guard !refreshingUsage else { return }
         if force { refreshingUsage = true }
         defer { if force { refreshingUsage = false } }
         let query = force ? ["refresh": "1", "probe": "1"] : [:]
-        if let r: R = try? await requireAPI().get("/usage", query: query), let u = r.usage { usage = u }
+        guard let r: R = try? await requireAPI().get("/usage", query: query) else { return }
+        if let u = r.usage { usage = u }
+        if let a = r.agentUsage { agentUsage.merge(a) { _, new in new } }
     }
 
     func stop() {
@@ -176,6 +189,9 @@ final class ServerConnection: Identifiable {
         case "usage":
             struct UsageEvent: Decodable { var usage: PlanUsage }
             if let ev = try? dec.decode(UsageEvent.self, from: data) { usage = ev.usage }
+        case "agentUsage":
+            struct AgentUsageEvent: Decodable { var agent: String; var usage: PlanUsage }
+            if let ev = try? dec.decode(AgentUsageEvent.self, from: data) { agentUsage[ev.agent] = ev.usage }
         case "layout":
             struct LayoutEvent: Decodable { var layout: SharedLayout }
             if let ev = try? dec.decode(LayoutEvent.self, from: data) { received(ev.layout) }
