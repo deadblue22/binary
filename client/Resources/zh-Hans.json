@@ -621,8 +621,6 @@
  "Continue in a fork": "分叉续聊",
  "Has the other client stopped?": "原客户端的任务已停止吗？",
  "Stopped, resume here": "已停止，在此续聊",
- "Queue for next turn": "排到下一轮",
- "Add to current turn": "补充当前任务",
  "Message {0}…": "给 {0} 发消息…",
  "On request": "按需审批",
  "Strict approval": "严格审批",

@@ -8,7 +8,6 @@ struct ComposerView: View {
     /// The draft; on a Mac its text stays in the text view.
     @State private var buffer = ComposerBuffer()
     @State private var sending = false
-    @State private var steer = false
     @State private var paste = PasteCatcher()
     /// An input method is composing text the box hasn't reported yet.
     @State private var composing = false
@@ -46,16 +45,6 @@ struct ComposerView: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: theme.isPrimary ? 10 : 16, style: .continuous)
         VStack(alignment: .leading, spacing: 7) {
-            if summary?.agent != nil && summary?.status == .running && summary?.provider != .agy {
-                Menu {
-                    Button(tr("Queue for next turn")) { steer = false }
-                    Button(tr("Add to current turn")) { steer = true }
-                } label: {
-                    Label(steer ? tr("Add to current turn") : tr("Queue for next turn"),
-                          systemImage: steer ? "arrow.turn.down.right" : "clock")
-                        .font(theme.font(.caption)).foregroundStyle(theme.c.textMuted)
-                }.plainMenu().onDisappear { steer = false }
-            }
             if let hold {
                 Label(heldHint(hold), systemImage: hold.icon)
                     .font(theme.font(.caption))
@@ -242,7 +231,6 @@ struct ComposerView: View {
 
     private var placeholder: String {
         if let s = summary, s.provider != .claude {
-            if busy && s.provider != .agy { return steer ? tr("Add to current turn") : tr("Queue for next turn") }
             return tr("Message \(s.provider.name)…")
         }
         if heldBusy, let h = hold { return tr("Message… sent when \(h.shortName) finishes this turn") }
@@ -266,8 +254,8 @@ struct ComposerView: View {
         guard (!msg.isEmpty || !images.isEmpty), !sending else { return }
         sending = true
         let sent = images
-        let steerNow = (steer || summary?.provider == .agy) && summary?.status == .running
-        steer = false
+        // Codex and Antigravity take a message sent mid-turn into that turn.
+        let steerNow = summary?.agent != nil && summary?.status == .running
         buffer.replace(with: "")
         images = []
         limitNotice = false
