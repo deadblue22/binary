@@ -309,12 +309,15 @@ enum SidebarBuilder {
     static let recentWindow: TimeInterval = 3 * 86400
 
     static func timeline(_ sections: [SidebarSection]) -> [PlacedNode] {
-        sections.flatMap { section in
+        // The list's recency order, so "just now" sessions keep their place
+        // while they go on updating instead of trading places on every event.
+        let order = sorter(.updated)
+        return sections.flatMap { section in
             (section.flat ?? []).map { PlacedNode(node: $0, conn: section.conn) }
         }.sorted { lhs, rhs in
             let a = lhs.node.session, b = rhs.node.session
-            if a.updatedAt != b.updatedAt { return a.updatedAt > b.updatedAt }
-            if a.id != b.id { return a.id < b.id }
+            if order(a, b) { return true }
+            if order(b, a) { return false }
             return lhs.id.server.uuidString < rhs.id.server.uuidString
         }
     }
