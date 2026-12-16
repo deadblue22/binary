@@ -3,13 +3,15 @@ import SwiftUI
 struct AgentIcon: View {
     let kind: AgentKind
     var size: CGFloat = 17
+    /// The session's state color; nil draws the icon muted.
+    var tint: Color? = nil
     @Environment(\.theme) private var theme
 
     var body: some View {
         Image(kind.asset)
             .renderingMode(.template).resizable().scaledToFit()
             .frame(width: size, height: size)
-            .foregroundStyle(theme.c.textMuted)
+            .foregroundStyle(tint ?? theme.c.textMuted)
             .accessibilityLabel(kind.name)
             .help(kind.name)
     }

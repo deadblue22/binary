@@ -639,5 +639,6 @@
  "Hidden on this device only. Binary stays connected: notifications and pending requests still come through.": "只在这台设备上隐藏。Binary 保持连接，通知和待审批请求照常送达。",
  "Filter by agent or status": "按助手或状态筛选",
  "Agent settings…": "助手设置…",
- "Stop {0} Processes": "结束 {0} 个进程"
+ "Stop {0} Processes": "结束 {0} 个进程",
+ "Show Status on Agent Icons": "在助手图标上显示状态"
 }

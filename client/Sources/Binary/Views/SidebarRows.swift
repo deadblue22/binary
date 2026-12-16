@@ -370,6 +370,18 @@ struct SessionRow: View {
     /// Done but changed since the user last looked: bold title, dot at the end.
     private var unseen: Bool { SidebarBuilder.isUnseenDone(s, org: org) }
     private var nested: Bool { position.depth > 0 }
+    /// The agent icon carries the state color, so no dot after the title.
+    private var statusOnIcon: Bool { !nested && org.showAgentIcons && org.statusOnAgentIcon }
+    /// As StatusDot: a running process green (fainter when only open), no process muted.
+    private var iconTint: Color? {
+        switch s.shownState {
+        case .idle:
+            if s.hasBackgroundWork { return theme.c.success }
+            return s.live ? theme.c.success.opacity(0.6) : nil
+        default:
+            return s.shownState.color(theme)
+        }
+    }
 
     /// Approvals waiting here, plus in nested sessions while they're hidden.
     private var pending: Int { s.pending + (expanded ? 0 : node.childPending) }
@@ -380,7 +392,10 @@ struct SessionRow: View {
                 Color.clear.frame(width: TreeMetrics.contentX(position.depth) - 6, height: 1)
             }
             disclosure
-            if !nested && org.showAgentIcons { AgentIcon(kind: s.provider).frame(width: 18) }
+            if !nested && org.showAgentIcons {
+                AgentIcon(kind: s.provider, tint: statusOnIcon ? iconTint : nil).frame(width: 18)
+                    .help(statusOnIcon ? s.provider.name + " · " + s.statusText : s.provider.name)
+            }
             if let status = titleStatus {
                 StatusChip(status: status, lit: lit)
             }
@@ -425,7 +440,7 @@ struct SessionRow: View {
                 } else if s.requiresHandoff == true && !viewOnly {
                     HandoffIcon(session: s)
                         .foregroundStyle(lit ? theme.c.selectionText.opacity(0.72) : theme.c.textMuted)
-                } else if s.shownState != .idle || s.live || s.hasBackgroundWork {
+                } else if !statusOnIcon && (s.shownState != .idle || s.live || s.hasBackgroundWork) {
                     StatusDot(state: s.shownState, live: s.live, background: s.hasBackgroundWork)
                 }
             }
