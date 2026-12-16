@@ -205,6 +205,8 @@ struct SidebarSection: Identifiable {
     var agentCounts: [AgentKind: Int] = [:]
     /// Search, status filters and the archive show a flat list.
     var flat: [SidebarNode]?
+    /// An agent or status filter narrows the list: empty groups stay hidden.
+    var filtered = false
     var pinned: [SidebarNode] = []
     var groups: [SidebarGroup] = []
     var ungrouped: [SidebarNode] = []
@@ -325,6 +327,7 @@ enum SidebarBuilder {
         let hidden = org.showMirrors ? [] : mirrors.hidden(on: conn.id)
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         var section = SidebarSection(conn: conn)
+        section.filtered = agent != nil || !activity.isEmpty
         // Count each facet before applying its own selection so switching
         // agents or states always shows the number of matching rows.
         let all = conn.sessions.filter { id, session in
@@ -423,7 +426,7 @@ enum SidebarBuilder {
             let nodes = byGroup[name] ?? []
             // Groups whose sessions are all filtered out stay hidden; groups
             // created here with no sessions yet show so things can be moved in.
-            if nodes.isEmpty && used.contains(name) { continue }
+            if nodes.isEmpty && (used.contains(name) || section.filtered) { continue }
             section.groups.append(SidebarGroup(name: name, nodes: nodes, collapsed: org.isCollapsed(name)))
         }
         let ungrouped = rest.filter { $0.session.group == nil }
@@ -490,13 +493,14 @@ enum SidebarBuilder {
         var out = MergedSidebar()
         out.pinned = sorted(sections.flatMap { s in s.pinned.map { PlacedNode(node: $0, conn: s.conn) } })
         let inUse = sections.reduce(into: Set<String>()) { $0.formUnion($1.conn.groupNames) }
+        let filtered = sections.contains(where: \.filtered)
         for name in org.orderedGroups(inUse: inUse) {
             let items = sorted(sections.flatMap { s in
                 (s.groups.first { $0.name == name }?.nodes ?? []).map { PlacedNode(node: $0, conn: s.conn) }
             })
             // As before: hidden when everything in it is filtered out, shown
-            // when it was just created and has nothing yet.
-            if items.isEmpty && inUse.contains(name) { continue }
+            // when it was just created and has nothing yet, unless a filter is on.
+            if items.isEmpty && (inUse.contains(name) || filtered) { continue }
             out.groups.append(MergedGroup(name: name, items: items, collapsed: org.isCollapsed(name)))
         }
         return out

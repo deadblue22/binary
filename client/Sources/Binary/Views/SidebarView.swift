@@ -477,7 +477,7 @@ struct SidebarView: View {
             ForEach(section.ungrouped) { n in tree(n, conn: conn) }
             if (merged ? section.ungrouped.isEmpty && section.projects.isEmpty && section.otherProjects.isEmpty : section.isEmpty), conn.status == .online,
                section.older == 0 || section.showingOlder {
-                emptyLine(org.filter == .recent ? tr("No activity in the last 3 days") : tr("No sessions"))
+                emptyLine(section.filtered ? tr("No matches") : org.filter == .recent ? tr("No activity in the last 3 days") : tr("No sessions"))
             }
             if section.older > 0 {
                 OlderSessionsLine(count: section.older, showing: section.showingOlder) {
