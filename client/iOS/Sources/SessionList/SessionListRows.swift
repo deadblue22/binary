@@ -35,6 +35,18 @@ struct SessionListRow: View {
     private var nested: Bool { depth > 0 }
     /// Done but changed since the user last looked: bold title, dot at the end.
     private var unseen: Bool { SidebarBuilder.isUnseenDone(s, org: org) }
+    /// The agent icon carries the state color, so no dot after the title.
+    private var statusOnIcon: Bool { org.showAgentIcons && org.statusOnAgentIcon }
+    /// As StatusDot: a running process green (fainter when only open), no process muted.
+    private var iconTint: Color? {
+        switch s.shownState {
+        case .idle:
+            if s.hasBackgroundWork { return theme.c.success }
+            return s.live ? theme.c.success.opacity(0.6) : nil
+        default:
+            return s.shownState.color(theme)
+        }
+    }
 
     var body: some View {
         Button(action: onOpen) {
@@ -102,7 +114,7 @@ struct SessionListRow: View {
 
     @ViewBuilder
     private func title(_ font: Font) -> some View {
-        if org.showAgentIcons { AgentIcon(kind: s.provider, size: 19) }
+        if org.showAgentIcons { AgentIcon(kind: s.provider, size: 19, tint: statusOnIcon ? iconTint : nil) }
         if let status = titleStatus {
             StatusChip(status: status)
         }
@@ -123,7 +135,7 @@ struct SessionListRow: View {
             if pending > 0 { CountBadge(count: pending, tint: theme.c.warning) }
             else if unseen { UnseenDot() }
             else if s.requiresHandoff == true && !viewOnly { HandoffIcon(session: s).foregroundStyle(theme.c.textMuted) }
-            else if s.shownState != .idle || s.live || s.hasBackgroundWork {
+            else if !statusOnIcon && (s.shownState != .idle || s.live || s.hasBackgroundWork) {
                 StatusDot(state: s.shownState, live: s.live, background: s.hasBackgroundWork)
             }
         }.fixedSize()

@@ -11,7 +11,7 @@ struct SessionListView: View {
     @AppStorage("usageCollapsed") private var usageCollapsed = false
     @State private var agentFilter: AgentKind?
     @State private var activityDate = Date()
-    @State private var activityFilter: SessionActivity?
+    @State private var activityFilter: Set<SessionActivity> = []
     @State private var query = ""
     @State private var content = ContentSearch()
     @State private var prompt: ListPrompt?
@@ -20,6 +20,7 @@ struct SessionListView: View {
     /// Sessions whose whole subagent list is open.
     @State private var showAllAgents: Set<SessionRef> = []
     @State private var settings = false
+    @State private var agentSettings = false
     @State private var addingServer = false
     @State private var orderingGroups = false
 
@@ -89,6 +90,7 @@ struct SessionListView: View {
             }
         }
         .sheet(isPresented: $settings) { SettingsSheet() }
+        .sheet(isPresented: $agentSettings) { AgentSettings(initial: shown.first?.id ?? store.orderedConnections.first?.id) }
         .sheet(isPresented: $orderingGroups) { GroupOrderSheet() }
         .task {
             guard DebugHooks.env["BINARY_SETTINGS"] == "1" else { return }
@@ -120,15 +122,13 @@ struct SessionListView: View {
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
             Menu {
-                Toggle(isOn: Binding(get: { org.activityView }, set: { org.activityView = $0 })) {
-                    Label(tr("Activity View"), systemImage: "clock")
-                }
-                Divider()
-                Picker(tr("Show"), selection: Binding(get: { org.filter }, set: { org.activityView = false; activityFilter = nil; org.filter = $0 })) {
+                Picker(tr("Show"), selection: Binding(get: { org.filter }, set: { org.activityView = false; activityFilter = []; org.filter = $0 })) {
                     ForEach(SessionFilter.allCases) { f in Text(f.label).tag(f) }
                 }
                 Toggle(tr("Show Status Tags"), isOn: Binding(get: { org.showStatusTags }, set: { org.showStatusTags = $0 }))
                 Toggle(tr("Show Agent Icons"), isOn: Binding(get: { org.showAgentIcons }, set: { org.showAgentIcons = $0 }))
+                Toggle(tr("Show Status on Agent Icons"), isOn: Binding(get: { org.statusOnAgentIcon }, set: { org.statusOnAgentIcon = $0 }))
+                    .disabled(!org.showAgentIcons)
                 Toggle(tr("Keep Unseen Done Sessions in Follow-up"), isOn: Binding(get: { org.keepUnseenInFollowUp }, set: { org.keepUnseenInFollowUp = $0 }))
                 Toggle(tr("Ungrouped Sessions by Project"), isOn: Binding(get: { org.grouping == .project }, set: { org.activityView = false; org.grouping = $0 ? .project : .groups }))
                 Picker(tr("Sort"), selection: Binding(get: { org.sort }, set: { org.activityView = false; org.sort = $0 })) {
@@ -153,8 +153,11 @@ struct SessionListView: View {
                 }
                 Button(tr("Group Order…")) { orderingGroups = true }
                     .disabled(store.orderedConnections.allSatisfy { $0.groupNames.isEmpty } && org.groupOrder.isEmpty)
+                if store.orderedConnections.contains(where: { $0.info?.agents != nil }) {
+                    Button(tr("Agent settings…")) { agentSettings = true }
+                }
             } label: {
-                Label(tr("Show and Sort"), systemImage: org.activityView ? "clock.fill" : org.filter == .recent && org.sort == .updated && org.grouping == .groups
+                Label(tr("Show and Sort"), systemImage: org.filter == .recent && org.sort == .updated && org.grouping == .groups
                       ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
             }
             Button { nav.newSession() } label: {
@@ -232,11 +235,11 @@ struct SessionListView: View {
         let all = org.visible(store.orderedConnections).map(\.id)
         let hiddenMirrors = org.showMirrors ? [] : mirrors.hidden(on: conn.id)
         // Search shows matches even in folded servers, without unfolding them.
-        let expanded = section.flat != nil && (searching || activityFilter != nil) ? true : !org.isServerCollapsed(conn.id)
+        let expanded = section.flat != nil && (searching || !activityFilter.isEmpty) ? true : !org.isServerCollapsed(conn.id)
         Section(isExpanded: Binding(get: { expanded }, set: { org.setServerCollapsed(conn.id, !$0) })) {
             if let flat = section.flat {
                 if flat.isEmpty {
-                    EmptyLine(text: searching || activityFilter != nil ? tr("No matches") : tr("No archived sessions"))
+                    EmptyLine(text: searching || !activityFilter.isEmpty ? tr("No matches") : tr("No archived sessions"))
                 }
                 ForEach(flat) { n in tree(n, conn: conn) }
             } else {
@@ -251,7 +254,7 @@ struct SessionListView: View {
                 ForEach(section.ungrouped) { n in tree(n, conn: conn) }
                 if (merged ? section.ungrouped.isEmpty && section.projects.isEmpty && section.otherProjects.isEmpty : section.isEmpty), conn.status == .online,
                    section.older == 0 || section.showingOlder {
-                    EmptyLine(text: org.filter == .recent ? tr("No activity in the last 3 days") : tr("No sessions"))
+                    EmptyLine(text: section.filtered ? tr("No matches") : org.filter == .recent ? tr("No activity in the last 3 days") : tr("No sessions"))
                 }
                 if section.older > 0 {
                     Button { org.setShowingOlder(conn.id, !section.showingOlder) } label: {
@@ -273,7 +276,7 @@ struct SessionListView: View {
             }
         } header: {
             ServerSectionHeader(conn: conn, hidden: hiddenMirrors, expanded: expanded,
-                                onPending: { query = ""; agentFilter = nil; activityFilter = activityFilter == .waiting ? nil : .waiting }, onToggle: {
+                                onPending: { query = ""; agentFilter = nil; activityFilter = activityFilter == [.waiting] ? [] : [.waiting] }, onToggle: {
                 withAnimation(.easeOut(duration: 0.15)) { org.setServerCollapsed(conn.id, expanded) }
             }) {
                 Button { conn.reconnect() } label: { Label(tr("Reconnect"), systemImage: "arrow.clockwise") }
@@ -489,15 +492,28 @@ struct SessionListView: View {
         if !conns.isEmpty {
             Section(isExpanded: Binding(get: { !usageCollapsed }, set: { usageCollapsed = !$0 })) {
                 ForEach(conns) { c in
-                    if let u = c.usage, u.available, !u.windows.isEmpty {
+                    let list = c.usages
+                    if !list.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             if conns.count > 1 {
                                 Text(c.displayName)
                                     .font(theme.font(.caption).weight(.semibold))
                                     .foregroundStyle(theme.c.textMuted)
                             }
-                            ForEach(u.windows, id: \.kind) { w in
-                                PlanWindowRow(label: Format.planWindowName(w.kind), window: w, showReset: true)
+                            ForEach(list, id: \.agent) { item in
+                                if list.count > 1 || item.agent != .claude {
+                                    HStack(spacing: 5) {
+                                        AgentIcon(kind: item.agent, size: 13)
+                                        Text(item.agent.name)
+                                        if let plan = item.usage.plan { Text(plan.capitalized).foregroundStyle(theme.c.textFaint) }
+                                    }
+                                    .font(theme.font(.caption).weight(.medium))
+                                    .foregroundStyle(theme.c.textMuted)
+                                    .padding(.top, 2)
+                                }
+                                ForEach(item.usage.windows, id: \.kind) { w in
+                                    PlanWindowRow(label: Format.planWindowName(w.kind), window: w, showReset: true)
+                                }
                             }
                         }
                         .padding(.vertical, 2)
@@ -509,7 +525,7 @@ struct SessionListView: View {
                     }
                 }
             } header: {
-                SectionTitle(icon: "chart.bar.xaxis", title: tr("Claude plan usage"), count: nil, expanded: !usageCollapsed) {
+                SectionTitle(icon: "chart.bar.xaxis", title: tr("Plan usage"), count: nil, expanded: !usageCollapsed) {
                     withAnimation(.easeOut(duration: 0.15)) { usageCollapsed.toggle() }
                 }
             }
