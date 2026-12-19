@@ -10,7 +10,7 @@ struct PermissionCard: View {
     var body: some View {
         Group {
             switch req.toolName {
-            case "AskUserQuestion":
+            case "AskUserQuestion", "ask_question":
                 QuestionCard(req: req, controller: controller)
             case "ExitPlanMode" where controller.summary?.agent == nil:
                 PlanCard(req: req, controller: controller)
@@ -181,7 +181,7 @@ struct QuestionCard: View {
 
     @ViewBuilder
     private func questionView(_ qi: Int, _ q: JSONValue) -> some View {
-        let multi = q["multiSelect"]?.bool ?? false
+        let multi = q["multiSelect"]?.bool ?? q["is_multi_select"]?.bool ?? false
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 if let h = q["header"]?.string {
@@ -192,7 +192,7 @@ struct QuestionCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             ForEach(Array((q["options"]?.array ?? []).enumerated()), id: \.offset) { _, opt in
-                let label = opt["label"]?.string ?? ""
+                let label = opt["label"]?.string ?? opt.string ?? ""
                 let selected = picks[qi, default: []].contains(label)
                 Button {
                     var set = picks[qi, default: []]
@@ -254,7 +254,7 @@ struct QuestionCard: View {
     private func submit() {
         var answers: [String: JSONValue] = [:]
         for (qi, q) in questions.enumerated() {
-            let order = (q["options"]?.array ?? []).compactMap { $0["label"]?.string }
+            let order = (q["options"]?.array ?? []).compactMap { $0["label"]?.string ?? $0.string }
             var parts = order.filter { picks[qi, default: []].contains($0) }
             if let o = other[qi], !o.isEmpty { parts.append(o) }
             answers[q["question"]?.string ?? "\(qi)"] = .string(parts.joined(separator: ", "))

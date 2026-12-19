@@ -367,6 +367,22 @@ export class AgentSession extends Session {
 
   private acpToolUse(id: string, t: Payload): Block {
     const input = t.rawInput || { description: t.title };
+    if (t.name === 'ask_question' && Array.isArray(input.questions)) {
+      return {
+        type: 'tool_use',
+        id,
+        name: 'AskUserQuestion',
+        input: {
+          questions: input.questions.map((q: Payload) => ({
+            question: q.question ?? '',
+            multiSelect: Boolean(q.is_multi_select ?? q.multiSelect),
+            options: Array.isArray(q.options)
+              ? q.options.map((o: unknown) => typeof o === 'string' ? { label: o } : o)
+              : [],
+          })),
+        },
+      };
+    }
     if (t.name !== 'invoke_subagent') return { type: 'tool_use', id, name: t.name || t.kind || 'Tool', input };
     // Shaped like Claude Code's Agent call so clients can open the subagent from it.
     return { type: 'tool_use', id, name: 'Agent', input: {
@@ -430,6 +446,19 @@ export class AgentSession extends Session {
         const permitted = allow && (await ask(tool.name || tool.kind || 'Tool', tool.rawInput || { command: tool.title }, tool.title)).behavior === 'allow';
         const option = permitted ? allow : reject;
         return { outcome: option ? { outcome: 'selected', optionId: option.optionId } : { outcome: 'cancelled' } };
+      }
+      if (method === 'elicitation/create') {
+        const fields = parseElicitationFields(p);
+        if (!fields.length) return { action: 'decline' };
+        const questions = fields.map(f => ({
+          question: f.question,
+          multiSelect: f.kind === 'array',
+          options: f.choices.map(c => ({ label: c.label, ...(c.description && { description: c.description }) })),
+        }));
+        const decision = await ask('AskUserQuestion', { questions }, p.message);
+        if (decision.behavior !== 'allow') return { action: 'decline' };
+        const answers = (decision.updatedInput?.answers ?? {}) as Payload;
+        return { action: 'accept', content: buildElicitationContent(fields, answers) };
       }
       if (method === 'item/tool/requestUserInput') {
         if (p.questions.some((q: Payload) => q.isSecret)) return { answers: {} };
@@ -664,4 +693,92 @@ export class AgentSession extends Session {
     void this.stop();
     super.unload();
   }
+}
+
+type ElicitationChoice = { value: string | boolean; label: string; description?: string };
+type ElicitationField = {
+  key: string;
+  otherKey?: string;
+  kind: 'string' | 'array' | 'boolean' | 'number';
+  question: string;
+  choices: ElicitationChoice[];
+};
+
+function schemaChoices(s: Payload | undefined): ElicitationChoice[] {
+  if (!s || typeof s !== 'object') return [];
+  const raw = Array.isArray(s.oneOf) ? s.oneOf : Array.isArray(s.anyOf) ? s.anyOf : undefined;
+  if (raw) {
+    return raw
+      .filter((c: unknown): c is Payload => !!c && typeof c === 'object' && 'const' in c)
+      .map((c: Payload) => ({
+        value: String(c.const),
+        label: String(c.title ?? c.const),
+        ...(typeof c.description === 'string' && c.description && { description: c.description }),
+      }));
+  }
+  if (Array.isArray(s.enum)) {
+    const names = Array.isArray(s.enumNames) ? s.enumNames : [];
+    return s.enum.map((v: unknown, i: number) => ({ value: String(v), label: String(names[i] ?? v) }));
+  }
+  return [];
+}
+
+function parseElicitationFields(p: Payload): ElicitationField[] {
+  if (p.mode !== 'form') return [];
+  const props = p.requestedSchema?.properties;
+  if (!props || typeof props !== 'object') return [];
+  const entries = Object.entries(props as Record<string, Payload>);
+  const otherKeys = new Set<string>();
+  for (const [k, v] of entries) {
+    if (k.endsWith('_other') && v?.type === 'string' && k.slice(0, -6) in props) otherKeys.add(k);
+  }
+  const fields: ElicitationField[] = [];
+  for (const [key, prop] of entries) {
+    if (otherKeys.has(key) || !prop || typeof prop !== 'object') continue;
+    const otherKey = otherKeys.has(`${key}_other`) ? `${key}_other` : undefined;
+    const question = String(prop.title || prop.description || key);
+    if (prop.type === 'array') {
+      fields.push({ key, otherKey, kind: 'array', question, choices: schemaChoices(prop.items) });
+    } else if (prop.type === 'boolean') {
+      fields.push({ key, otherKey, kind: 'boolean', question, choices: [{ value: true, label: 'Yes' }, { value: false, label: 'No' }] });
+    } else if (prop.type === 'number' || prop.type === 'integer') {
+      fields.push({ key, otherKey, kind: 'number', question, choices: [] });
+    } else {
+      fields.push({ key, otherKey, kind: 'string', question, choices: schemaChoices(prop) });
+    }
+  }
+  return fields;
+}
+
+function buildElicitationContent(fields: ElicitationField[], answers: Payload): Payload {
+  const content: Payload = {};
+  for (let i = 0; i < fields.length; i++) {
+    const f = fields[i];
+    const raw = answers[f.question] ?? answers[String(i)];
+    const answer = typeof raw === 'string' ? raw.trim() : '';
+    if (!answer) continue;
+    if (f.kind === 'array') {
+      let rem = answer;
+      const picked: string[] = [];
+      for (const c of f.choices) {
+        if (rem === c.label) { picked.push(String(c.value)); rem = ''; break; }
+        if (rem.startsWith(c.label + ', ')) { picked.push(String(c.value)); rem = rem.slice(c.label.length + 2); }
+      }
+      if (picked.length) content[f.key] = picked;
+      if (rem && f.otherKey) content[f.otherKey] = rem;
+      else if (rem && !picked.length) content[f.key] = [rem];
+    } else if (f.kind === 'boolean') {
+      const hit = f.choices.find(c => c.label.toLowerCase() === answer.toLowerCase());
+      content[f.key] = hit ? hit.value : answer.toLowerCase() === 'true';
+    } else if (f.kind === 'number') {
+      const n = Number(answer);
+      if (Number.isFinite(n)) content[f.key] = n;
+    } else {
+      const hit = f.choices.find(c => c.label === answer);
+      if (hit) content[f.key] = hit.value;
+      else if (f.otherKey) content[f.otherKey] = answer;
+      else content[f.key] = answer;
+    }
+  }
+  return content;
 }

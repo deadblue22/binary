@@ -80,7 +80,7 @@ export class AgentRPC {
     const clientInfo = { name: 'binary', title: 'Binary', version: '0.2.0' };
     const info = await this.call('initialize', this.agent === 'codex'
       ? { clientInfo, capabilities: null }
-      : { protocolVersion: 1, clientInfo, clientCapabilities: {} }, 12_000);
+      : { protocolVersion: 1, clientInfo, clientCapabilities: { elicitation: { form: {} } } }, 12_000);
     if (this.agent === 'codex') this.notify('initialized');
     return info;
   }

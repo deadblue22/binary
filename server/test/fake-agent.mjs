@@ -37,7 +37,7 @@ function finish(text, cancelled = false) {
 for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params: p, result } = JSON.parse(line);
   if (!method) {
-    if (pending) finish(result?.decision ?? result?.outcome?.optionId ?? 'cancelled');
+    if (pending) finish(result?.action ? JSON.stringify(result) : (result?.decision ?? result?.outcome?.optionId ?? 'cancelled'));
     continue;
   }
   switch (method) {
@@ -92,6 +92,22 @@ for await (const line of createInterface({ input: process.stdin })) {
             { kind: 'reject_once', optionId: 'deny' },
           ] } } : { method: 'item/commandExecution/requestApproval', id: 0, params: {
             threadId: p.threadId, turnId, command: 'echo test', availableDecisions: ['acceptForSession','accept','decline'] } });
+      } else if (text === 'question') {
+        const update = (u) => notify('session/update', { sessionId: p.sessionId, update: { toolCallId: 'call_q', ...u } });
+        const rawInput = { questions: [
+          { question: 'Mode?', is_multi_select: false, options: ['Option A, fast', 'Option B'] },
+          { question: 'Extras?', is_multi_select: true, options: ['One, first', 'Two'] },
+        ] };
+        update({ sessionUpdate: 'tool_call', name: 'ask_question', status: 'in_progress', rawInput });
+        emit({ method: 'elicitation/create', id: 'q1', params: {
+          sessionId: p.sessionId, toolCallId: 'call_q', mode: 'form', message: 'The agent has 2 questions.',
+          requestedSchema: { type: 'object', properties: {
+            q1: { type: 'string', title: 'Mode?', oneOf: [{ const: '1', title: 'Option A, fast' }, { const: '2', title: 'Option B' }] },
+            q1_other: { type: 'string', title: 'Other', description: 'Optional free-form answer to: Mode?' },
+            q2: { type: 'array', title: 'Extras?', items: { anyOf: [{ const: '1', title: 'One, first' }, { const: '2', title: 'Two' }] } },
+            q2_other: { type: 'string', title: 'Other', description: 'Optional free-form answer to: Extras?' },
+          } },
+        } });
       } else if (text === 'spawn') {
         // A subagent: Codex reports its thread on this connection; agy only its tool call.
         if (acp) {

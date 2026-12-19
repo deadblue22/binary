@@ -197,7 +197,7 @@ enum ToolInfo {
         case "Task", "Agent": return "person.2"
         case "TodoWrite": return "checklist"
         case "Skill": return "wand.and.stars"
-        case "AskUserQuestion": return "questionmark.bubble"
+        case "AskUserQuestion", "ask_question": return "questionmark.bubble"
         case "ExitPlanMode", "EnterPlanMode": return "list.bullet.clipboard"
         default: return name.hasPrefix("mcp__") ? "puzzlepiece.extension" : "wrench.and.screwdriver"
         }
@@ -209,7 +209,7 @@ enum ToolInfo {
         case "Read", "Grep", "Glob": return theme.c.running
         case "Write", "Edit", "MultiEdit", "NotebookEdit": return theme.c.success
         case "WebFetch", "WebSearch", "Task", "Agent": return theme.c.external
-        case "TodoWrite", "ExitPlanMode", "EnterPlanMode", "AskUserQuestion": return theme.c.warning
+        case "TodoWrite", "ExitPlanMode", "EnterPlanMode", "AskUserQuestion", "ask_question": return theme.c.warning
         default: return theme.c.textMuted
         }
     }
@@ -242,6 +242,10 @@ enum ToolInfo {
         case "TodoWrite":
             let n = input["todos"]?.array?.count ?? 0
             return tr("\(n) items")
+        case "AskUserQuestion", "ask_question":
+            let qs = input["questions"]?.array ?? []
+            let first = qs.first?["question"]?.string ?? ""
+            return qs.count > 1 ? "\(first) (+\(qs.count - 1))" : first
         default:
             if let o = input.object {
                 for k in o.keys.sorted() {
@@ -313,6 +317,8 @@ struct ToolInputView: View {
             }
         case "ExitPlanMode":
             MarkdownView(text: input["plan"]?.string ?? "")
+        case "AskUserQuestion", "ask_question":
+            QuestionSummaryView(input: input)
         default:
             MonoBox(text: input.pretty, maxHeight: 200)
         }
@@ -364,6 +370,62 @@ struct TodoList: View {
                         .fontWeight(status == "in_progress" ? .medium : .regular)
                 }
                 .font(theme.font(.callout))
+            }
+        }
+    }
+}
+
+struct QuestionSummaryView: View {
+    let input: JSONValue
+    @Environment(\.theme) private var theme
+
+    private var questions: [JSONValue] { input["questions"]?.array ?? [] }
+
+    var body: some View {
+        if questions.isEmpty {
+            MonoBox(text: input.pretty, maxHeight: 200)
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array(questions.enumerated()), id: \.offset) { _, q in
+                    let multi = q["multiSelect"]?.bool ?? q["is_multi_select"]?.bool ?? false
+                    let prompt = q["question"]?.string ?? ""
+                    let answer = input["answers"]?[prompt]?.string
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 6) {
+                            if let h = q["header"]?.string {
+                                Chip(text: h, tint: theme.c.warning)
+                            }
+                            SearchText(prompt)
+                                .font(theme.font(.callout).weight(.medium))
+                                .foregroundStyle(theme.c.text)
+                        }
+                        ForEach(Array((q["options"]?.array ?? []).enumerated()), id: \.offset) { _, opt in
+                            let label = opt["label"]?.string ?? opt.string ?? ""
+                            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                                Image(systemName: multi ? "square" : "circle")
+                                    .font(.system(size: theme.size(.caption) - 1))
+                                    .foregroundStyle(theme.c.textFaint)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    SearchText(label)
+                                        .font(theme.font(.callout))
+                                        .foregroundStyle(theme.c.textMuted)
+                                    if let d = opt["description"]?.string, !d.isEmpty {
+                                        SearchText(d)
+                                            .font(theme.font(.caption))
+                                            .foregroundStyle(theme.c.textFaint)
+                                    }
+                                }
+                            }
+                            .padding(.leading, 4)
+                        }
+                        if let answer, !answer.isEmpty {
+                            SearchText(answer)
+                                .font(theme.font(.caption).weight(.medium))
+                                .foregroundStyle(theme.c.focus)
+                                .padding(.leading, 4)
+                        }
+                    }
+                }
             }
         }
     }

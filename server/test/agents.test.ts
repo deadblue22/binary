@@ -319,3 +319,55 @@ test('Codex rate limits map onto plan windows and reach clients beside Claude us
   assert.equal(m.cachedAgentUsage()?.codex?.plan, 'plus');
   assert.equal(m.cachedUsage(), undefined);
 });
+
+test('ACP elicitation/create maps to AskUserQuestion and normalizes ask_question tool calls', async t => {
+  const { h, m } = await setup(t);
+  const { id } = await m.create({ cwd: h.cwd, agent: 'agy' });
+  const s = m.session(id)!;
+  let req: { id: string; toolName: string; input: Record<string, unknown> } | undefined;
+  await s.subscribe(0, '', (type, data) => {
+    if (type === 'permission') req = JSON.parse(data).permission;
+    return true;
+  });
+
+  await s.send('question');
+  await waitFor('question pending', () => !!req);
+  assert.equal(req!.toolName, 'AskUserQuestion');
+  assert.deepEqual(req!.input, {
+    questions: [
+      { question: 'Mode?', multiSelect: false, options: [{ label: 'Option A, fast' }, { label: 'Option B' }] },
+      { question: 'Extras?', multiSelect: true, options: [{ label: 'One, first' }, { label: 'Two' }] },
+    ],
+  });
+  const toolUse = s.log.entries.flatMap(e => e.blocks ?? []).find(b => b.type === 'tool_use');
+  assert.equal(toolUse?.name, 'AskUserQuestion');
+  assert.deepEqual(toolUse?.input, req!.input);
+
+  const first = req!;
+  req = undefined;
+  s.respond(first.id, {
+    behavior: 'allow',
+    updatedInput: { ...first.input, answers: { 'Mode?': 'Option B', 'Extras?': 'One, first, Two, custom' } },
+  });
+  await waitFor('question answered', () => s.state === 'idle');
+  assert.deepEqual(JSON.parse(s.preview), { action: 'accept', content: { q1: '2', q2: ['1', '2'], q2_other: 'custom' } });
+
+  // Free-form Other answer on single-select maps to *_other.
+  await s.send('question');
+  await waitFor('second question', () => !!req);
+  const second = req!;
+  req = undefined;
+  s.respond(second.id, {
+    behavior: 'allow',
+    updatedInput: { ...second.input, answers: { 'Mode?': 'Custom mode', 'Extras?': 'Only custom' } },
+  });
+  await waitFor('second answered', () => s.state === 'idle');
+  assert.deepEqual(JSON.parse(s.preview), { action: 'accept', content: { q1_other: 'Custom mode', q2_other: 'Only custom' } });
+
+  // Skipping returns decline.
+  await s.send('question');
+  await waitFor('third question', () => !!req);
+  s.respond(req!.id, { behavior: 'deny', message: 'skipped' });
+  await waitFor('third declined', () => s.state === 'idle');
+  assert.deepEqual(JSON.parse(s.preview), { action: 'decline' });
+});
