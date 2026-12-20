@@ -15,6 +15,10 @@ interface Host {
     shots: boolean; debug: boolean; fault: 'measure' | 'anchor' | null; premeasure: boolean; keepalive: boolean; inspector?: boolean;
   }>;
   metrics(): Promise<Metrics>;
+  /** The host's monotonic clock (Chromium TimeTicks = mach_absolute_time), in seconds, or null. */
+  clock(): Promise<number | null>;
+  /** The glass handshake (SPEC "Glass"): announces the window and waits for the tool (at most 10 s). */
+  glass(): Promise<string>;
   click(x: number, y: number): Promise<void>;
   scrollGesture(x: number, y: number, dy: number, speed: number): Promise<void>;
   resize(dw: number): Promise<number[]>;
@@ -22,7 +26,7 @@ interface Host {
   done(result: unknown): Promise<void>;
   log(...args: unknown[]): void;
 }
-interface Metrics { threadTime: number; taskDuration: number; layoutDuration: number; recalcStyleDuration: number; scriptDuration: number; nodes: number; jsHeapUsed: number }
+interface Metrics { timestamp: number; appCpuMs: number; windowServer: number | null; threadTime: number; taskDuration: number; layoutDuration: number; recalcStyleDuration: number; scriptDuration: number; nodes: number; jsHeapUsed: number }
 interface Step { op: string; label?: string; ms?: number; direction?: string; velocity?: number; durationMs?: number; count?: number; intervalMs?: number; close?: boolean; dw?: number; settleMs?: number; chars?: number; charsPerSecond?: number; chunkMs?: number }
 interface Scenario { name: string; history: { all?: boolean; initialRows: number; pageRows: number; pageDelayMs: number }; steps: Step[] }
 
@@ -102,7 +106,7 @@ function maybeRequestPage() {
 // ---- frame loop -------------------------------------------------------------------
 
 interface Seg {
-  label: string; t0: number; t1?: number; busy0: Metrics; busy1?: Metrics; frames: number; intervals: number[]; rowsEntered: number;
+  label: string; direction: string | null; stoppedAt: number | null; t0: number; t1?: number; busy0: Metrics; busy1?: Metrics; frames: number; intervals: number[]; rowsEntered: number;
   overlapFrames: number; worstOverlap: number; blankFrames: number; worstBlank: number; jumpFrames: number; worstJump: number;
   settledBad: number | null; mounted: number; measured: number; clicks?: { p50: number; max: number };
   extra?: Record<string, unknown>; slow?: number[][]; clickEntries?: Click[];
@@ -151,6 +155,10 @@ function onFrame(ts: number) {
     checker.advance();
   }
   if (idleProbe && idleProbe.until > ts && interval) idleProbe.intervals.push(interval);
+  if (seg && driver && seg.direction && seg.stoppedAt == null) {
+    // A scroll that reached the end of the content stops there.
+    if (seg.direction === 'up' ? tr.top <= 0.5 : tr.top >= tr.maxTop() - 0.5) seg.stoppedAt = ts;
+  }
   if (seg) {
     if (seg.frames > 0) seg.intervals.push(interval);
     if (cfg.debug && interval > 1.5 * period) (seg.slow ??= []).push([Math.round(ts - seg.t0), r1(interval), r1(st.ms)]);
@@ -211,12 +219,28 @@ document.addEventListener('visibilitychange', () => {
 
 const segments: Seg[] = [];
 
-async function beginSegment(label: string) {
+// The host's monotonic clock (Chromium TimeTicks, which is mach_absolute_time)
+// minus performance.now(), in ms: the round trip with the least delay of a few.
+async function clockOffset(): Promise<number | null> {
+  let best: { rtt: number; offset: number } | null = null;
+  for (let i = 0; i < 7; i++) {
+    const a = performance.now();
+    const ticks = await host.clock();
+    const b = performance.now();
+    if (ticks == null) return null;
+    if (!best || b - a < best.rtt) best = { rtt: b - a, offset: ticks * 1000 - (a + b) / 2 };
+  }
+  return best!.offset;
+}
+let hostOffset: number | null = null;
+const hostSeconds = (t: number) => (hostOffset == null ? null : Math.round((t + hostOffset) * 1000) / 1e6);
+
+async function beginSegment(label: string, step: Step) {
   const busy = await host.metrics();
   checker.reset();
   prevVisible = new Set();
   seg = {
-    label, t0: performance.now(), busy0: busy, frames: 0, intervals: [], rowsEntered: 0,
+    label, direction: step.op === 'scroll' ? step.direction ?? null : null, stoppedAt: null, t0: performance.now(), busy0: busy, frames: 0, intervals: [], rowsEntered: 0,
     overlapFrames: 0, worstOverlap: 0, blankFrames: 0, worstBlank: 0, jumpFrames: 0, worstJump: 0,
     settledBad: null, mounted: 0, measured: 0,
   };
@@ -242,14 +266,20 @@ function summarize(s: Seg) {
     if (x > 1.5 * period) hitch += x - period;
   }
   const dur = s.t1! - s.t0;
+  const span: { start: number | null; end: number | null; stoppedAt?: number | null } = { start: hostSeconds(s.t0), end: hostSeconds(s.t1!) };
+  if (s.stoppedAt != null) span.stoppedAt = hostSeconds(s.stoppedAt);
   const out: Record<string, unknown> = {
     label: s.label,
+    span,
     durationMs: Math.round(dur),
     frames: s.frames,
     frameIntervalMs: quantiles(iv),
     droppedFrames: dropped,
     hitchMsPerS: r1(hitch / (dur / 1000)),
     mainBusyMs: Math.round((s.busy1!.threadTime - s.busy0.threadTime) * 1000),
+    appCpuMs: Math.round(s.busy1!.appCpuMs - s.busy0.appCpuMs),
+    // Read by the host at both boundaries; it fills in windowServerCpuMs when it writes the result.
+    windowServerReads: [s.busy0.windowServer, s.busy1!.windowServer],
     rowsEntered: s.rowsEntered,
     overlapFrames: s.overlapFrames,
     worstOverlapPt: r1(s.worstOverlap),
@@ -419,8 +449,11 @@ const shot = async (name: string) => {
   await host.shot(name);
 };
 await shot('0-open');
+hostOffset = await clockOffset();
+if (hostOffset == null) invalid.push('no host clock (CDP Timestamp)');
+await host.glass();
 for (const [n, step] of sc.steps.entries()) {
-  if (step.label) await beginSegment(step.label);
+  if (step.label) await beginSegment(step.label, step);
   switch (step.op) {
     case 'wait':
       if (n === 0) idleProbe = { until: performance.now() + 1000, intervals: [] };
