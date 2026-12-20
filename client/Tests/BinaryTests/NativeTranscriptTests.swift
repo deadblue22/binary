@@ -149,4 +149,55 @@ final class NativeTranscriptTests: XCTestCase {
             }
         }
     }
+
+    /// A trackpad step: `dy` points, in a gesture phase (1 began, 2 changed, 4 ended) or a momentum phase.
+    private func scroll(_ dy: Int32, phase: Int64 = 2, momentum: Int64 = 0) -> NSEvent {
+        let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: 0, wheel3: 0)!
+        e.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        e.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(dy))
+        e.setIntegerValueField(.scrollWheelEventScrollPhase, value: momentum == 0 ? phase : 0)
+        e.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
+        return NSEvent(cgEvent: e)!
+    }
+
+    private final class Catcher: NSView {
+        var caught = 0
+        override func scrollWheel(with event: NSEvent) { caught += 1 }
+    }
+
+    /// An output box scrolls with a gesture that starts in it, resists past its end, springs back, and
+    /// leaves a gesture that starts at its end to the transcript.
+    func testInnerBoxesScrollRubberBandAndHandOver() {
+        let text = (1...80).map { "line \($0)" }.joined(separator: "\n")
+        let l = layout(item(.tool(use: Block(type: "tool_use", name: "Bash", input: .object(["command": .string("x")])),
+                                  result: Block(type: "tool_result", text: text))), open: true)
+        let sc = try! XCTUnwrap(l.scrollers.first)
+        let parent = Catcher(frame: CGRect(x: 0, y: 0, width: 800, height: 2000))
+        let box = NativeScrollBox(frame: .zero)
+        parent.addSubview(box)
+        box.show(sc, linkRouter: nil, raster: nil)
+        func y() -> CGFloat { -box.content.frame.minY }
+        // Down into the box.
+        box.scrollWheel(with: scroll(0, phase: 1))
+        box.scrollWheel(with: scroll(-50))
+        XCTAssertEqual(y(), 50)
+        XCTAssertEqual(parent.caught, 0)
+        // Past the end: it gives less than the finger moves.
+        let range = sc.contentSize.height - sc.frame.height
+        box.scrollWheel(with: scroll(-Int32(range)))
+        let before = y()
+        box.scrollWheel(with: scroll(-100))
+        XCTAssertGreaterThan(y(), range)
+        XCTAssertLessThan(y() - before, 100)
+        // Let go: back at the end.
+        box.scrollWheel(with: scroll(0, phase: 4))
+        XCTAssertEqual(y(), range)
+        // A new gesture down from the end is the transcript's, momentum included.
+        box.scrollWheel(with: scroll(0, phase: 1))
+        box.scrollWheel(with: scroll(-20))
+        box.scrollWheel(with: scroll(0, phase: 4))
+        box.scrollWheel(with: scroll(-30, momentum: 1))
+        XCTAssertEqual(parent.caught, 4)
+        XCTAssertEqual(y(), range)
+    }
 }

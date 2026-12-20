@@ -401,25 +401,34 @@ final class NativeTextView: NSTextView {
 }
 
 /// A part of a row that scrolls on its own: a clipped view that moves its
-/// content on wheel and trackpad events. Not an NSScrollView: AppKit checks
+/// content on wheel and trackpad events, with an overlay scroller and the
+/// system's rubber band at its ends. Not an NSScrollView: AppKit checks
 /// every scroll view in the window on each step of the transcript's
 /// scrolling (for the titlebar separator), so each one costs on every frame.
 final class NativeScrollBox: NSView {
     let content = NativeBoxView()
     private var vertical = false
+    /// Where the content is scrolled to; past the ends while rubber-banding.
     private var offset: CGFloat = 0
-    private let bar = CALayer()
+    private let scroller = NativeBoxScroller(frame: .zero)
     private var fade: DispatchWorkItem?
+    /// Who takes the trackpad gesture in progress: decided by its first move.
+    private enum Latch { case undecided, box, transcript, spent }
+    private var latch = Latch.undecided
+    /// The gesture's movement past an end, before the rubber band's resistance.
+    private var stretch: CGFloat = 0
+    /// The start of a gesture not decided yet: the transcript gets it first if the gesture is its.
+    private var began: NSEvent?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         layer?.masksToBounds = true
         addSubview(content)
-        bar.backgroundColor = NSColor.secondaryLabelColor.withAlphaComponent(0.5).cgColor
-        bar.cornerRadius = 2.5
-        bar.opacity = 0
-        layer?.addSublayer(bar)
+        scroller.alphaValue = 0
+        scroller.onMove = { [weak self] value, page in self?.scrollerMoved(value, page: page) }
+        scroller.onHover = { [weak self] in self?.flashScroller() }
+        addSubview(scroller)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -427,21 +436,36 @@ final class NativeScrollBox: NSView {
     override var isFlipped: Bool { true }
 
     func show(_ s: NativeScroller, linkRouter: NSTextViewDelegate?, raster: NativeRaster?) {
+        let reshown = vertical != s.vertical || frame.size != s.frame.size || content.frame.size != s.contentSize
         vertical = s.vertical
         frame = s.frame
-        offset = 0
-        content.frame = CGRect(origin: .zero, size: s.contentSize)
         content.linkRouter = linkRouter
         content.raster = raster
         if content.source != s.text.serial || content.texts.first !== s.text {
             content.show(ops: [.text(0)], texts: [s.text], hits: [], origin: .zero, source: s.text.serial, size: s.contentSize)
         }
-        bar.opacity = 0
+        if reshown {
+            offset = 0
+            stretch = 0
+            latch = .undecided
+            content.layer?.removeAllAnimations()
+            content.frame = CGRect(origin: .zero, size: s.contentSize)
+            scroller.alphaValue = 0
+        } else {
+            offset = min(max(offset, 0), range)
+            place()
+        }
+        let width: CGFloat = 15
+        scroller.vertical = vertical
+        scroller.frame = vertical ? CGRect(x: bounds.width - width, y: 0, width: width, height: bounds.height)
+            : CGRect(x: 0, y: bounds.height - width, width: bounds.width, height: width)
+        updateScroller()
     }
 
-    /// The part of the content in the box (content coordinates).
+    /// The part of the content in the box (content coordinates), within the content.
     private var shownPart: CGRect {
-        CGRect(origin: vertical ? CGPoint(x: 0, y: offset) : CGPoint(x: offset, y: 0), size: bounds.size)
+        let o = min(max(offset, 0), range)
+        return CGRect(origin: vertical ? CGPoint(x: 0, y: o) : CGPoint(x: o, y: 0), size: bounds.size)
     }
 
     /// Shows the content's tiles for the part of the row asked for (`want`, `visible` in the box's superview).
@@ -462,32 +486,238 @@ final class NativeScrollBox: NSView {
         vertical ? max(0, content.frame.height - bounds.height) : max(0, content.frame.width - bounds.width)
     }
 
-    override func scrollWheel(with event: NSEvent) {
-        let along = vertical ? event.scrollingDeltaY : event.scrollingDeltaX
-        let across = vertical ? event.scrollingDeltaX : event.scrollingDeltaY
-        let scale: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 24
-        let next = min(max(offset - along * scale, 0), range)
-        // Turns across the box, or past its end, scroll the transcript.
-        guard abs(along) >= abs(across), next != offset else {
-            return nextResponder?.scrollWheel(with: event) ?? ()
-        }
-        offset = next
+    private var length: CGFloat { vertical ? bounds.height : bounds.width }
+
+    /// Moves the content to `offset` and draws the tiles that came into view.
+    private func place() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         content.frame.origin = vertical ? CGPoint(x: 0, y: -offset) : CGPoint(x: -offset, y: 0)
-        let length = vertical ? bounds.height : bounds.width
-        let total = vertical ? content.frame.height : content.frame.width
-        let size = max(24, length * length / max(total, 1))
-        let pos = range > 0 ? offset / range * (length - size) : 0
-        bar.frame = vertical ? CGRect(x: bounds.width - 7, y: pos, width: 5, height: size)
-            : CGRect(x: pos, y: bounds.height - 7, width: size, height: 5)
-        bar.opacity = 1
         CATransaction.commit()
         content.refreshTiles(want: shownPart.insetBy(dx: vertical ? 0 : -bounds.width, dy: vertical ? -bounds.height : 0), visible: shownPart)
+        updateScroller()
+    }
+
+    private func updateScroller() {
+        let total = vertical ? content.frame.height : content.frame.width
+        let over = offset < 0 ? -offset : max(0, offset - range)
+        scroller.set(proportion: max(0, min(1, (length - over) / max(total, 1))),
+                     value: range > 0 ? (offset < 0 ? 0 : offset > range ? 1 : offset / range) : 0)
+    }
+
+    /// The overlay scroller shows while scrolling and fades a moment after, as a scroll view's does.
+    private func flashScroller() {
         fade?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.bar.opacity = 0 }
+        scroller.alphaValue = 1
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.scroller.tracking else { return }
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.3
+                self.scroller.animator().alphaValue = 0
+            }
+        }
         fade = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9, execute: work)
+    }
+
+    private func scrollerMoved(_ value: CGFloat, page: Int) {
+        switch page {
+        case -1: offset = max(0, offset - length)
+        case 1: offset = min(range, offset + length)
+        default: offset = value * range
+        }
+        stretch = 0
+        content.layer?.removeAllAnimations()
+        place()
+        flashScroller()
+    }
+
+    /// How far content dragged `x` past an end shows: less and less (AppKit's rubber band).
+    static func rubberBand(_ x: CGFloat, dimension: CGFloat) -> CGFloat {
+        guard dimension > 0 else { return 0 }
+        let k: CGFloat = 0.55
+        return (1 - 1 / (abs(x) * k / dimension + 1)) * dimension * (x < 0 ? -1 : 1)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        let along = vertical ? event.scrollingDeltaY : event.scrollingDeltaX
+        let across = vertical ? event.scrollingDeltaX : event.scrollingDeltaY
+        let gesture = event.hasPreciseScrollingDeltas && !(event.phase.isEmpty && event.momentumPhase.isEmpty)
+        guard gesture else {
+            // A mouse wheel: line by line, stopping at the ends; past them, and across, the transcript scrolls.
+            let next = min(max(offset - along * 24, 0), range)
+            guard abs(along) >= abs(across), next != offset else { return nextResponder?.scrollWheel(with: event) ?? () }
+            offset = next
+            place()
+            flashScroller()
+            return
+        }
+        if event.phase.contains(.began) || event.phase.contains(.mayBegin) {
+            latch = .undecided
+            stretch = 0
+            began = event
+            content.layer?.removeAllAnimations()
+        }
+        if latch == .undecided {
+            guard along != 0 || across != 0 else {
+                if began !== event { nextResponder?.scrollWheel(with: event) }
+                return
+            }
+            // A gesture that starts across the box, or toward an end it is at, is the transcript's.
+            let canMove = along < 0 ? offset < range : offset > 0
+            latch = abs(along) >= abs(across) && canMove && range > 0 ? .box : .transcript
+            if latch == .transcript, let began, began !== event { nextResponder?.scrollWheel(with: began) }
+            began = nil
+        }
+        let ended = event.momentumPhase.contains(.ended) || event.momentumPhase.contains(.cancelled)
+            || ((event.phase.contains(.ended) || event.phase.contains(.cancelled)) && event.momentumPhase.isEmpty)
+        guard latch == .box else {
+            // The rest of a gesture that bounced back is dropped, not handed to the transcript.
+            if latch == .transcript { nextResponder?.scrollWheel(with: event) }
+            if ended { latch = .undecided }
+            return
+        }
+        // Inside the ends the content follows; past them it resists.
+        let raw = (offset < 0 ? stretch : offset > range ? range + stretch : offset) - along
+        if raw < 0 {
+            stretch = raw
+            offset = Self.rubberBand(raw, dimension: length)
+        } else if raw > range {
+            stretch = raw - range
+            offset = range + Self.rubberBand(raw - range, dimension: length)
+        } else {
+            stretch = 0
+            offset = raw
+        }
+        place()
+        flashScroller()
+        if ended { latch = .undecided }
+        // Momentum past an end turns back at once, as a scroll view's does.
+        if ended || (!event.momentumPhase.isEmpty && (offset < 0 || offset > range)) { settle() }
+    }
+
+    /// Springs back from past an end.
+    private func settle() {
+        guard offset < 0 || offset > range, let layer = content.layer else { return }
+        let from = layer.position
+        offset = min(max(offset, 0), range)
+        stretch = 0
+        if latch == .box { latch = .spent }
+        place()
+        let back = CASpringAnimation(keyPath: "position")
+        back.fromValue = NSValue(point: from)
+        back.toValue = NSValue(point: layer.position)
+        back.damping = 30
+        back.stiffness = 300
+        back.mass = 1
+        back.duration = back.settlingDuration
+        layer.add(back, forKey: "bounce")
+    }
+}
+
+/// The overlay scroller of a NativeScrollBox, drawn as macOS draws one: a thin knob that
+/// widens under the pointer. Dragging the knob scrolls; a click beside it pages.
+final class NativeBoxScroller: NSView {
+    var vertical = true
+    var onMove: (_ value: CGFloat, _ page: Int) -> Void = { _, _ in }
+    var onHover: () -> Void = {}
+    private(set) var tracking = false
+    private var proportion: CGFloat = 1
+    private var value: CGFloat = 0
+    private var hovered = false
+    private let knob = CALayer()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        knob.actions = ["position": NSNull(), "bounds": NSNull(), "frame": NSNull()]
+        layer?.addSublayer(knob)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    func set(proportion: CGFloat, value: CGFloat) {
+        self.proportion = proportion
+        self.value = value
+        needsLayout = true
+        layoutKnob()
+    }
+
+    private var knobRect: CGRect {
+        let length = vertical ? bounds.height : bounds.width
+        let size = max(18, length * proportion) - 4
+        let pos = 2 + (length - 4 - size) * value
+        let thick: CGFloat = hovered || tracking ? 9 : 6
+        return vertical ? CGRect(x: bounds.width - thick - 3, y: pos, width: thick, height: size)
+            : CGRect(x: pos, y: bounds.height - thick - 3, width: size, height: thick)
+    }
+
+    private func layoutKnob() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let r = knobRect
+        knob.frame = r
+        knob.cornerRadius = min(r.width, r.height) / 2
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            knob.backgroundColor = NSColor.labelColor.withAlphaComponent(0.45).cgColor
+        }
+        CATransaction.commit()
+    }
+
+    override func layout() {
+        super.layout()
+        layoutKnob()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        layoutKnob()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        hovered = true
+        layoutKnob()
+        onHover()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hovered = false
+        layoutKnob()
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        let r = knobRect.insetBy(dx: -3, dy: -3)
+        guard r.contains(p) else {
+            // Beside the knob: a page toward the click.
+            let before = vertical ? p.y < r.minY : p.x < r.minX
+            onMove(value, before ? -1 : 1)
+            return
+        }
+        tracking = true
+        defer {
+            tracking = false
+            layoutKnob()
+        }
+        let start = vertical ? p.y : p.x
+        let startValue = value
+        let length = vertical ? bounds.height : bounds.width
+        let travel = max(1, length - 4 - (max(18, length * proportion) - 4))
+        while let e = window?.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), e.type == .leftMouseDragged {
+            let q = convert(e.locationInWindow, from: nil)
+            let v = min(max(startValue + ((vertical ? q.y : q.x) - start) / travel, 0), 1)
+            onMove(v, 0)
+        }
     }
 }
 
