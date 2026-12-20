@@ -258,11 +258,6 @@ final class NativeRaster {
     private let queue = NativeRasterQueue()
     private(set) var look: NativeLook
     private var looks = 0
-    /// Counted for the bench: tiles drawn on the main thread, and off it.
-    private(set) var drawnHere = 0
-    private(set) var drawnAhead = 0
-    private(set) var inherited = 0
-    private(set) var requested = 0
 
     private struct Weak { weak var client: NativeTileClient? }
 
@@ -302,7 +297,6 @@ final class NativeRaster {
             return nil
         }
         guard let (surface, complete) = NativePainter.render(picture, rect: rect, look: look) else { return nil }
-        drawnHere += 1
         if complete { store(key, surface) }
         return surface
     }
@@ -330,7 +324,6 @@ final class NativeRaster {
         }
         for (job, result) in zip(jobs, out) {
             guard let result else { continue }
-            drawnHere += 1
             if result.complete { store(job.key, result.surface) }
             job.client.client?.tileArrived(job.key, result.surface)
         }
@@ -348,7 +341,6 @@ final class NativeRaster {
             return
         }
         inflight.insert(key)
-        requested += 1
         queue.submit(NativeRasterQueue.Job(key: key, picture: picture, rect: rect, look: look))
     }
 
@@ -371,7 +363,6 @@ final class NativeRaster {
                 let from = NativeTileKey(source: old, tile: i, hover: hover, live: 0, look: look.id, phase: phase)
                 if let e = cache[from] {
                     cache[NativeTileKey(source: new, tile: i, hover: hover, live: 0, look: look.id, phase: phase)] = e
-                    inherited += 1
                     bytes += e.bytes
                 }
             }
@@ -411,7 +402,6 @@ final class NativeRaster {
             inflight.remove(r.key)
             let clients = waiting.removeValue(forKey: r.key) ?? []
             guard let surface = r.surface, r.key.look == look.id else { continue }
-            drawnAhead += 1
             if r.complete { store(r.key, surface) }
             for c in clients { c.client?.tileArrived(r.key, surface) }
         }

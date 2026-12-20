@@ -12,6 +12,8 @@ import SwiftUI
 // before its layout is ready is laid out right then, before it is drawn.
 // Collapsed tool and thinking lines have a fixed height; they are drawn like
 // the other rows, looking as NativeLineCell does in the table transcript.
+// Rows are drawn into tiles off the main thread, ahead of the scrolling (see
+// NativeTranscriptRaster.swift); a streaming message is laid out off it too.
 
 struct NativeTranscript: NSViewRepresentable {
     static let enabled = ProcessInfo.processInfo.environment["BINARY_TRANSCRIPT"] == "native"
@@ -108,8 +110,6 @@ struct NativeTranscript: NSViewRepresentable {
         /// Where the visible area was at the last placing, and which way it went.
         private var lastTop: CGFloat = 0
         private var direction: CGFloat = 0
-        private static let debug = ProcessInfo.processInfo.environment["NATIVE_DEBUG"] == "1"
-        private var debugAt = 0.0
         /// Rows within this distance of the visible area are laid out and placed.
         private let overscan: CGFloat = 120
 
@@ -495,6 +495,11 @@ struct NativeTranscript: NSViewRepresentable {
             place()
         }
 
+        /// Shows the rows again with tiles for the current appearance and scale.
+        func redraw() {
+            DispatchQueue.main.async { [weak self] in self?.tile() }
+        }
+
         private func place() {
             raster.batch { placeRows() }
         }
@@ -554,14 +559,6 @@ struct NativeTranscript: NSViewRepresentable {
                 }
             }
             doc.updateHover()
-            if Self.debug {
-                let t = CACurrentMediaTime()
-                if t - debugAt > 0.25 {
-                    debugAt = t
-                    FileHandle.standardError.write(Data(String(format: "native %.2f top %.0f here %d ahead %d inherited %d requested %d\n", t, visible.minY,
-                                                               raster.drawnHere, raster.drawnAhead, raster.inherited, raster.requested).utf8))
-                }
-            }
         }
 
     private func dequeueRow(_ doc: NSView) -> NativeRowView {

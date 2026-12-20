@@ -1,11 +1,11 @@
 #if os(macOS)
 import AppKit
 
-// Views of NativeTranscript. A row is one layer-backed view that draws its
-// layout once when it is shown: shapes, labels and the glyphs TextKit laid out
-// off the main thread. Only what must be a view is one: scrolling parts (wide
-// code, tall output), spinners, and a text view put over a text where it is
-// clicked, for selection.
+// Views of NativeTranscript. A row is one view without a backing store of its
+// own: its layout (shapes, labels and the glyphs TextKit laid out off the main
+// thread) shows as tiles drawn off the main thread (NativeTranscriptRaster).
+// Only what must be a view is one: scrolling parts (wide code, tall output),
+// spinners, and a text view put over a text where it is clicked, for selection.
 
 /// Shows a layout's shapes and text as tiles drawn off the main thread (see
 /// NativeRaster); a click on text turns it into a text view.
@@ -492,6 +492,18 @@ final class NativeDocumentView: NSView {
 
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { false }
+
+    // Tiles are drawn for an appearance and a scale: new ones for the rows in view.
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        coordinator?.redraw()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        coordinator?.redraw()
+    }
+
     // Keys go to the composer.
     override var acceptsFirstResponder: Bool { false }
 
