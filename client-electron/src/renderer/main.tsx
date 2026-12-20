@@ -8,7 +8,7 @@ import { render } from 'preact';
 import { App } from './app/app.tsx';
 import { cacheSize, clearCache, list, net, servers, startServers } from './state/servers.ts';
 import { provideLocalCache } from './settings/local-cache.ts';
-import { jump, select, selection } from './state/navigation.ts';
+import { jump, newSession, select, selection } from './state/navigation.ts';
 import { initAppearance, lang, registerTextSizeActions } from './state/appearance.ts';
 import { initServerVisibility } from './state/server-visibility.ts';
 import { registerAction, runAction } from './state/actions.ts';
@@ -54,7 +54,7 @@ async function main() {
   if (!settings) void followShell();
   // For end-to-end tests and debugging from the devtools console (no secrets here).
   Object.assign(window, {
-    __binary: { list, servers, selection, select, runAction, registerAction, dispatched, kit: { prompt }, session: () => sessionView.current, transcript: () => sessionView.transcript, listView: () => sidebar.listView, sidebar: { ...sidebarCtl, menuFor, organizer: list.org, jump }, newSession: () => currentNewSession },
+    __binary: { list, servers, selection, select, runAction, registerAction, dispatched, kit: { prompt }, session: () => sessionView.current, transcript: () => sessionView.transcript, listView: () => sidebar.listView, sidebar: { ...sidebarCtl, menuFor, organizer: list.org, jump }, newSession: () => currentNewSession, startNewSession: newSession },
   });
 }
 

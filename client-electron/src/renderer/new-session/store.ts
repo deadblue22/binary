@@ -34,4 +34,4 @@ export function startProjects(opts: { sync: boolean }): Promise<void> {
 }
 
 // For end-to-end tests (no secrets here).
-if (typeof window !== 'undefined') Object.assign(window, { __binaryProjects: projects });
+if (typeof window !== 'undefined') Object.assign(window, { __binaryProjects: projects, __binaryNet: net });

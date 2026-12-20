@@ -133,6 +133,10 @@ try {
       await sb2.stop();
     }
   }
+  if (code === 0 && want('newsession')) {
+    // The new-session screen, projects, the directory browser and Agent settings (newsession.cjs).
+    code = await runApp('newsession.cjs', undefined, { E2E_WORK: join(sb.root, 'work'), E2E_USER_HOME: join(sb.root, 'home') });
+  }
 } finally {
   await sb.stop();
 }

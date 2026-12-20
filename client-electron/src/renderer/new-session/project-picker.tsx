@@ -56,8 +56,13 @@ export function ProjectPicker(p: ProjectPickerProps) {
   const all = useMemo(() => projects.projectsOn(p.server), [p.server, version]);
   const list = useMemo(() => listing(all, recent, (d) => projects.shownRecent(d, p.server), query), [all, recent, query, version]);
   const q = normalizeQuery(query);
-  // While searching, ↩ picks the first match.
-  useEffect(() => setCursor(q ? (list.items[0]?.id ?? null) : null), [q]);
+  // While searching, ↩ picks the first match (set with the query, not in an effect that could run after a key press).
+  const search = (text: string) => {
+    setQuery(text);
+    const nq = normalizeQuery(text);
+    if (nq === q) return;
+    setCursor(nq ? (listing(all, recent, (d) => projects.shownRecent(d, p.server), text).items[0]?.id ?? null) : null);
+  };
   const highlighted = cursor ? list.items.find((i) => i.id === cursor) : undefined;
 
   useLayoutEffect(() => {
@@ -145,7 +150,7 @@ export function ProjectPicker(p: ProjectPickerProps) {
     <div class="pk" onKeyDown={onKey}>
       <div class="pk-search">
         <Icon name="magnifyingglass" class="pk-glass" />
-        <TextField plain value={query} onValue={setQuery} placeholder={tr('Search projects and folders…')} data-autofocus
+        <TextField plain value={query} onValue={search} placeholder={tr('Search projects and folders…')} data-autofocus
           onEnter={(e) => {
             if (!highlighted) return;
             e.preventDefault();
