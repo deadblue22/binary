@@ -127,11 +127,14 @@ node test/e2e/sandbox.mjs --port 7399                   # prints BINARY_HOME=…
 BINARY_HOME=<printed> BINARY_ELECTRON_DIR=/tmp/be-client npm start
 ```
 
-The sandbox has its own home, port, `HOME` and `CLAUDE_CONFIG_DIR`. It holds
-1,500 generated sessions plus the fixture as a real transcript, and runs the
-server tests' fake Claude Code (`server/test/fake-claude.mjs`):
+The sandbox has its own home, port, `HOME`, `CLAUDE_CONFIG_DIR` and
+`CLAUDE_CODE_TMPDIR`. It holds 1,500 generated sessions plus the fixture as a
+real transcript, a session with a subagent (its transcript under
+`subagents/`) and a task notification whose output file exists, and runs
+the server tests' fake Claude Code (`server/test/fake-claude.mjs`):
 - prompts containing "permission" ask for approval;
-- prompts containing "slow" run long enough to be interrupted.
+- prompts containing "slow" run long enough to be interrupted;
+- prompts containing "background" start background tasks (a shell task and a watcher).
 
 Add `BINARY_ELECTRON_BACKGROUND=1` to open the window without taking focus.
 
@@ -142,11 +145,13 @@ npm run typecheck && npm test          # unit tests (node:test, TypeScript run d
 npm run check:wire                     # wire types against the server's
 npm run e2e                            # sandbox binaryd + the app (test/e2e/drive.cjs), offline and back (cache.cjs), the composer twice (composer.cjs: drafts survive), the app shell (shell.cjs),
                                        # the session list with a second sandbox on port+10 (sidebar.cjs, twice: folds kept across a restart),
-                                       # new sessions, projects, the directory browser and Agent settings (newsession.cjs, with 1,000 projects and 3,000 folders timed)
+                                       # new sessions, projects, the directory browser and Agent settings (newsession.cjs, with 1,000 projects and 3,000 folders timed),
+                                       # the inspector, subagents, task output and plan usage (inspector.cjs)
 E2E_PORT=7402 E2E_ONLY=shell node test/e2e/run.mjs                                 # the shell run alone, on another port
 BINARY_HOME=$(mktemp -d) BINARY_ELECTRON_DIR=$(mktemp -d) BINARY_ELECTRON_BACKGROUND=1 \
-  BINARY_ELECTRON_E2E=$PWD/test/e2e/sidebar-perf.cjs node_modules/.bin/electron .   # list under load: grouped, by project, status filter, changing search
+  BINARY_ELECTRON_E2E=$PWD/test/e2e/sidebar-perf.cjs node_modules/.bin/electron .   # list under load (usage footer shown): grouped, by project, status filter, changing search
 node ../bench/run.mjs --stack electron-app                                         # transcript benchmark
+BENCH_INSPECTOR=1 node ../bench/run.mjs --stack electron-app --out /tmp/b.json    # the same, with the real inspector column beside it (summary updated every second)
 ```
 
 ## What exists
@@ -234,6 +239,37 @@ node ../bench/run.mjs --stack electron-app                                      
   `state/navigation.ts`) and Session Info (the inspector setting) registered
   by the window; notifications (Needs approval, Finished, Error) and the
   pending badge.
+- Inspector, subagents, task output, usage (`renderer/inspector/`, PARITY WP-H):
+  - The column right of the detail (`inspector.tsx`): shown with the
+    inspector setting on, no draft and a session open; width 280 × min(scale,
+    1.1) until the divider is dragged (240–440, `localStorage` `inspectorWidth`);
+    cards Session, GitHub references (mount point), Process or held tasks,
+    Organize, Usage, Subtasks, Actions (folded at first; folds are not saved);
+    for a subagent: Subagent, GitHub references, Usage, Prompt. Every card reads
+    one summary signal through per-row computeds, so a summary update
+    re-renders only the rows whose value changed (`renders.ts` counts them).
+  - Organize goes through the sidebar's organizer and layout sync
+    (`sidebar/controller.ts` `setPinned`, `setArchived`, `setGroup`).
+  - A subagent's conversation (`subagent-controller.ts`, `subagent-view.tsx`):
+    the session view shows it when the selection names an agent (precedence:
+    draft, subagent, session, Welcome, empty), read-only in the same transcript
+    through `EntriesSource`, polled every 3 s while the parent is busy and 15 s
+    otherwise (`poll.ts`: nothing while the page is hidden), rows replaced only
+    when the count or last uuid changed; Refresh is the `refreshSubagent`
+    action; images use the parent session.
+  - Task output (`task-output.tsx`): `openTaskOutput({server, session, task, title})`;
+    every 2 s while the session lists the task, once more after it ends.
+    `Transcript.hooks.viewOutput` opens it (`install.ts`).
+  - Plan usage (`state/usage.ts`, `usage.tsx`, `usage-model.ts`): from `/info`,
+    the `usage` / `agentUsage` events and the network process's 300 s poll; the
+    sidebar footer (the `usageFooter` mount point) and the detail popover with
+    Refresh (`refreshUsage(server, true)`).
+  - Mount points and shared stores for other packages:
+    `inspector/slots.ts` `githubReferences.value = Card` (props `{server, session, agent?}`; renders null without references);
+    `state/subagents.ts` `subagentsOf(server, session)` (the list, running first then newest; undefined until loaded; subscribes the caller),
+    `openSubagent({server, session, agent})`, `loadSubagents(server, session)`;
+    `inspector/subagent-view.tsx` `shownSubagent` (the subagent shown, with its parent `session` for file links);
+    `state/open-session.ts` `openSession` (the open session's controller as a signal).
 - English and Chinese at run time through `tr()`, keyed by the same text as
   `client/Resources/zh-Hans.json` (copied into the build).
 
@@ -248,7 +284,7 @@ node ../bench/run.mjs --stack electron-app                                      
 | Transcript engine and rows | `renderer/transcript/` (`transcript.ts`, `items.ts`, `prep.ts`) | `prep.ts` layout constants, `ui/format.ts` |
 | Tool cards, Markdown, file preview | `renderer/transcript/tools/` (`registry.ts`), `transcript/markdown.ts` | `tool-info.ts`, `Transcript.hooks` |
 | Composer, controls, permissions | `renderer/composer/`, `styles/composer.css` | `state/session.ts` |
-| Inspector, subagents, tasks, usage | `renderer/inspector/` (new) | `transcript/` for subagent transcripts |
+| Inspector, subagents, tasks, usage | `renderer/inspector/`, `state/usage.ts`, `state/subagents.ts`, `styles/inspector.css` | `transcript/` for subagent transcripts, `state/subagents.ts` |
 | New session, projects, agents | `renderer/new-session/` (new) | `composer/`, `main/files.ts` |
 
 ## UI kit
@@ -282,7 +318,7 @@ private buttons, fields or icons; extend them here when something is missing.
 | Piece | Usage |
 |---|---|
 | `Button` | `<Button kind="primary\|secondary\|ghost" compact icon="plus" destructive help="tooltip">Save</Button>`; tactile in the Primary style; disabled at 0.45 |
-| `IconButton` | `<IconButton icon="xmark" help={tr('Close')} size={26} tint="var(--danger)" active />` |
+| `IconButton` | `<IconButton icon="xmark" help={tr('Close')} size={26} tint="var(--danger)" active />`; `busy` shows a mini spinner in place of the glyph |
 | `RoundButton` | the message box's send / stop: `<RoundButton icon="arrow.up" help={tr('Send')} />`, `kind="stop"` |
 | `TextField` | `<TextField value={v} onValue={setV} placeholder onEnter onEscape plain secure />`; 1.5 px focus stroke; placeholder hidden while an IME composes |
 | `SecureField`, `SearchField` | token field; search with glass, × clear and Esc to clear |
