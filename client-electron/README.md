@@ -98,9 +98,10 @@ main process (src/main)          network utility process (src/net)        render
     scheme, and cancels the frame's requests to http(s) and ws(s). A grant
     names one session and lives while the sheet is open. Text that isn't
     HTML (Markdown, CSV) shows as plain text; kinds Chromium only downloads
-    (a Word file is `application/octet-stream`) show "Couldn't open the
-    file". "Open in Default App" / "Show in Finder" for local servers take
-    the grant, not a path.
+    (a Word file is `application/octet-stream`) and PDF (Chromium's viewer
+    is a plugin, which a sandboxed frame never loads) show "Couldn't open
+    the file". "Open in Default App" / "Show in Finder" for servers on this
+    machine (by host, as the sidebar decides) take the grant, not a path.
   - Subagent links (`tools/subagents.ts`, rules in `tools/subagent-match.ts`):
     `subagentFor(list, input)` matches a Task / Agent call to the session's
     subagents (`state/subagents.ts` `subagentsOf`) by `agent_id`, the

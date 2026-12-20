@@ -954,8 +954,7 @@ Conventions:
 - `done` Agent icons: monochrome SVG templates in `client/Resources/BinaryAgents.xcassets`, tinted with `currentColor`.
 
 **i18n**
-- `partial` `tr("English \(x)")` produces the key `"English {0}"`, looked up in `client/Resources/zh-Hans.json` (653 flat entries).
-  - *Port:* tr() keys from zh-Hans.json, but ~30 port-only keys have no Chinese entry (File/Window/Help, Show Log in Finder, import-from-Binary strings, Ctrl variants, OK, ...)
+- `done` `tr("English \(x)")` produces the key `"English {0}"`, looked up in `client/Resources/zh-Hans.json` (653 flat entries).
 - `done` Fallback is English, per string.
 - `done` CJK spacing: when a value is inserted, a space is added between a wide character and an adjacent ASCII letter or digit.
 - `done` The language switches at runtime:
