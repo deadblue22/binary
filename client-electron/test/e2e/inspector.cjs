@@ -70,7 +70,9 @@ exports.run = async ({ win, evaluate }) => {
   // Native menus: answered with a scripted pick.
   let answer = () => null;
   ipcMain.removeHandler('ui:menu');
+  let lastMenu = null;
   ipcMain.handle('ui:menu', (_e, items) => {
+    lastMenu = items;
     const id = answer(items);
     answer = () => null;
     return id;
@@ -168,23 +170,33 @@ exports.run = async ({ win, evaluate }) => {
   await js(`B.select({ server: ${S(server)}, session: ${S(rows)} }); return true`);
   await until('rows session inspector', `return B.inspector.inspected.value?.id === ${S(rows)} && ${titles}.includes('Organize')`);
   const sw = (label) => `[...document.querySelectorAll('.inspector .itoggle')].find((e) => e.textContent.includes(${S(label)})).querySelector('input')`;
+  // Toggle each from whatever an earlier run left, and back; the server's layout follows.
+  const layout = async () => (await api('GET', '/layout')).layout;
+  const pinned0 = await js(`return ${sw('Pinned')}.checked`);
   await click(sw('Pinned'));
-  await serverUntil('pinned', async () => (await api('GET', '/layout')).layout.pinned.includes(rows));
-  // Archiving unpins (the organizer's rule): both switches follow.
+  await serverUntil('pin toggled', async () => (await layout()).pinned.includes(rows) === !pinned0);
+  if (pinned0) {
+    await click(sw('Pinned'));
+    await serverUntil('pinned again', async () => (await layout()).pinned.includes(rows));
+  }
+  // Pinned now. Archiving unpins (the organizer's rule): both switches follow.
   await click(sw('Archived'));
   await serverUntil('archived and unpinned', async () => {
-    const l = (await api('GET', '/layout')).layout;
+    const l = await layout();
     return l.archived.includes(rows) && !l.pinned.includes(rows);
   });
   await until('Pinned switch off', `return !${sw('Pinned')}.checked && ${sw('Archived')}.checked`);
   await click(sw('Archived'));
-  await serverUntil('unarchived', async () => !(await api('GET', '/layout')).layout.archived.includes(rows));
+  await serverUntil('unarchived', async () => !(await layout()).archived.includes(rows));
   pick('New Group…');
   await click(`document.querySelector('.inspector .igroup-btn')`);
   await until('group prompt', `return !!document.querySelector('.k-alert input')`);
   await js(`const i = document.querySelector('.k-alert input'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, 'Inspector Group'); i.dispatchEvent(new Event('input', { bubbles: true })); return true`);
   key('Return');
-  await serverUntil('tag on the server', async () => (await api('GET', `/sessions/${rows}`))?.tag === 'Inspector Group' || (await api('GET', `/sessions/${rows}`))?.session?.tag === 'Inspector Group');
+  await serverUntil('tag on the server', async () => (await api('GET', `/sessions/${rows}`))?.tag === 'Inspector Group').catch(async (err) => {
+    log('menu offered:', JSON.stringify(lastMenu), 'tag:', (await api('GET', `/sessions/${rows}`))?.tag, 'alert:', await js(`return document.querySelector('.k-alert')?.outerHTML?.slice(0, 300) ?? null`));
+    throw err;
+  });
   await until('group shown', `return document.querySelector('.inspector .igroup-btn')?.textContent.includes('Inspector Group')`);
   pick('Remove from Group');
   await click(`document.querySelector('.inspector .igroup-btn')`);

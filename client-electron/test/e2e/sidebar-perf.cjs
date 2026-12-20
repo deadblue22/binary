@@ -34,10 +34,18 @@ exports.run = async ({ win, evaluate }) => {
       tag: i % 10 === 0 ? 'Group ' + (i % 40) : undefined, parentId: i % 25 === 1 && i > 1 ? 's' + (i - 1) : i % 25 === 2 && i > 2 ? 's' + (i - 1) : undefined });
     list.setServers([{ id: 'P', name: 'Perf' }]);
     list.setOnline('P', true);
+    // The plan usage footer under the list, showing this server's weekly windows (two agents).
+    B.servers.value = [{ view: { id: 'P', name: 'Perf', url: 'http://127.0.0.1:1', local: true }, status: { kind: 'online' } }];
+    const at = new Date(now).toISOString();
+    B.inspector.feedUsage({ t: 'global', server: 'P', ev: { type: 'usage', usage: { available: true, at, plan: 'max', windows: [{ kind: 'five_hour', percent: 20 }, { kind: 'seven_day', percent: 85 }] } } });
+    B.inspector.feedUsage({ t: 'global', server: 'P', ev: { type: 'agentUsage', agent: 'codex', usage: { available: true, at, windows: [{ kind: 'seven_day', percent: 30 }] } } });
     // Spread over 2.5 days so all are in Recent.
     list.setSessions('P', Array.from({ length: N }, (_, i) => window.__mk(i, now - i * 140000, 'idle')));
     B.listView().request();
   })()`);
+  await sleep(300);
+  const footer = await evaluate(`[...document.querySelectorAll('.usage-footer .pw-label')].map((e) => e.textContent).join()`);
+  if (footer !== 'Week,Week') throw new Error('usage footer not shown: ' + footer);
   const results = {};
   for (const phase of phases) {
     const r = await evaluate(`new Promise((done) => {
