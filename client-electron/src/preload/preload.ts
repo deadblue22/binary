@@ -51,6 +51,11 @@ const bridge: Bridge = {
     listen('shell:flush', (id: number) => {
       void fn().finally(() => ipcRenderer.send('shell:flushed', id));
     }),
+  pickFiles: (extensions) => ipcRenderer.invoke('composer:pick', extensions),
+  readFiles: (paths) => ipcRenderer.invoke('composer:read', paths),
+  clipboardFilePaths: () => ipcRenderer.invoke('composer:clipboard-paths'),
+  decodeImage: (bytes) => ipcRenderer.invoke('composer:decode-image', bytes),
+  copyText: (text) => ipcRenderer.invoke('composer:copy', text),
 };
 
 contextBridge.exposeInMainWorld('binary', bridge);

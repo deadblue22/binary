@@ -16,6 +16,7 @@ import { AppearanceStore } from './appearance.ts';
 import { installUiIpc } from './ui.ts';
 import { configureSettings, openSettings, settingsWindow, type SettingsTab } from './settings-window.ts';
 import type { MainToNet, NetToMain, NetToRenderer } from '../shared/protocol.ts';
+import { installComposerIpc } from './composer.ts';
 import { acceptLanguage, tr } from '../shared/i18n.ts';
 import { ShortcutStore } from './shortcuts.ts';
 import { AppMenu } from './menu.ts';
@@ -279,6 +280,7 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle('shell:initial-selection', () => lastSelection);
   installUiIpc(files);
+  installComposerIpc();
   configureSettings({ dist: DIST, connect: connectRenderer, background });
   ipcMain.handle('settings:open', (_e, tab?: SettingsTab, addServer?: boolean) => {
     openSettings(tab, { addServer });
@@ -330,8 +332,8 @@ app.whenReady().then(async () => {
     w.webContents.once('did-finish-load', () => {
       const exit = (code: number) => {
         quitting = true;
-        // As a quit does: the cache is written back first.
-        void ask({ t: 'flush', id: nextRequest++ }, 3000).then(() => {
+        // As a quit does: the windows save their drafts and the cache is written back first.
+        void Promise.all(BrowserWindow.getAllWindows().map((x) => flushWindow(x))).then(() => ask({ t: 'flush', id: nextRequest++ }, 3000)).then(() => {
           net?.kill();
           app.exit(code);
         });

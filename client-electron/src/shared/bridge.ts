@@ -10,6 +10,14 @@ export type ActionSource = 'page' | 'forward' | 'key' | 'menu';
 
 export type ServerCheck = { ok: true; name?: string; id?: string; detail?: string } | { ok: false; error: string };
 
+/** A file read by the main process (the picker, a paste of Finder files). `bytes` is left out for files too large to send. */
+export interface FileBytes {
+  name: string;
+  path: string;
+  size: number;
+  bytes?: Uint8Array;
+}
+
 export type SettingsTab = 'appearance' | 'servers' | 'agents' | 'shortcuts';
 
 export interface Bridge {
@@ -51,6 +59,17 @@ export interface Bridge {
   messageBox(spec: MessageBoxSpec): Promise<MessageBoxResult>;
   /** Opens (or brings forward) the Settings window. */
   openSettings(tab?: SettingsTab, addServer?: boolean): Promise<void>;
+  // The message box (src/main/composer.ts).
+  /** The "+" picker (multiple files, these extensions); [] when cancelled. */
+  pickFiles(extensions: string[]): Promise<FileBytes[]>;
+  readFiles(paths: string[]): Promise<FileBytes[]>;
+  /** Paths of the files on the clipboard (copied in the Finder). */
+  clipboardFilePaths(): Promise<string[]>;
+  /** An image Chromium can't decode (HEIC, TIFF) as PNG through the system's decoders; null when that fails too. */
+  decodeImage(bytes: Uint8Array): Promise<Uint8Array | null>;
+  /** Puts text on the clipboard. */
+  copyText(text: string): Promise<void>;
+
   /** Settings window only: the main process asks it to show a tab. */
   onSettingsTab(fn: (tab: SettingsTab, addServer: boolean) => void): () => void;
 
