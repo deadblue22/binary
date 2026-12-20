@@ -202,6 +202,14 @@ export interface EntriesPage {
   gen: string;
 }
 
+/** An image or document (PDF, plain text, Word) sent with a message, as base64 (server ImageInput). */
+export interface WireImage {
+  mediaType: string;
+  data: string;
+  /** A document's file name. */
+  name?: string;
+}
+
 /** POST /sessions/{id}/messages: 202, with `queued` when the server holds it. */
 export interface SendResult {
   ok: boolean;

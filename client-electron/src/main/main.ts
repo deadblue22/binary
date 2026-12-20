@@ -8,7 +8,7 @@ import { extname, join, normalize } from 'node:path';
 import { binaryHome, settingsDir } from './paths.ts';
 import { ServerList } from './servers.ts';
 import { ClientFiles } from './files.ts';
-import type { MainToNet } from '../shared/protocol.ts';
+import type { MainToNet, NetToMain } from '../shared/protocol.ts';
 
 const DIST = join(__dirname, '..');
 const background = process.env.BINARY_ELECTRON_BACKGROUND === '1';
@@ -35,12 +35,64 @@ const MIME: Record<string, string> = {
   '.svg': 'image/svg+xml', '.png': 'image/png', '.map': 'application/json',
 };
 
+/** The UI language from appearance.json (the language setting writes it, then calls the network process's setLanguage). */
+function uiLanguage(): string {
+  const a = files.read('appearance.json') as { language?: string } | undefined;
+  return a?.language === 'zh' ? 'zh' : 'en';
+}
+
 function sendConfig(): void {
-  net?.postMessage({ t: 'config', servers: servers.servers, lang: 'en' } satisfies MainToNet);
+  net?.postMessage({ t: 'config', servers: servers.servers, lang: uiLanguage() } satisfies MainToNet);
+}
+
+// Requests to the network process that it answers over the parent port.
+let nextRequest = 1;
+const waiting = new Map<number, (m: NetToMain) => void>();
+
+function ask(msg: MainToNet & { id: number }, timeoutMs: number): Promise<NetToMain | null> {
+  return new Promise((resolve) => {
+    if (!net) return resolve(null);
+    const t = setTimeout(() => {
+      waiting.delete(msg.id);
+      resolve(null);
+    }, timeoutMs);
+    waiting.set(msg.id, (m) => {
+      clearTimeout(t);
+      resolve(m);
+    });
+    net.postMessage(msg);
+  });
+}
+
+/** app://app/image/<server>/<session>/<key>: an image from a user message, through the network process's cache. */
+async function serveImage(path: string): Promise<Response> {
+  const parts = path.split('/').map((p) => {
+    try {
+      return decodeURIComponent(p);
+    } catch {
+      return '';
+    }
+  });
+  if (parts.length !== 3 || parts.some((p) => !p)) return new Response('', { status: 400 });
+  const [server, session, key] = parts;
+  const r = await ask({ t: 'image', id: nextRequest++, server, session, key }, 60_000);
+  if (!r || r.t !== 'image') return new Response('', { status: 504 });
+  if (!r.ok) return new Response('', { status: r.status });
+  return new Response(r.data as Uint8Array<ArrayBuffer>, { headers: { 'content-type': r.type, 'cache-control': 'private, max-age=604800, immutable' } });
 }
 
 function startNet(): void {
-  net = utilityProcess.fork(join(DIST, 'net', 'net.cjs'), [], { serviceName: 'Binary Network', stdio: 'inherit' });
+  net = utilityProcess.fork(join(DIST, 'net', 'net.cjs'), [], {
+    serviceName: 'Binary Network',
+    stdio: 'inherit',
+    env: { ...process.env, BINARY_ELECTRON_CACHE: join(dir, 'cache') },
+  });
+  net.on('message', (m: NetToMain) => {
+    const fn = waiting.get(m.id);
+    if (!fn) return;
+    waiting.delete(m.id);
+    fn(m);
+  });
   net.on('exit', (code) => {
     if (app.isReady() && !quitting) {
       console.error(`network process exited (${code}); restarting`);
@@ -98,6 +150,7 @@ app.whenReady().then(async () => {
   if (background) app.setActivationPolicy?.('accessory');
   protocol.handle('app', (req) => {
     const url = new URL(req.url);
+    if (url.pathname.startsWith('/image/')) return serveImage(url.pathname.slice('/image/'.length));
     const file = normalize(join(DIST, decodeURIComponent(url.pathname)));
     if (!file.startsWith(DIST)) return new Response('', { status: 403 });
     try {
@@ -133,8 +186,11 @@ app.whenReady().then(async () => {
     w.webContents.once('did-finish-load', () => {
       const exit = (code: number) => {
         quitting = true;
-        net?.kill();
-        app.exit(code);
+        // As a quit does: the cache is written back first.
+        void ask({ t: 'flush', id: nextRequest++ }, 3000).then(() => {
+          net?.kill();
+          app.exit(code);
+        });
       };
       run({ win: w, evaluate: (js: string) => w.webContents.executeJavaScript(js), app }).then(
         () => exit(0),
@@ -170,9 +226,21 @@ async function testServer(url: string, token: string): Promise<{ ok: true; name:
   }
 }
 
-app.on('before-quit', () => {
+// Quitting writes back what the cache holds (transcripts waiting out their
+// pause, the session lists) before the network process ends.
+let flushed = false;
+app.on('before-quit', (e) => {
   quitting = true;
-  net?.kill();
+  if (flushed || !net) {
+    net?.kill();
+    return;
+  }
+  e.preventDefault();
+  void ask({ t: 'flush', id: nextRequest++ }, 3000).then(() => {
+    flushed = true;
+    net?.kill();
+    app.quit();
+  });
 });
 
 app.on('window-all-closed', () => app.quit());

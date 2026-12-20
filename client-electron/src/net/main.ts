@@ -1,10 +1,12 @@
 // Entry of the network utility process (Electron utilityProcess). The main
 // process sends the server list (with tokens) and, per renderer, one end of
 // a MessageChannel; everything else flows directly between that port and
-// NetCore, without passing through the main process.
+// NetCore, without passing through the main process. The main process also
+// asks here for images (its app://app/image/… protocol) and, at quit, for
+// the cache to be written out. The cache folder comes in BINARY_ELECTRON_CACHE.
 
 import { NetCore, type NetClient } from './core.ts';
-import type { MainToNet, NetToRenderer, RendererToNet } from '../shared/protocol.ts';
+import type { MainToNet, NetToMain, NetToRenderer, RendererToNet } from '../shared/protocol.ts';
 
 interface PortLike {
   on(event: 'message', fn: (e: { data: unknown }) => void): void;
@@ -15,10 +17,12 @@ interface PortLike {
 
 interface ParentPort {
   on(event: 'message', fn: (e: { data: unknown; ports: PortLike[] }) => void): void;
+  postMessage(msg: unknown): void;
 }
 
 const parentPort = (process as unknown as { parentPort: ParentPort }).parentPort;
-const core = new NetCore();
+const core = new NetCore(undefined, { cacheDir: process.env.BINARY_ELECTRON_CACHE || undefined });
+const reply = (m: NetToMain) => parentPort.postMessage(m);
 
 parentPort.on('message', (e) => {
   const msg = e.data as MainToNet;
@@ -30,6 +34,14 @@ parentPort.on('message', (e) => {
     port.on('message', (ev) => handle(ev.data as RendererToNet));
     port.on('close', () => core.detach(client));
     port.start();
+  } else if (msg.t === 'image') {
+    void core.image(msg.server, msg.session, msg.key).then(
+      (r) => reply(r.ok ? { t: 'image', id: msg.id, ok: true, data: r.data, type: r.type } : { t: 'image', id: msg.id, ok: false, status: r.status }),
+      () => reply({ t: 'image', id: msg.id, ok: false, status: 500 }),
+    );
+  } else if (msg.t === 'flush') {
+    core.flush();
+    reply({ t: 'flushed', id: msg.id });
   }
 });
 

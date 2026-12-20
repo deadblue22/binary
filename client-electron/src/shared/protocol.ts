@@ -7,7 +7,7 @@
 // transcript worker unparsed, so large histories are never parsed or
 // structured-cloned on the UI thread.
 
-import type { Decision, GlobalEvent, PartialBlock, PermissionRequest, SendResult, ServerInfo, Summary } from './wire.ts';
+import type { Decision, GlobalEvent, PartialBlock, PermissionRequest, SendResult, ServerInfo, Summary, WireImage } from './wire.ts';
 
 /** A configured server as renderers see it (no token). */
 export interface ServerView {
@@ -25,10 +25,21 @@ export interface ServerConfig extends ServerView {
 
 export type ConnStatus = { kind: 'connecting' } | { kind: 'online' } | { kind: 'offline'; message: string };
 
-/** A session stream event, with transcript entries kept as JSON text. */
+/**
+ * A session stream event, with transcript entries kept as JSON text. The
+ * network process tracks gen / lastSeq and applies the generation checks
+ * (src/net/transcript-state.ts), so what arrives here is what to show.
+ */
 export type StreamEvent =
+  /** The saved copy (memory, else disk), shown until the server answers. */
+  | { type: 'cached'; hasMore: boolean; entriesJson: string; count: number }
+  /** Replaces every row. */
   | { type: 'snapshot'; gen: string; hasMore: boolean; session: Summary; partial: PartialBlock | null; permissions: PermissionRequest[]; entriesJson: string; count: number }
-  | { type: 'delta'; gen: string; anchor: string; session: Summary; partial: PartialBlock | null; permissions: PermissionRequest[]; entriesJson: string; count: number }
+  /**
+   * The server's answer to a saved copy's anchors. `append`: the rows shown
+   * stay and these follow; `replace`: show these rows instead.
+   */
+  | { type: 'delta'; gen: string; anchor: string; mode: 'append' | 'replace'; hasMore: boolean; session: Summary; partial: PartialBlock | null; permissions: PermissionRequest[]; entriesJson: string; count: number }
   | { type: 'entries'; gen: string; entriesJson: string; count: number }
   | { type: 'partial'; partial: PartialBlock | null }
   | { type: 'session'; session: Summary }
@@ -36,8 +47,25 @@ export type StreamEvent =
   | { type: 'permissions'; permissions: PermissionRequest[] }
   | { type: 'permission_resolved'; id: string }
   | { type: 'notice'; level: string; text: string }
-  /** The stream connected (`connected: true`) or dropped and is retrying. */
-  | { type: 'link'; connected: boolean; error?: string; notFound?: boolean };
+  /**
+   * The stream connected (its first event arrived) or dropped and is
+   * retrying. `apiError`: the server answered (an HTTP error, or it closed the
+   * stream), as opposed to a failed link. `notFound`: 404, the stream ended.
+   */
+  | { type: 'link'; connected: boolean; error?: string; apiError?: boolean; notFound?: boolean };
+
+/** An older page of a session's transcript (NetCalls.olderPage). */
+export interface OlderPage {
+  hasMore: boolean;
+  entriesJson: string;
+  count: number;
+  gen?: string;
+  /** Of another generation than the rows shown: nothing to add. */
+  ignored?: true;
+}
+
+/** How a folder probe went (NetCalls.checkFolder). */
+export type FolderCheck = 'exists' | 'missing' | 'unknown';
 
 /** Network process -> renderer. */
 export type NetToRenderer =
@@ -55,11 +83,29 @@ export interface NetCalls {
   closeSession(sub: number): void;
   /** Entries before `before` (a seq), oldest first. */
   entriesPage(server: string, session: string, before: number, limit: number): { gen: string; hasMore: boolean; entriesJson: string; count: number };
-  send(server: string, session: string, text: string): SendResult;
+  /**
+   * The page before the oldest entry the stream `sub` has loaded (before=seq,
+   * or beforeUuid while those came from a saved copy of another generation).
+   */
+  olderPage(sub: number, limit: number): OlderPage;
+  /** POST /sessions/{id}/messages `{text, images?, steer}`. */
+  send(server: string, session: string, text: string, opts?: { images?: WireImage[]; steer?: boolean }): SendResult;
   interrupt(server: string, session: string): void;
   stop(server: string, session: string): void;
   respond(server: string, session: string, request: string, decision: Decision): void;
   reconnect(server: string): void;
+  /** POST /sessions/{id}/seen: the user has seen the session as it is now. Returns the server's summary. */
+  markSeen(server: string, session: string): Summary;
+  /** GET /fs/dirs?path=: whether the server says a session's folder is gone. */
+  checkFolder(server: string, path: string): FolderCheck;
+  /** GET /usage now (`refresh=1&probe=1` when forced); results arrive as `usage` / `agentUsage` global events. */
+  refreshUsage(server: string, force: boolean): void;
+  /** The UI language ('en' or 'zh') for Accept-Language; every connection and session stream reconnects with it. */
+  setLanguage(lang: string): void;
+  /** Bytes the local cache takes on disk (Settings). */
+  cacheSize(): number;
+  /** Drops the local cache, in memory and on disk (Settings: Clear Cache). */
+  clearCache(): void;
 }
 
 export type NetMethod = keyof NetCalls;
@@ -73,4 +119,19 @@ export type RendererToNet =
 export type MainToNet =
   | { t: 'config'; servers: ServerConfig[]; lang: string }
   /** A renderer's port arrives with this message. */
-  | { t: 'port' };
+  | { t: 'port' }
+  /** An image for the page (the app://app/image/… protocol): answered with an `image` reply. */
+  | { t: 'image'; id: number; server: string; session: string; key: string }
+  /** The app quits: write what the cache holds back, then answer `flushed`. */
+  | { t: 'flush'; id: number };
+
+/** Network process -> main. */
+export type NetToMain =
+  | { t: 'image'; id: number; ok: true; data: Uint8Array; type: string }
+  | { t: 'image'; id: number; ok: false; status: number }
+  | { t: 'flushed'; id: number };
+
+/** The page's URL for an image in a user message: served by the main process from the network process's image cache. */
+export function imageUrl(server: string, session: string, key: string): string {
+  return `app://app/image/${encodeURIComponent(server)}/${encodeURIComponent(session)}/${encodeURIComponent(key)}`;
+}

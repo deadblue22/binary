@@ -5,7 +5,7 @@
 
 import type { Summary as S, SubagentInfo as _Sub } from '../../server/src/manager.js';
 import type { Entry as E, Block as B } from '../../server/src/normalize.js';
-import type { PermissionRequest as P, PartialBlock as PB, Decision as D, BackgroundTask as BT } from '../../server/src/session.js';
+import type { PermissionRequest as P, PartialBlock as PB, Decision as D, BackgroundTask as BT, ImageInput as II } from '../../server/src/session.js';
 import type { Layout as L } from '../../server/src/store.js';
 import type { Text } from '../../server/src/i18n.js';
 import type * as W from '../src/shared/wire.ts';
@@ -37,5 +37,6 @@ ok<Fits<L, W.Layout>>();
 // Requests the client sends must be what the server reads.
 ok<[W.Decision] extends [D] ? true : false>();
 ok<[D] extends [W.Decision] ? true : false>();
+ok<Fits<II, W.WireImage>>();
 // PermissionRequest.suggestions are the SDK's PermissionUpdate objects, kept opaque here.
 ok<Fits<Omit<P, 'suggestions'>, Omit<W.PermissionRequest, 'suggestions'>>>();

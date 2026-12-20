@@ -1,13 +1,15 @@
 // The network process's state: one ServerConnection per configured server,
-// the session streams renderers have open, and the calls they make. It is
-// transport-agnostic (a client is anything with post/close), so tests drive
-// it directly and the utility process (net/main.ts) wires it to ports.
+// the session streams renderers have open, the local cache, and the calls
+// renderers make. It is transport-agnostic (a client is anything with
+// post), so tests drive it directly and the utility process (net/main.ts)
+// wires it to ports.
 
 import { ApiError } from './api.ts';
+import { LocalCache } from './cache.ts';
 import { ServerConnection } from './connection.ts';
 import { SessionStream } from './session-stream.ts';
-import type { ConnStatus, NetCalls, NetToRenderer, RendererToNet, ServerConfig, ServerView } from '../shared/protocol.ts';
-import type { Decision, EntriesPage, GlobalEvent, SendResult, ServerInfo, Summary } from '../shared/wire.ts';
+import type { ConnStatus, FolderCheck, NetCalls, NetToRenderer, RendererToNet, ServerConfig, ServerView } from '../shared/protocol.ts';
+import type { Decision, EntriesPage, GlobalEvent, SendResult, ServerInfo, Summary, WireImage } from '../shared/wire.ts';
 
 export interface NetClient {
   post(msg: NetToRenderer): void;
@@ -18,31 +20,46 @@ interface ClientState {
   subs: Set<number>;
 }
 
+interface ServerCache {
+  /** The session list: the server's, else the saved one until the server sends its own. */
+  sessions: Map<string, Summary> | undefined;
+  /** The list came from the server (not the saved copy). */
+  live: boolean;
+  /** The latest event of every other kind (agentUsage per agent). */
+  other: Map<string, GlobalEvent>;
+}
+
+export type ImageResult = { ok: true; data: Uint8Array; type: string } | { ok: false; status: number };
+
 export class NetCore {
   private servers: ServerConfig[] = [];
   private conns = new Map<string, ServerConnection>();
   private clients = new Set<ClientState>();
-  private streams = new Map<number, { stream: SessionStream; owner: ClientState }>();
+  private streams = new Map<number, { stream: SessionStream; owner: ClientState; server: string }>();
   private nextSub = 1;
   /** The latest global state per server, replayed to clients that connect later. */
-  private cache = new Map<string, { sessions: Map<string, Summary> | undefined; other: Map<string, GlobalEvent> }>();
+  private state = new Map<string, ServerCache>();
+  /** Images the server said it does not have (404), for the life of the process. */
+  private missingImages = new Set<string>();
   private lang = 'en';
+  readonly cache: LocalCache | undefined;
 
   private readonly fetchImpl?: typeof fetch;
 
-  constructor(fetchImpl?: typeof fetch) {
+  constructor(fetchImpl?: typeof fetch, opts: { cacheDir?: string; cache?: LocalCache } = {}) {
     this.fetchImpl = fetchImpl;
+    this.cache = opts.cache ?? (opts.cacheDir ? new LocalCache(opts.cacheDir) : undefined);
   }
 
-  configure(servers: ServerConfig[], lang = 'en'): void {
-    this.lang = lang;
+  configure(servers: ServerConfig[], lang = this.lang): void {
+    if (lang !== this.lang) this.setLanguage(lang);
     const keep = new Map(servers.map((s) => [s.id, s]));
     for (const [id, c] of this.conns) {
       const next = keep.get(id);
       if (!next || next.url !== c.config.url || next.token !== c.config.token) {
         c.stop();
         this.conns.delete(id);
-        this.cache.delete(id);
+        this.state.delete(id);
       }
     }
     this.servers = servers;
@@ -56,6 +73,7 @@ export class NetCore {
         event: (ev) => this.onGlobal(s.id, ev),
       }, this.lang, this.fetchImpl);
       this.conns.set(s.id, conn);
+      this.loadSavedList(s.id, conn);
       conn.start();
     }
     this.broadcast({ t: 'servers', servers: this.views() });
@@ -92,11 +110,52 @@ export class NetCore {
     }
   }
 
+  /** Writes every open transcript and every waiting write to disk now (the app quits). */
+  flush(): void {
+    for (const { stream } of this.streams.values()) stream.persist();
+    this.cache?.flushAll();
+  }
+
   shutdown(): void {
-    for (const { stream } of this.streams.values()) stream.stop();
+    this.flush();
+    for (const { stream } of this.streams.values()) stream.stop(false);
     this.streams.clear();
     for (const c of this.conns.values()) c.stop();
     this.conns.clear();
+    this.cache?.dispose();
+  }
+
+  setLanguage(lang: string): void {
+    this.lang = lang;
+    for (const c of this.conns.values()) {
+      c.setLanguage(lang);
+      c.reconnect();
+    }
+    // The server words activity and notices in the language a stream was opened with.
+    for (const { stream } of this.streams.values()) stream.restart();
+  }
+
+  /** An image from a user message: memory, then disk, then the server. A 404 is remembered for the life of the process. */
+  async image(server: string, session: string, key: string): Promise<ImageResult> {
+    const k = `${server}/${session}/${key}`;
+    const cached = await this.cache?.image(server, session, key);
+    if (cached) return { ok: true, data: cached, type: sniffImage(cached) };
+    if (this.missingImages.has(k)) return { ok: false, status: 404 };
+    let api;
+    try {
+      api = this.api(server);
+    } catch {
+      return { ok: false, status: 404 };
+    }
+    try {
+      const r = await api.bytes(`/sessions/${encodeURIComponent(session)}/images/${encodeURIComponent(key)}`);
+      this.cache?.storeImage(server, session, key, r.data);
+      return { ok: true, data: r.data, type: r.type };
+    } catch (err) {
+      const status = err instanceof ApiError ? err.status : 0;
+      if (status === 404) this.missingImages.add(k);
+      return { ok: false, status: status || 502 };
+    }
   }
 
   private broadcast(msg: NetToRenderer): void {
@@ -107,23 +166,64 @@ export class NetCore {
     this.broadcast({ t: 'status', server, status, info });
   }
 
+  private serverState(server: string): ServerCache {
+    let s = this.state.get(server);
+    if (!s) this.state.set(server, (s = { sessions: undefined, live: false, other: new Map() }));
+    return s;
+  }
+
+  /** The list as last seen, so the sidebar fills in before the server answers. */
+  private loadSavedList(server: string, conn: ServerConnection): void {
+    if (!this.cache) return;
+    void this.cache.sessions(server).then((list) => {
+      if (!list || this.conns.get(server) !== conn) return;
+      const st = this.serverState(server);
+      if (st.live) return;
+      const map = new Map(list.map((s) => [s.id, s]));
+      // Summaries a session stream brought meanwhile are newer.
+      for (const [id, s] of st.sessions ?? []) map.set(id, s);
+      st.sessions = map;
+      this.broadcast({ t: 'global', server, ev: { type: 'sessions', sessions: [...map.values()] } });
+    });
+  }
+
+  private saveList(server: string): void {
+    const st = this.state.get(server);
+    if (!st?.sessions || !this.cache) return;
+    const map = st.sessions;
+    this.cache.storeSessions(server, () => [...map.values()]);
+  }
+
   private onGlobal(server: string, ev: GlobalEvent): void {
     // Keep what a late renderer needs to start: the session list (updated
     // in place, by id) and the latest event of every other kind.
-    let cache = this.cache.get(server);
-    if (!cache) this.cache.set(server, (cache = { sessions: undefined, other: new Map() }));
-    if (ev.type === 'sessions') cache.sessions = new Map(ev.sessions.map((s) => [s.id, s]));
-    else if (ev.type === 'session') cache.sessions?.set(ev.session.id, ev.session);
-    else if (ev.type === 'removed') cache.sessions?.delete(ev.id);
-    else cache.other.set(ev.type, ev);
+    const st = this.serverState(server);
+    if (ev.type === 'sessions') {
+      st.sessions = new Map(ev.sessions.map((s) => [s.id, s]));
+      st.live = true;
+      this.saveList(server);
+    } else if (ev.type === 'session') {
+      (st.sessions ??= new Map()).set(ev.session.id, ev.session);
+      this.saveList(server);
+    } else if (ev.type === 'removed') {
+      st.sessions?.delete(ev.id);
+      this.saveList(server);
+    } else st.other.set(ev.type === 'agentUsage' ? `agentUsage:${ev.agent}` : ev.type, ev);
     this.broadcast({ t: 'global', server, ev });
   }
 
+  /** A summary from a session stream: the kept (and saved) list gets it too. */
+  private onStreamSummary(server: string, s: Summary): void {
+    if (!this.conns.has(server)) return;
+    (this.serverState(server).sessions ??= new Map()).set(s.id, s);
+    this.saveList(server);
+  }
+
   private replay(server: string): GlobalEvent[] {
-    const cache = this.cache.get(server);
-    if (!cache) return [];
-    const out: GlobalEvent[] = [...cache.other.values()];
-    if (cache.sessions) out.unshift({ type: 'sessions', sessions: [...cache.sessions.values()] });
+    const st = this.state.get(server);
+    if (!st) return [];
+    const out: GlobalEvent[] = [...st.other.values()];
+    if (st.sessions) out.unshift({ type: 'sessions', sessions: [...st.sessions.values()] });
     return out;
   }
 
@@ -148,18 +248,33 @@ export class NetCore {
       openSession: (server, session, tail) => {
         const api = this.api(server);
         const sub = this.nextSub++;
-        const stream = new SessionStream(api, session, tail, (ev) => st.client.post({ t: 'stream', sub, ev }));
-        this.streams.set(sub, { stream, owner: st });
+        const stream = new SessionStream(api, session, tail, (ev) => st.client.post({ t: 'stream', sub, ev }), {
+          cache: this.cache, server, onSummary: (s) => this.onStreamSummary(server, s),
+        });
+        this.streams.set(sub, { stream, owner: st, server });
         st.subs.add(sub);
+        // The in-memory copy is posted before the reply: the renderer keeps
+        // events that arrive before it knows the sub.
         stream.start();
         return sub;
       },
-      closeSession: (sub) => this.closeSub(sub),
+      closeSession: (sub) => {
+        if (st.subs.has(sub)) this.closeSub(sub);
+      },
+      olderPage: async (sub, limit) => {
+        const s = this.streams.get(sub);
+        if (!s || s.owner !== st) throw new ApiError('Session closed');
+        return s.stream.older(limit);
+      },
       entriesPage: async (server, session, before, limit) => {
         const page = await this.api(server).get<EntriesPage>(`/sessions/${sid(session)}/entries`, { before, limit });
         return { gen: page.gen, hasMore: page.hasMore, entriesJson: JSON.stringify(page.entries), count: page.entries.length };
       },
-      send: (server, session, text) => this.api(server).post<SendResult>(`/sessions/${sid(session)}/messages`, { text }),
+      send: (server, session, text, opts = {}) => {
+        const body: { text: string; images?: WireImage[]; steer: boolean } = { text, steer: !!opts.steer };
+        if (opts.images?.length) body.images = opts.images;
+        return this.api(server).post<SendResult>(`/sessions/${sid(session)}/messages`, body);
+      },
       interrupt: async (server, session) => {
         await this.api(server).post(`/sessions/${sid(session)}/interrupt`);
       },
@@ -171,6 +286,39 @@ export class NetCore {
       },
       reconnect: (server) => {
         this.conns.get(server)?.reconnect();
+      },
+      markSeen: async (server, session) => {
+        const s = await this.api(server).post<Summary>(`/sessions/${sid(session)}/seen`);
+        // Only the mark: the rest of this answer may be older than the stream's.
+        const map = this.state.get(server)?.sessions;
+        const cur = map?.get(session);
+        if (cur && cur.seenAt !== s.seenAt) {
+          map!.set(session, { ...cur, seenAt: s.seenAt });
+          this.saveList(server);
+        }
+        return s;
+      },
+      checkFolder: async (server, path): Promise<FolderCheck> => {
+        try {
+          await this.api(server).get('/fs/dirs', { path });
+          return 'exists';
+        } catch (err) {
+          // Only the server saying the folder is gone counts; a 404 for the
+          // endpoint itself (older or other servers) does not.
+          if (err instanceof ApiError && (err.status === 400 || err.status === 404)) {
+            const m = err.message;
+            if (m.includes('ENOENT') || /not exist|no such file/i.test(m)) return 'missing';
+          }
+          return 'unknown';
+        }
+      },
+      refreshUsage: async (server, force) => {
+        await this.conns.get(server)?.refreshUsage(force);
+      },
+      setLanguage: (lang) => this.setLanguage(lang),
+      cacheSize: async () => (this.cache ? this.cache.size() : 0),
+      clearCache: async () => {
+        await this.cache?.clear();
       },
     };
   }
@@ -188,4 +336,13 @@ export class NetCore {
         (err: unknown) => st.client.post({ t: 'reply', id: msg.id, ok: false, error: (err as Error).message ?? String(err), status: err instanceof ApiError ? err.status : undefined }),
       );
   }
+}
+
+/** The media type of image bytes from the disk cache (which keeps no headers). */
+export function sniffImage(b: Uint8Array): string {
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png';
+  if (b[0] === 0xff && b[1] === 0xd8) return 'image/jpeg';
+  if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46) return 'image/gif';
+  if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return 'image/webp';
+  return 'application/octet-stream';
 }
