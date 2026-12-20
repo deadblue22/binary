@@ -117,6 +117,9 @@ exports.run = async ({ win, evaluate, openSettings }) => {
   await js(`const ta = document.querySelector('.composer textarea'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(ta, 'be slow'); ta.dispatchEvent(new Event('input', { bubbles: true })); return true`);
   await sleep(100);
   await click(`document.querySelector('.composer .round.send')`);
+  // The interrupt must reach the agent after the turn started: one sent earlier can overtake the
+  // message in the agent's input and be forgotten when the turn begins (the step used to be flaky).
+  await until('the slow turn started', `return [...document.querySelectorAll('.transcript .row.user:not(.out)')].some((e) => e.textContent.includes('be slow'))`, 15000);
   await until('stop button', `return !!document.querySelector('.composer .round.stop')`, 10000);
   await click(`document.querySelector('.composer .round.stop')`);
   await until('interrupted', `return [...document.querySelectorAll('.transcript .row')].some((e) => /interrupted/i.test(e.textContent))`, 15000);
