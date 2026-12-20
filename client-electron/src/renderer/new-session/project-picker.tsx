@@ -221,7 +221,7 @@ function PickerRow(r: {
       <Icon name={r.icon} class="pk-icon" />
       <div class="pk-text">
         <div class="pk-title">{r.title}</div>
-        {r.subtitle && <div class="pk-sub">{r.subtitle}</div>}
+        {r.subtitle && <div class="pk-sub">{'\u200e' + r.subtitle + '\u200e'}</div>}
       </div>
       {r.checked && <Icon name="checkmark" class="pk-check" />}
       {r.onRemove && <IconButton icon="xmark" size={22} class="pk-hover" help={tr('Remove from Recent (⌘⌫)')} onClick={stop(r.onRemove)} />}

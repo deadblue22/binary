@@ -418,7 +418,7 @@ function Header({ m }: { m: NewSessionModel }) {
     <div class="ns-header">
       <IconTile icon={hasParent ? 'plus.bubble' : 'square.and.pencil'} tint="focus" size={46} />
       <div class="ns-title">{project?.name ?? (folder ? defaultName(folder) : tr('New Session'))}</div>
-      {folder && <div class="ns-path" title={folder}>{tildePath(folder, home)}</div>}
+      {folder && <div class="ns-path" title={folder}>{'\u200e' + tildePath(folder, home) + '\u200e'}</div>}
       {conn && (conn.info?.agents !== undefined || m.agent.value !== 'claude') && !hasParent && (
         <AgentPicker conn={conn} config={m.config.value} disabled={m.creating.value} onSelect={(k) => m.selectAgent(k)} onSettings={() => (m.agentSheet.value = conn.view.id)} />
       )}

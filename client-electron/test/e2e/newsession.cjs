@@ -44,6 +44,11 @@ exports.run = async ({ win, openSettings }) => {
     wc.insertText(text);
     await sleep(40);
   };
+  const shot = async (name) => {
+    if (!process.env.E2E_SHOTS) return;
+    fs.mkdirSync(process.env.E2E_SHOTS, { recursive: true });
+    fs.writeFileSync(path.join(process.env.E2E_SHOTS, 'new-session-' + name + '.png'), (await wc.capturePage()).toPNG());
+  };
   const work = process.env.E2E_WORK;
   const home = process.env.E2E_USER_HOME;
 
@@ -101,6 +106,7 @@ exports.run = async ({ win, openSettings }) => {
   await js(`document.querySelector('.pe-env-value').focus(); return true`);
   await type('42');
   await until('Save enabled', `return ![...document.querySelectorAll('.pe-foot .k-btn')].at(-1).disabled`);
+  await shot('editor');
   await click(`[...document.querySelectorAll('.pe-foot .k-btn')].at(-1)`);
   await until('saved', `return !document.querySelector('.pe') && P.projects.some((p) => p.name === 'alpha' && p.env[0]?.key === 'E2E_VAR' && p.env[0]?.value === '42') && m.project.value?.name === 'alpha'`);
   const pj = JSON.parse(fs.readFileSync(path.join(process.env.E2E_CLIENT_DIR, 'projects.json'), 'utf8'));
@@ -120,6 +126,7 @@ exports.run = async ({ win, openSettings }) => {
   await until('cursor', `return !!document.querySelector('.pk-row.on')`);
   key('s', [CMD]);
   await until('starred', `return P.favorites[0]?.name === 'alpha' && document.querySelector('.pk-header')?.textContent === 'Starred' && !!document.querySelector('.pk-key')`);
+  await shot('picker');
   key('Escape');
   await until('picker closed', `return !document.querySelector('.pk')`);
   // Another folder; then search moves the cursor to the first match and ↩ picks it.
@@ -151,6 +158,7 @@ exports.run = async ({ win, openSettings }) => {
   key('Return');
   const made = path.join(work, 'made-by-e2e');
   await until('new folder selected', `return document.querySelector('.db-row.on')?.textContent === 'made-by-e2e' && document.querySelector('.db-foot .k-primary').textContent === 'Choose'`);
+  await shot('browser');
   if (!fs.statSync(made).isDirectory()) throw new Error('folder not made');
   await click(`document.querySelector('.db-foot .k-primary')`);
   await until('chosen', `return !document.querySelector('.db') && m.folder.value === ${JSON.stringify(made)}`);
@@ -172,6 +180,7 @@ exports.run = async ({ win, openSettings }) => {
   await until('warning', `const b = document.querySelector('.ns-branch'); return b.style.color.includes('--warning') && b.title.startsWith('Switches the folder to dev')`);
   await js(`m.config.value = { ...m.config.value, worktree: true }; return true`);
   await until('worktree label', `return document.querySelector('.ns-branch .ctl-value').textContent === 'worktree · dev'`);
+  await shot('git');
   log('git folder: branch menu from /fs/git, dirty-folder warning, worktree label');
   await js(`m.config.value = { ...m.config.value, worktree: false, branch: undefined }; return true`);
 
@@ -213,6 +222,7 @@ exports.run = async ({ win, openSettings }) => {
   if (tail !== 'l2\nl3\nl4\nl5\nl6') throw new Error('log tail ' + JSON.stringify(tail));
   await S(`const s = B.servers.value[0]; const agents = s.info.agents.map((a) => a.id === 'claude' ? { ...a, upgrade: { supported: true, status: 'done', fromVersion: '1', toVersion: '2' } } : a);
     B.servers.value = [{ ...s, info: { ...s.info, agents } }, ...B.servers.value.slice(1)]; return true`);
+  if (process.env.E2E_SHOTS) fs.writeFileSync(path.join(process.env.E2E_SHOTS, 'new-session-agents.png'), (await sw.webContents.capturePage()).toPNG());
   await suntil('done', `return document.querySelector('.as-row[data-agent="claude"] .as-hint.ok')?.textContent === 'Updated to 2'`);
   // Project defaults edited here reach the main window's store (projects.json).
   await suntil('project defaults', `return !!document.querySelector('.as .ad')`);
