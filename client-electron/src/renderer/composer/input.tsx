@@ -89,7 +89,12 @@ export function MessageBox(p: MessageBoxProps) {
   }, [p.buffer]);
 
   useEffect(() => {
-    const t = setTimeout(() => field.current?.focus({ preventScroll: true }), p.focusDelay ?? FOCUS_DELAY);
+    // Not from another text field (⌘F's find field, opened right after the session).
+    const t = setTimeout(() => {
+      const a = document.activeElement;
+      if (a && a !== field.current && a.matches('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
+      field.current?.focus({ preventScroll: true });
+    }, p.focusDelay ?? FOCUS_DELAY);
     return () => clearTimeout(t);
   }, [p.focusKey]);
 

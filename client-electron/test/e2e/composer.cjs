@@ -149,6 +149,18 @@ exports.run = async ({ win, evaluate }) => {
   const imgs = await until('image in the sent row', `const r = B.transcript().items().reverse().find((x) => x.meta.k === 0 && x.meta.images); return r && r.meta.images.length`, 10000);
   log(`sent with an image and a document: outgoing preview passed, the server's row has ${imgs} image(s)`);
 
+  // ⌘F right after a session opens: the message box's delayed focus leaves the find field alone.
+  await js(`B.select({ server: B.servers.value[0].view.id, session: ${JSON.stringify(long)} }); return true`);
+  await until('long session open', `return ctl?.id === ${JSON.stringify(long)} && !!document.querySelector('.composer textarea')`);
+  await js(`B.runAction('find'); return true`);
+  await until('find field focused', `return !!document.activeElement?.closest?.('.find-field')`, 2000);
+  await sleep(500);
+  if (!(await js(`return !!document.activeElement?.closest?.('.find-field')`))) throw new Error('the message box took the focus from the find field: ' +  (await js(`const a = document.activeElement; return a ? a.tagName + '.' + a.className : 'none'`)));
+  key('Escape');
+  await until('find closed', `return !B.pane().find.isOpen`, 2000);
+  await open(image);
+  log('find opened right after a session: its field keeps the keyboard');
+
   // 5. Stop: the interrupt action (the shortcut's) while a slow turn runs.
   await type('please be slow');
   key('Return');
