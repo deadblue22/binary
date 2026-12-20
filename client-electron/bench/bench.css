@@ -1,0 +1,7 @@
+/* The benchmark page: the transcript fills the window; SPEC caps the column at 820 pt. */
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--background); font-family: var(--font); color: var(--text); -webkit-font-smoothing: antialiased; }
+#scroller { position: fixed; inset: 0; --column-max: 820px; --gutter: 24px; }
+/* Harness only (--keepalive): a 1 px compositor-thread animation so every vsync
+   has damage; Chromium otherwise skips every other main frame while idle. */
+.keepalive { position: fixed; left: 0; bottom: 0; width: 1px; height: 1px; background: var(--background); pointer-events: none; will-change: opacity; animation: keepalive 1s linear infinite; }
+@keyframes keepalive { from { opacity: 0.98; } to { opacity: 1; } }

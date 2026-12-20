@@ -1,0 +1,5 @@
+{
+  "stack": "electron-app",
+  "build": "cd client-electron && npm ci && npm run build",
+  "run": "client-electron/node_modules/.bin/electron client-electron/dist/bench/main.cjs --scenario {scenario} --fixture {fixture} --out {out}"
+}
