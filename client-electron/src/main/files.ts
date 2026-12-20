@@ -17,6 +17,9 @@ export const CLIENT_FILES: Record<string, boolean> = {
   'new-session.json': false,
 };
 
+/** Files the main process owns and writes itself (appearance.ts, shortcuts.ts): renderers change them through their own IPC calls, never `files:write`. */
+export const MAIN_OWNED_FILES: ReadonlySet<string> = new Set(['appearance.json', 'shortcuts.json']);
+
 export function writeAtomic(path: string, data: string, mode = 0o644): void {
   const tmp = `${path}.tmp-${process.pid}`;
   writeFileSync(tmp, data, { mode });

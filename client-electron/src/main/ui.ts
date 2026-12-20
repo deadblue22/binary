@@ -5,7 +5,7 @@
 
 import { BrowserWindow, dialog, ipcMain, Menu, shell, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
 import { toTemplate, type MenuItemSpec, type MessageBoxResult, type MessageBoxSpec } from '../shared/menu.ts';
-import type { ClientFiles } from './files.ts';
+import { MAIN_OWNED_FILES, type ClientFiles } from './files.ts';
 
 const owner = (e: IpcMainInvokeEvent) => BrowserWindow.fromWebContents(e.sender) ?? undefined;
 
@@ -65,11 +65,17 @@ export function installUiIpc(files: ClientFiles): void {
 
   // Client files: a write or a merge of top-level keys, then every other window hears of it.
   ipcMain.handle('files:read', (_e, name: string) => files.read(name));
+  // appearance.json and shortcuts.json have one writer, the main process, whose copy would overwrite a renderer's write.
+  const writable = (name: string) => {
+    if (MAIN_OWNED_FILES.has(name)) throw new Error(`written by the main process only: ${name}`);
+  };
   ipcMain.handle('files:write', (e, name: string, value: unknown) => {
+    writable(name);
     files.write(name, value);
     broadcastFile(name, value, e.sender);
   });
   ipcMain.handle('files:patch', (e, name: string, patch: Record<string, unknown>) => {
+    writable(name);
     const cur = files.read(name);
     const next = { ...(cur && typeof cur === 'object' && !Array.isArray(cur) ? (cur as Record<string, unknown>) : {}), ...patch };
     for (const [k, v] of Object.entries(patch)) if (v === undefined) delete next[k];
