@@ -210,6 +210,14 @@ struct NativeTranscript: NSViewRepresentable {
             while tail < min(old.count, list.count) - head, old[old.count - 1 - tail].row == list[list.count - 1 - tail] { tail += 1 }
             let same = head == old.count && head == list.count
             if same && !invalidate && !tools { return }
+            // Rows near the visible area, as placed now: a streaming row is laid out right away only there.
+            var near = Set<String>()
+            if let scroll, !old.isEmpty {
+                let visible = scroll.contentView.bounds
+                for i in rows(from: visible.minY - overscan, to: visible.maxY + overscan) { near.insert(old[i].row.id) }
+            }
+            let follow = following
+            var stream: (row: TableRow, previous: NativeRowLayout)?
 
             keepingPlace {
                 var next: [Slot] = []
@@ -228,8 +236,17 @@ struct NativeTranscript: NSViewRepresentable {
                         s.content = before.content
                     } else if let line = s.line {
                         s.content = style.height(line)
-                    } else if case .partial = row {
-                        // Streaming: lay out now, reusing what the last chunk laid out.
+                    } else if case .partial = row, let before, let last = before.layout, last.input.generation == generation,
+                              !hasLiveText(row.id) {
+                        // Streaming: laid out off the main thread from what the last chunk laid out; the row
+                        // shows that until then (see streamLater).
+                        s.layout = last
+                        s.content = before.content
+                        stream = (row, last)
+                    } else if case .partial = row, follow || near.contains(row.id) || before == nil {
+                        // Streaming with a text view over the message (it uses the texts on the main
+                        // thread), or new: lay out now, reusing what the last chunk laid out. Out of
+                        // view, the layout workers do it (below), and the row keeps its height until then.
                         let layout = NativeLayout.make(input(s), style: style,
                                                        previous: before?.layout?.input.generation == generation ? before?.layout : nil)
                         s.layout = layout
@@ -266,8 +283,79 @@ struct NativeTranscript: NSViewRepresentable {
                 worker.cancel()
                 queued.removeAll()
             }
+            if let stream, !invalidate { streamLater(stream.row, previous: stream.previous) }
             schedule()
             tile()
+        }
+
+        // MARK: Streaming off the main thread
+
+        private let streamQueue = DispatchQueue(label: "binary.native-transcript.stream", qos: .userInitiated)
+        /// Held while a streaming layout is made: it changes the texts of the layout on screen.
+        private let streamGroup = DispatchGroup()
+        private var streamBusy = false
+        /// The newest streaming row, waiting for the layout in progress.
+        private var streamNext: (row: TableRow, previous: NativeRowLayout)?
+
+        private func hasLiveText(_ id: String) -> Bool {
+            (shown[id]?.view as? NativeRowView)?.hasLiveText ?? false
+        }
+
+        /// Lays a streaming row out on a background thread, growing the last layout's
+        /// texts in place; one at a time, the newest row next.
+        private func streamLater(_ row: TableRow, previous: NativeRowLayout) {
+            if streamBusy {
+                streamNext = (row, streamNext?.previous ?? previous)
+                return
+            }
+            guard let style else { return }
+            streamBusy = true
+            let input = NativeRowInput(row: row, open: false, busy: busy, cwd: cwd, width: inner, generation: generation)
+            streamGroup.enter()
+            streamQueue.async { [weak self, streamGroup] in
+                let layout = NativeLayout.make(input, style: style, previous: previous)
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.streamDone(layout) } }
+                streamGroup.leave()
+            }
+        }
+
+        private func streamDone(_ layout: NativeRowLayout) {
+            streamBusy = false
+            let next = streamNext
+            streamNext = nil
+            let id = layout.input.row.id
+            guard layout.input.generation == generation, let i = index[id], i < slots.count, slots[i].row.id == id,
+                  case .partial = slots[i].row else { return }
+            keepingPlace {
+                slots[i].layout = layout
+                slots[i].content = layout.height
+                slots[i].version = nextVersion()
+                recomputeOffsets(from: i)
+                resizeDocument()
+            }
+            tile()
+            if let next, slots[i].row == next.row, next.row != layout.input.row {
+                if hasLiveText(id) {
+                    // A text view came over the message meanwhile: on the main thread from now on.
+                    guard let style else { return }
+                    keepingPlace {
+                        let l = NativeLayout.make(input(slots[i]), style: style, previous: layout)
+                        slots[i].layout = l
+                        slots[i].content = l.height
+                        slots[i].version = nextVersion()
+                        recomputeOffsets(from: i)
+                        resizeDocument()
+                    }
+                    tile()
+                } else {
+                    streamLater(next.row, previous: layout)
+                }
+            }
+        }
+
+        /// Before a text view takes a text of a row: waits for a streaming layout changing it.
+        fileprivate func waitForStreaming() {
+            streamGroup.wait()
         }
 
         /// Space above and below each row, as the table transcript has it.
@@ -430,6 +518,7 @@ struct NativeTranscript: NSViewRepresentable {
                     v.rowID = id
                     v.show(layout, origin: CGPoint(x: (width - inner) / 2, y: s.top), linkRouter: links)
                     v.onHit = { [weak self] action in self?.perform(action, row: id) }
+                    v.beforeLive = { [weak self] in self?.waitForStreaming() }
                 }
                 let y = offsets[i]
                 v.refreshTiles(want: CGRect(x: 0, y: wantTop - y, width: width, height: wantBottom - wantTop),
@@ -443,7 +532,7 @@ struct NativeTranscript: NSViewRepresentable {
                 let want = CGRect(x: -NativeTileGrid.pad, y: wantTop - top, width: inner + 2 * NativeTileGrid.pad, height: wantBottom - wantTop)
                 let place = CGPoint(x: (width - inner) / 2, y: top)
                 raster.prefetch(source: layout.serial, NativePicture(ops: layout.ops, texts: layout.texts),
-                                size: NativeRowView.size(layout), at: place, want: want)
+                                size: NativeRowView.size(layout), at: place, strip: NativeRowView.strip(layout), want: want)
                 for sc in layout.scrollers {
                     let part = CGRect(origin: .zero, size: sc.frame.size)
                     guard want.intersects(sc.frame) else { continue }
@@ -456,8 +545,8 @@ struct NativeTranscript: NSViewRepresentable {
                 let t = CACurrentMediaTime()
                 if t - debugAt > 0.25 {
                     debugAt = t
-                    FileHandle.standardError.write(Data(String(format: "native %.2f top %.0f here %d ahead %d\n", t, visible.minY,
-                                                               raster.drawnHere, raster.drawnAhead).utf8))
+                    FileHandle.standardError.write(Data(String(format: "native %.2f top %.0f here %d ahead %d inherited %d requested %d\n", t, visible.minY,
+                                                               raster.drawnHere, raster.drawnAhead, raster.inherited, raster.requested).utf8))
                 }
             }
         }
@@ -490,7 +579,6 @@ struct NativeTranscript: NSViewRepresentable {
             let center = row(at: scroll.contentView.bounds.midY)
             var jobs: [(distance: Int, id: String, input: NativeRowInput)] = []
             for (i, s) in slots.enumerated() where s.layout == nil && queued[s.row.id] != generation {
-                if case .partial = s.row { continue }
                 jobs.append((abs(i - center), s.row.id, input(s)))
                 queued[s.row.id] = generation
             }

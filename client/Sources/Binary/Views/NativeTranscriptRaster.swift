@@ -73,7 +73,7 @@ enum NativePainter {
                 guard r.intersects(dirty) else { return }
                 s.draw(with: r, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
             case .text(let i):
-                guard !p.skip.contains(i), p.texts[i].frame.intersects(dirty) else { return }
+                guard !p.skip.contains(i) else { return }
                 if !p.texts[i].draw(dirty) { complete = false }
             case .clip(let r, let radius):
                 ctx.saveGraphicsState()
@@ -137,7 +137,8 @@ enum NativePainter {
         }
         NSGraphicsContext.restoreGraphicsState()
         ctx.flush()
-        if let space = look.spaceData { IOSurfaceSetValue(surface, kIOSurfaceColorSpace, space) }
+        // Not tagged with the color space: Core Animation reads a surface's attachments on every commit
+        // that hands it over, and the window's space, which the tile is drawn in, is what it shows anyway.
         return (surface, complete)
     }
 }
@@ -148,7 +149,6 @@ struct NativeLook: @unchecked Sendable {
     var appearance: NSAppearance
     var scale: CGFloat
     var space: CGColorSpace
-    var spaceData: CFPropertyList?
 }
 
 /// Cuts a content of some size into tiles: whole-width strips (two columns
@@ -157,7 +157,9 @@ struct NativeLook: @unchecked Sendable {
 /// origin is past it, so the content is drawn where a view would draw it.
 struct NativeTileGrid {
     static let pad: CGFloat = 2
-    static let strip: CGFloat = 512
+    /// The height of a strip, unless asked for another.
+    static let tall: CGFloat = 512
+    let strip: CGFloat
     let size: CGSize
     let phase: CGPoint
     /// Room before the content: the pad and the phase.
@@ -166,14 +168,15 @@ struct NativeTileGrid {
     let columns: Int
     let rows: Int
 
-    init(_ size: CGSize, phase: CGPoint = .zero) {
+    init(_ size: CGSize, phase: CGPoint = .zero, strip: CGFloat = tall) {
         self.size = CGSize(width: ceil(size.width), height: ceil(size.height))
+        self.strip = strip
         self.phase = phase
         lead = CGPoint(x: Self.pad + phase.x, y: Self.pad + phase.y)
         let w = self.size.width + lead.x + Self.pad
         tileWidth = w <= 2048 ? w : 1024
         columns = max(1, Int(ceil(w / tileWidth)))
-        rows = max(1, Int(ceil((self.size.height + lead.y + Self.pad) / Self.strip)))
+        rows = max(1, Int(ceil((self.size.height + lead.y + Self.pad) / strip)))
     }
 
     /// How far a point is past the pixel grid, in points.
@@ -195,8 +198,8 @@ struct NativeTileGrid {
 
     func rect(_ i: Int) -> CGRect {
         let c = i % columns, r = i / columns
-        let x = -lead.x + CGFloat(c) * tileWidth, y = -lead.y + CGFloat(r) * Self.strip
-        return CGRect(x: x, y: y, width: min(tileWidth, size.width + Self.pad - x), height: min(Self.strip, size.height + Self.pad - y))
+        let x = -lead.x + CGFloat(c) * tileWidth, y = -lead.y + CGFloat(r) * strip
+        return CGRect(x: x, y: y, width: min(tileWidth, size.width + Self.pad - x), height: min(strip, size.height + Self.pad - y))
     }
 
     /// The tiles that meet `r` (content coordinates).
@@ -206,7 +209,7 @@ struct NativeTileGrid {
         let a = r.intersection(all)
         guard !a.isNull, !a.isEmpty else { return [] }
         let c0 = max(0, Int((a.minX + lead.x) / tileWidth)), c1 = min(columns - 1, Int((a.maxX + lead.x - 0.001) / tileWidth))
-        let r0 = max(0, Int((a.minY + lead.y) / Self.strip)), r1 = min(rows - 1, Int((a.maxY + lead.y - 0.001) / Self.strip))
+        let r0 = max(0, Int((a.minY + lead.y) / strip)), r1 = min(rows - 1, Int((a.maxY + lead.y - 0.001) / strip))
         guard c0 <= c1, r0 <= r1 else { return [] }
         var out: [Int] = []
         for r in r0...r1 { for c in c0...c1 { out.append(r * columns + c) } }
@@ -258,12 +261,14 @@ final class NativeRaster {
     /// Counted for the bench: tiles drawn on the main thread, and off it.
     private(set) var drawnHere = 0
     private(set) var drawnAhead = 0
+    private(set) var inherited = 0
+    private(set) var requested = 0
 
     private struct Weak { weak var client: NativeTileClient? }
 
     init() {
         let space = CGColorSpace(name: CGColorSpace.sRGB)!
-        look = NativeLook(id: 0, appearance: NSAppearance(named: .aqua)!, scale: 2, space: space, spaceData: space.copyPropertyList())
+        look = NativeLook(id: 0, appearance: NSAppearance(named: .aqua)!, scale: 2, space: space)
         queue.deliver = { [weak self] results in self?.receive(results) }
     }
 
@@ -276,7 +281,7 @@ final class NativeRaster {
         let space = view.window?.colorSpace?.cgColorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
         guard look.id == 0 || appearance.name != look.appearance.name || scale != look.scale || space != look.space else { return false }
         looks += 1
-        look = NativeLook(id: looks, appearance: appearance, scale: scale, space: space, spaceData: space.copyPropertyList())
+        look = NativeLook(id: looks, appearance: appearance, scale: scale, space: space)
         cache.removeAll()
         bytes = 0
         return true
@@ -309,12 +314,14 @@ final class NativeRaster {
             return
         }
         inflight.insert(key)
+        requested += 1
         queue.submit(NativeRasterQueue.Job(key: key, picture: picture, rect: rect, look: look))
     }
 
     /// The tiles of a picture that meet `want` (content coordinates), drawn ahead if they aren't.
-    func prefetch(source: Int, _ picture: NativePicture, size: CGSize, at place: CGPoint, want: CGRect) {
-        let grid = NativeTileGrid(size, phase: NativeTileGrid.phase(place, scale: look.scale))
+    func prefetch(source: Int, _ picture: NativePicture, size: CGSize, at place: CGPoint, strip: CGFloat = NativeTileGrid.tall,
+                  want: CGRect) {
+        let grid = NativeTileGrid(size, phase: NativeTileGrid.phase(place, scale: look.scale), strip: strip)
         let phase = grid.phaseKey(scale: look.scale)
         for i in grid.tiles(in: want) {
             let key = NativeTileKey(source: source, tile: i, hover: false, live: 0, look: look.id, phase: phase)
@@ -330,6 +337,7 @@ final class NativeRaster {
                 let from = NativeTileKey(source: old, tile: i, hover: hover, live: 0, look: look.id, phase: phase)
                 if let e = cache[from] {
                     cache[NativeTileKey(source: new, tile: i, hover: hover, live: 0, look: look.id, phase: phase)] = e
+                    inherited += 1
                     bytes += e.bytes
                 }
             }

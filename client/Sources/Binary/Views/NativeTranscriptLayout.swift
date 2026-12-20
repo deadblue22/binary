@@ -145,8 +145,13 @@ final class NativeTextBox: @unchecked Sendable {
     let storage: NSTextStorage
     let layoutManager: NSLayoutManager
     let container: NSTextContainer
-    /// Where the text sits in its view's content.
-    var frame: CGRect = .zero
+    /// Where the text sits in its view's content. A streaming message's layout
+    /// moves and grows the texts of the one on screen from another thread.
+    var frame: CGRect {
+        get { lock.lock(); defer { lock.unlock() }; return _frame }
+        set { lock.lock(); _frame = newValue; lock.unlock() }
+    }
+    private var _frame: CGRect = .zero
     let linkColor: NSColor?
     /// Held while the text stack is used after the layout is made: drawn
     /// (on any thread), changed, or handed to a text view.
@@ -171,7 +176,7 @@ final class NativeTextBox: @unchecked Sendable {
         }
         layoutManager.addTextContainer(container)
         self.linkColor = linkColor
-        frame.size = measure(width)
+        _frame.size = measure(width)
     }
 
     private func measure(_ width: CGFloat?) -> CGSize {
@@ -243,17 +248,17 @@ final class NativeTextBox: @unchecked Sendable {
                 }
             }
         }
-        if start == old.length, start == new.length { return frame.height }
+        if start == old.length, start == new.length { return _frame.height }
         let firstGlyph = start < old.length ? layoutManager.glyphIndexForCharacter(at: start) : nil
-        let y0 = firstGlyph.map { layoutManager.lineFragmentRect(forGlyphAt: $0, effectiveRange: nil).minY } ?? frame.height
+        let y0 = firstGlyph.map { layoutManager.lineFragmentRect(forGlyphAt: $0, effectiveRange: nil).minY } ?? _frame.height
         serial = NativeSerial.next()
         storage.beginEditing()
         storage.replaceCharacters(in: NSRange(location: start, length: old.length - start),
                                   with: text.attributedSubstring(from: NSRange(location: start, length: new.length - start)))
         storage.endEditing()
-        let width = frame.width
-        frame.size = measure(container.size.width >= 1_000_000 ? nil : width)
-        return min(y0, frame.height)
+        let width = _frame.width
+        _frame.size = measure(container.size.width >= 1_000_000 ? nil : width)
+        return min(y0, _frame.height)
     }
 
     /// Attributes compared by value; colors by identity, since equal dynamic colors are separate objects.
@@ -277,8 +282,9 @@ final class NativeTextBox: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard !live else { return false }
+        let frame = _frame
         let local = dirty.offsetBy(dx: -frame.minX, dy: -frame.minY)
-        guard local.maxY > 0, local.minY < frame.height + 4 else { return true }
+        guard local.maxX > 0, local.minX < frame.width + 4, local.maxY > 0, local.minY < frame.height + 4 else { return true }
         let glyphs = layoutManager.glyphRange(forBoundingRect: local, in: container)
         guard glyphs.length > 0 else { return true }
         layoutManager.drawBackground(forGlyphRange: glyphs, at: frame.origin)
@@ -335,7 +341,22 @@ final class NativeMarkdownParts: @unchecked Sendable {
         case code(lang: String, NativeTextBox)
         case other(MDBlock)
     }
+    /// Where a part's drawing is in the layout's arrays, and its top.
+    struct Span {
+        var top: CGFloat
+        var height: CGFloat
+        var ops: Range<Int>
+        var texts: Range<Int>
+        var scrollers: Range<Int>
+        var hits: Range<Int>
+    }
     var parts: [Part] = []
+    var spans: [Span] = []
+    /// The layout's drawing, for the next version to take unchanged blocks from.
+    var ops: [NativeOp] = []
+    var texts: [NativeTextBox] = []
+    var scrollers: [NativeScroller] = []
+    var hits: [NativeHit] = []
 }
 
 /// Numbers that name contents, unique in the process.
@@ -454,6 +475,12 @@ enum NativeLayout {
         out.toggle = b.toggle
         out.hovers = b.hovers
         out.markdown = parts
+        if let parts {
+            parts.ops = b.ops
+            parts.texts = b.texts
+            parts.scrollers = b.scrollers
+            parts.hits = b.hits
+        }
         out.dirtyFrom = b.dirtyFrom
         return out
     }
@@ -818,6 +845,11 @@ struct NativeBuilder {
         for (i, group) in groups.enumerated() {
             if i > 0 { cy += spacing }
             let top = cy
+            let marks = (ops.count, texts.count, scrollers.count, hits.count)
+            defer {
+                parts.spans.append(NativeMarkdownParts.Span(top: top, height: cy - top, ops: marks.0..<ops.count, texts: marks.1..<texts.count,
+                                                            scrollers: marks.2..<scrollers.count, hits: marks.3..<hits.count))
+            }
             let previous = i < old.count ? old[i] : nil
             var changed = true
             if MarkdownAttributed.isFlow(group[0]) {
@@ -825,9 +857,11 @@ struct NativeBuilder {
                 if case .flow(let blocks, let b)? = previous {
                     box = b
                     if blocks != group {
+                        // Changed from its first changed line down, not from its top.
                         let y = box.update(linked(MarkdownAttributed.build(group, theme: theme, role: role)))
                         dirty = min(dirty ?? .infinity, top + y)
-                    } else { changed = false }
+                    }
+                    changed = false
                 } else {
                     box = NativeTextBox(linked(MarkdownAttributed.build(group, theme: theme, role: role)), width: width,
                                         linkColor: style.link)
@@ -840,7 +874,7 @@ struct NativeBuilder {
                 if case .code(let oldLang, let b)? = previous, oldLang == lang {
                     let y = b.update(codeText(code))
                     if y < b.frame.height || b.storage.length != (code as NSString).length { dirty = min(dirty ?? .infinity, top + 29 + 11 + y) }
-                    else { changed = false }
+                    changed = false
                     box = b
                 }
                 let b = box ?? NativeTextBox(codeText(code), width: nil)
@@ -849,7 +883,20 @@ struct NativeBuilder {
             } else {
                 if case .other(let b)? = previous, b == group[0] { changed = false }
                 parts.parts.append(.other(group[0]))
-                cy += block(group[0], role: role, x: x, y: cy, width: width)
+                if !changed, let reuse, i < reuse.spans.count, reuse.spans[i].top == cy {
+                    // The same block at the same place (tables are costly to lay out): its drawing as it was.
+                    let span = reuse.spans[i]
+                    let shift = texts.count - span.texts.lowerBound
+                    for op in reuse.ops[span.ops] {
+                        if case .text(let t) = op { ops.append(.text(t + shift)) } else { ops.append(op) }
+                    }
+                    texts += reuse.texts[span.texts]
+                    scrollers += reuse.scrollers[span.scrollers]
+                    hits += reuse.hits[span.hits]
+                    cy += span.height
+                } else {
+                    cy += block(group[0], role: role, x: x, y: cy, width: width)
+                }
             }
             if changed, reuse != nil { dirty = min(dirty ?? .infinity, top) }
         }

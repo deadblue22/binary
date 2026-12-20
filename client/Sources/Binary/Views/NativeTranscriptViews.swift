@@ -16,6 +16,8 @@ class NativeBoxView: NSView, NativeTileClient {
     /// Where the layout's content starts in the view.
     private(set) var origin: CGPoint = .zero
     var onHit: (NativeHit.Action) -> Void = { _ in }
+    /// Called before a text view takes one of the texts (they may be changing on another thread).
+    var beforeLive: () -> Void = {}
     var linkRouter: NSTextViewDelegate?
     weak var raster: NativeRaster?
     /// Names what the content shows (0: nothing); tiles are cached by it.
@@ -24,6 +26,10 @@ class NativeBoxView: NSView, NativeTileClient {
     private(set) var grid = NativeTileGrid(.zero)
     /// Where the view's origin is in the document (for the pixel grid); rows are the document's subviews.
     var placeInDocument: CGPoint?
+    /// Strips of this height: short for content that changes often (streaming), so a change redraws little.
+    private var strip = NativeTileGrid.tall
+    /// Tiles in view may arrive a frame late; until then the last ones stay (a streaming message).
+    var lagging = false
     private var hovers = false
     /// Text views put over texts that were clicked, by text index.
     private var live: [Int: NSTextView] = [:]
@@ -62,37 +68,40 @@ class NativeBoxView: NSView, NativeTileClient {
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() {}
 
-    func show(ops: [NativeOp], texts: [NativeTextBox], hits: [NativeHit], origin: CGPoint, source: Int, size: CGSize) {
+    func show(ops: [NativeOp], texts: [NativeTextBox], hits: [NativeHit], origin: CGPoint, source: Int, size: CGSize,
+              strip: CGFloat = NativeTileGrid.tall) {
         dropLive()
         self.ops = ops
         self.texts = texts
         self.hits = hits
-        setContent(source: source, size: size, origin: origin)
+        lagging = false
+        setContent(source: source, size: size, origin: origin, strip: strip)
     }
 
     /// The same texts, grown (streaming): their text views stay.
-    func showKeepingLive(ops: [NativeOp], texts: [NativeTextBox], hits: [NativeHit], origin: CGPoint, source: Int, size: CGSize) {
+    func showKeepingLive(ops: [NativeOp], texts: [NativeTextBox], hits: [NativeHit], origin: CGPoint, source: Int, size: CGSize,
+                         strip: CGFloat = NativeTileGrid.tall) {
         self.ops = ops
         self.texts = texts
         self.hits = hits
-        setContent(source: source, size: size, origin: origin)
+        lagging = true
+        setContent(source: source, size: size, origin: origin, strip: strip)
         for (i, tv) in live where i < texts.count {
             tv.frame = texts[i].frame.offsetBy(dx: origin.x, dy: origin.y)
         }
     }
 
-    private func setContent(source: Int, size: CGSize, origin: CGPoint) {
+    private func setContent(source: Int, size: CGSize, origin: CGPoint, strip: CGFloat) {
         self.source = source
         self.origin = origin
         hovers = ops.contains { if case .hover = $0 { return true } else { return false } }
-        if size != contentSize {
+        if size != contentSize || strip != self.strip {
             contentSize = size
-            grid = NativeTileGrid(size, phase: grid.phase)
+            self.strip = strip
+            grid = NativeTileGrid(size, phase: grid.phase, strip: strip)
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        // Plain layers animate their changes unless told not to: theirs are off (`still`), so no transaction is needed.
         host.frame = CGRect(origin: origin, size: grid.size)
-        CATransaction.commit()
     }
 
     /// Shows nothing until shown again.
@@ -107,6 +116,8 @@ class NativeBoxView: NSView, NativeTileClient {
         for (_, t) in tiles { t.layer.removeFromSuperlayer() }
         tiles.removeAll()
     }
+
+    var hasLiveText: Bool { !live.isEmpty }
 
     private var picture: NativePicture {
         NativePicture(ops: ops, texts: texts, hover: hover, skip: Set(live.keys))
@@ -134,19 +145,11 @@ class NativeBoxView: NSView, NativeTileClient {
         }
         let base = placeInDocument ?? frame.origin
         let phase = NativeTileGrid.phase(CGPoint(x: base.x + origin.x, y: base.y + origin.y), scale: raster.look.scale)
-        if phase != grid.phase { grid = NativeTileGrid(contentSize, phase: phase) }
+        if phase != grid.phase { grid = NativeTileGrid(contentSize, phase: phase, strip: strip) }
         let shift = CGPoint(x: -origin.x, y: -origin.y)
         let wanted = grid.tiles(in: want.offsetBy(dx: shift.x, dy: shift.y))
         let seen = visible.isNull ? CGRect.null : visible.offsetBy(dx: shift.x, dy: shift.y)
-        var changed = false
-        func begin() {
-            guard !changed else { return }
-            changed = true
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-        }
         if tiles.count > wanted.count || tiles.keys.contains(where: { !wanted.contains($0) }) {
-            begin()
             for (i, t) in tiles where !wanted.contains(i) {
                 t.layer.removeFromSuperlayer()
                 tiles[i] = nil
@@ -158,11 +161,10 @@ class NativeBoxView: NSView, NativeTileClient {
             if tiles[i]?.key == key { continue }
             let rect = grid.rect(i)
             var surface = raster.cached(key)
-            if surface == nil, rect.intersects(seen) {
+            if surface == nil, rect.intersects(seen), !lagging {
                 if p == nil { p = picture }
                 surface = raster.drawNow(key, p!, rect: rect)
             }
-            begin()
             let layer = tiles[i]?.layer ?? makeTile()
             if layer.frame != rect { layer.frame = rect }
             if let surface {
@@ -171,12 +173,13 @@ class NativeBoxView: NSView, NativeTileClient {
             } else {
                 if p == nil { p = picture }
                 raster.request(key, p!, rect: rect, for: self)
-                // A tile of other content would show the wrong thing; one of this content (hover) can stay until then.
-                if tiles[i]?.key?.source != source { layer.contents = nil }
-                tiles[i] = (layer, tiles[i]?.key?.source == source ? tiles[i]?.key : nil)
+                // A tile of other content would show the wrong thing; one of this content (hover), or of
+                // the last version of a streaming message, can stay until then.
+                let keep = lagging || tiles[i]?.key?.source == source
+                if !keep { layer.contents = nil }
+                tiles[i] = (layer, keep ? tiles[i]?.key : nil)
             }
         }
-        if changed { CATransaction.commit() }
     }
 
     private func makeTile() -> CALayer {
@@ -190,10 +193,7 @@ class NativeBoxView: NSView, NativeTileClient {
 
     func tileArrived(_ key: NativeTileKey, _ surface: IOSurface) {
         guard key.source == source, let t = tiles[key.tile], t.key != key, self.key(key.tile) == key else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
         t.layer.contents = surface
-        CATransaction.commit()
         tiles[key.tile] = (t.layer, key)
     }
 
@@ -265,6 +265,7 @@ class NativeBoxView: NSView, NativeTileClient {
 
     /// A text view on the text's own storage and layout, over where it is drawn.
     private func makeLive(_ i: Int) -> NSTextView {
+        beforeLive()
         let box = texts[i]
         if let old = box.container.textView { old.removeFromSuperview() }
         // Waits for a drawing of the text in progress; tiles leave it out from now on.
@@ -392,25 +393,38 @@ final class NativeRowView: NativeBoxView {
 
     static func size(_ layout: NativeRowLayout) -> CGSize { CGSize(width: layout.input.width, height: layout.height) }
 
+    /// Streaming messages change at their end many times a second: short strips, so each change redraws little.
+    static func strip(_ layout: NativeRowLayout) -> CGFloat {
+        if case .partial = layout.input.row { return 128 }
+        return NativeTileGrid.tall
+    }
+
     func show(_ layout: NativeRowLayout, origin: CGPoint, linkRouter: NSTextViewDelegate?) {
         let same = layout === self.layout
         let grew = self.layout?.markdown != nil && layout.markdown != nil && self.layout?.input.row.id == layout.input.row.id
         self.linkRouter = linkRouter
         if same, origin == self.origin { return }
-        if grew, origin == self.origin, let from = layout.dirtyFrom, let previous = self.layout {
+        if grew, origin == self.origin, let previous = self.layout {
+            // Without a place where it changed, nothing it draws did (the text grew by spaces).
+            // A code block that became too wide to wrap moved into a scroller: its place drew differently.
+            let from = previous.scrollers.count != layout.scrollers.count ? 0 : layout.dirtyFrom ?? previous.height
             // A streaming message: the same texts, longer. Tiles above what changed are kept.
             if Self.size(previous).width == Self.size(layout).width {
                 raster?.inherit(from: previous.serial, to: layout.serial, grid: grid, above: from)
             }
             self.layout = layout
-            showKeepingLive(ops: layout.ops, texts: layout.texts, hits: layout.hits, origin: origin, source: layout.serial, size: Self.size(layout))
+            showKeepingLive(ops: layout.ops, texts: layout.texts, hits: layout.hits, origin: origin, source: layout.serial, size: Self.size(layout),
+                            strip: Self.strip(layout))
             if previous.scrollers.count != layout.scrollers.count || !layout.scrollers.isEmpty { placeParts(layout, origin: origin) }
             return
         }
         self.layout = layout
-        show(ops: layout.ops, texts: layout.texts, hits: layout.hits, origin: origin, source: layout.serial, size: Self.size(layout))
+        show(ops: layout.ops, texts: layout.texts, hits: layout.hits, origin: origin, source: layout.serial, size: Self.size(layout),
+             strip: Self.strip(layout))
         placeParts(layout, origin: origin)
     }
+
+    override var hasLiveText: Bool { super.hasLiveText || scrollers.contains { !$0.isHidden && $0.content.hasLiveText } }
 
     override func refreshTiles(want: CGRect, visible: CGRect) {
         super.refreshTiles(want: want, visible: visible)
@@ -429,6 +443,7 @@ final class NativeRowView: NativeBoxView {
             scrollers[i].isHidden = false
             scrollers[i].show(shifted, linkRouter: linkRouter, raster: raster)
             scrollers[i].content.onHit = onHit
+            scrollers[i].content.beforeLive = beforeLive
         }
         for box in scrollers.dropFirst(layout.scrollers.count) where !box.isHidden {
             box.content.clearContent()
