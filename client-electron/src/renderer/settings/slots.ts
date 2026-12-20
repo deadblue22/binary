@@ -7,5 +7,6 @@
 // per-window things (provideLocalCache, setShortcutLabeler) as well.
 
 import './shortcuts-tab.tsx';
+import '../new-session/agents-tab.tsx';
 
 export {};

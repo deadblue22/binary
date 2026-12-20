@@ -22,7 +22,7 @@ export function startProjects(opts: { sync: boolean }): Promise<void> {
     });
   }
   if (opts.sync) {
-    const sync = new ProjectSync(projects, (server, u) => net.call.updateLayout(server, u));
+    const sync = new ProjectSync(projects, (server, u) => net.call.putLayout(server, u));
     net.on((m) => {
       if (m.t === 'global' && m.ev.type === 'layout') {
         const l = m.ev.layout;

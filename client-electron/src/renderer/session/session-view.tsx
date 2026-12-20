@@ -20,6 +20,8 @@ import type { Attachments } from '../composer/attach-state.ts';
 import { canStart, provider } from '../composer/format.ts';
 import { SessionHeader } from './header.tsx';
 import { BottomBar, bottomKind } from './bars.tsx';
+import { NewSessionView } from '../new-session/new-session.tsx';
+import { SidebarProjectEditor } from '../new-session/sidebar-provider.tsx';
 
 /** The open session (tests and other views read it). */
 export let current: SessionController | null = null;
@@ -85,8 +87,10 @@ export function SessionView() {
       </div>
       {ctl && !ctl.loaded.value && <LoadingView />}
       {ctl && <SavedCopyHint ctl={ctl} />}
-      {/* A new session being set up: the new-session screen's place (a later package). */}
+      {/* A new session being set up (a fresh screen for each draft). */}
+      {!ctl && draft.value && <NewSessionView key={draft.value.serial} draft={draft.value} />}
       {!ctl && !draft.value && <EmptyDetail />}
+      <SidebarProjectEditor />
       {ctl && <Notice ctl={ctl} />}
       {ctl && <PermissionCards ctl={ctl} />}
       {ctl && attachments && <BottomBar ctl={ctl} attachments={attachments} />}

@@ -25,6 +25,9 @@ import { initShortcuts } from './state/shortcuts.ts';
 import { dispatched, installShortcuts } from './app/shortcuts.ts';
 import { installFlush } from './app/lifecycle.ts';
 import { followShell } from './app/shell.ts';
+import { startProjects } from './new-session/store.ts';
+import { installSidebarProjects } from './new-session/sidebar-provider.tsx';
+import { currentNewSession } from './new-session/new-session.tsx';
 
 function Root({ settings }: { settings: boolean }) {
   // Reading lang here re-renders (and the key rebuilds) everything on a language switch.
@@ -42,13 +45,16 @@ async function main() {
   // Settings → Servers: the cache row (the network process keeps the cache).
   provideLocalCache({ size: cacheSize, clear: clearCache });
   startServers({ sessions: !settings });
+  // Projects (and, in the main window, their sync through the servers' layouts) before the port brings the layouts.
+  void startProjects({ sync: !settings });
+  if (!settings) installSidebarProjects();
   net.listen(window);
   render(<Root settings={settings} />, document.getElementById('root')!);
   // The main window starts on the last selection and follows notification clicks.
   if (!settings) void followShell();
   // For end-to-end tests and debugging from the devtools console (no secrets here).
   Object.assign(window, {
-    __binary: { list, servers, selection, select, runAction, registerAction, dispatched, kit: { prompt }, session: () => sessionView.current, transcript: () => sessionView.transcript, listView: () => sidebar.listView, sidebar: { ...sidebarCtl, menuFor, organizer: list.org, jump } },
+    __binary: { list, servers, selection, select, runAction, registerAction, dispatched, kit: { prompt }, session: () => sessionView.current, transcript: () => sessionView.transcript, listView: () => sidebar.listView, sidebar: { ...sidebarCtl, menuFor, organizer: list.org, jump }, newSession: () => currentNewSession },
   });
 }
 
