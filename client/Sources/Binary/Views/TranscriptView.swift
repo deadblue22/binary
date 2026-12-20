@@ -123,10 +123,16 @@ struct TranscriptView<Source: TranscriptSource>: View {
     private var tableTranscript: some View {
         let marks = TableMarks(query: searching ? query : "", matches: searching ? Set(matches) : [],
                                selected: searching ? selectedMatch : nil, flash: highlighted)
-        return TableTranscript(rows: tableRows,
-                               outgoingImages: Dictionary(source.outgoing.map { ($0.id, $0.images) }, uniquingKeysWith: { a, _ in a }),
-                               busy: source.transcriptBusy, cwd: source.cwd, marks: marks, expansion: expansion,
-                               model: table, onNearTop: { loadEarlier() })
+        let images = Dictionary(source.outgoing.map { ($0.id, $0.images) }, uniquingKeysWith: { a, _ in a })
+        return Group {
+            if NativeTranscript.enabled {
+                NativeTranscript(rows: tableRows, outgoingImages: images, busy: source.transcriptBusy, cwd: source.cwd,
+                                 marks: marks, expansion: expansion, model: table, onNearTop: { loadEarlier() })
+            } else {
+                TableTranscript(rows: tableRows, outgoingImages: images, busy: source.transcriptBusy, cwd: source.cwd,
+                                marks: marks, expansion: expansion, model: table, onNearTop: { loadEarlier() })
+            }
+        }
             .background(theme.c.background)
             .overlay(alignment: .bottomTrailing) {
                 if !table.atBottom {

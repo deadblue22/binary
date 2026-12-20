@@ -773,13 +773,14 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
         notes["percentiles"] = "nearest rank"
         notes["memory"] = "phys_footprint of the app process, MiB"
         notes["audit"] = config.audit ? "per frame: cached heights vs row rects; exact at settle checks" : "off"
-        let result = BenchResult(variant: "table+swiftui rows", rev: config.rev, valid: valid,
+        var result = BenchResult(variant: NativeTranscript.enabled ? "document view+appkit rows" : "table+swiftui rows", rev: config.rev, valid: valid,
                                  reason: problems.isEmpty ? nil : problems.joined(separator: "; "),
                                  input: "offset",
                                  env: BenchResult.Env(os: Self.osName, machine: Self.machine, refreshHz: refreshHz, scale: scale, display: displayName),
                                  scenario: scenario?.name ?? "", fixture: fixtureInfo,
                                  openMs: openMs.map(BenchMath.round1), memoryMb: Self.footprintMb().map(BenchMath.round1),
                                  segments: out, extra: notes)
+        if NativeTranscript.enabled { result.stack = "binary-native" }
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         do {

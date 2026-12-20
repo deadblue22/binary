@@ -52,13 +52,20 @@ struct TableMarks: Equatable {
     func marked(_ id: String) -> Bool { flash == id || selected == id }
 }
 
+/// What the model asks of the transcript list showing it (TableTranscript or NativeTranscript).
+@MainActor
+protocol TranscriptScrolling: AnyObject {
+    func scrollToEnd()
+    func reveal(_ uuid: String) -> Bool
+}
+
 /// What the transcript view asks of the table, and whether it shows the end.
 @MainActor
 @Observable
 final class TableTranscriptModel {
     /// The end of the transcript is in view, so new content keeps it there.
     var atBottom = true
-    @ObservationIgnored fileprivate weak var coordinator: TableTranscript.Coordinator?
+    @ObservationIgnored weak var coordinator: TranscriptScrolling?
 
     func scrollToBottom() {
         atBottom = true
@@ -125,7 +132,7 @@ struct TableTranscript: NSViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, TranscriptScrolling {
         private weak var table: NSTableView?
         private weak var model: TableTranscriptModel?
         private var rows: [Shown] = []

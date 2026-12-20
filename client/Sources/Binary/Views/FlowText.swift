@@ -155,13 +155,26 @@ enum MarkdownAttributed {
         return out
     }
 
+    #if os(macOS)
+    private static let styledLock = NSLock()
+    nonisolated(unsafe) private static var styledFonts: [String: NSFont] = [:]
+    #endif
+
     /// The font with bold and / or italic added.
     private static func styled(_ font: PlatformFont, bold: Bool, italic: Bool) -> PlatformFont {
         #if os(macOS)
+        guard bold || italic else { return font }
+        // Remembered: messages are also built off the main thread (NativeTranscript),
+        // where NSFontManager isn't safe to use; NativeStyle builds the common ones first.
+        let key = "\(font.fontName) \(font.pointSize) \(bold) \(italic)"
+        styledLock.lock()
+        defer { styledLock.unlock() }
+        if let f = styledFonts[key] { return f }
         let fm = NSFontManager.shared
         var f = font
         if bold { f = fm.convert(f, toHaveTrait: .boldFontMask) }
         if italic { f = fm.convert(f, toHaveTrait: .italicFontMask) }
+        styledFonts[key] = f
         return f
         #else
         guard bold || italic else { return font }
