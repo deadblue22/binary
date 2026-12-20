@@ -493,14 +493,14 @@ async function testServer(url: string, token: string): Promise<{ ok: true; name:
     u = new URL(url.trim());
     if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error();
   } catch {
-    return { ok: false, error: 'Invalid URL' };
+    return { ok: false, error: tr('Invalid URL') };
   }
   try {
     const res = await fetch(`${u.origin}${u.pathname.replace(/\/+$/, '')}/api/v1/info`, {
       headers: { Authorization: `Bearer ${token.trim()}`, 'X-Binary-Agents': '1', 'Accept-Language': acceptLanguage(appearance.value.language) },
       signal: AbortSignal.timeout(30_000),
     });
-    if (res.status === 401) return { ok: false, error: 'Invalid token' };
+    if (res.status === 401) return { ok: false, error: tr('Invalid token') };
     if (!res.ok) {
       let msg = `HTTP ${res.status}`;
       try {

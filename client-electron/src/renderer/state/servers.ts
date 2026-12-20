@@ -10,7 +10,22 @@ import { NetClient } from './net-client.ts';
 import { SessionListModel } from './session-list.ts';
 import { Organizer } from './sidebar-organizer.ts';
 import { isUnseen } from '../ui/status.ts';
+import { tr } from '../../shared/i18n.ts';
 import { hiddenServers } from './server-visibility.ts';
+
+/** The network process's own wording of a failure, in the UI language (the server's messages come translated already). */
+function netMessage(text: string): string {
+  switch (text) {
+    case 'Invalid token':
+      return tr('Invalid token');
+    case 'Invalid URL':
+      return tr('Invalid URL');
+    case 'Connection closed':
+      return tr('Connection closed');
+    default:
+      return text;
+  }
+}
 
 export interface ServerState {
   view: ServerView;
@@ -122,7 +137,8 @@ export function startServers(opts: { sessions?: boolean } = {}): void {
         return;
       }
       case 'status':
-        setServer(m.server, (s) => ({ ...s, status: m.status, info: m.info ?? s.info }));
+        // The network process words its own failures in English ("Invalid token", "Connection closed"); the server's come in the UI language already.
+        setServer(m.server, (s) => ({ ...s, status: m.status.kind === 'offline' ? { kind: 'offline', message: netMessage(m.status.message) } : m.status, info: m.info ?? s.info }));
         if (!sessions) return;
         list.setOnline(m.server, m.status.kind === 'online');
         if (m.info) list.setInfo(m.server, { os: m.info.os });
