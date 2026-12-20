@@ -9,7 +9,7 @@ import { LocalCache } from './cache.ts';
 import { ServerConnection } from './connection.ts';
 import { SessionStream } from './session-stream.ts';
 import type { ConnStatus, FolderCheck, NetCalls, NetToRenderer, RendererToNet, ServerConfig, ServerView } from '../shared/protocol.ts';
-import type { Decision, EntriesPage, ForkRequest, GlobalEvent, McpResponse, SendResult, ServerInfo, SettingsUpdate, SlashCommand, Summary, TakeoverResult, UpdateResult, WireImage } from '../shared/wire.ts';
+import type { Decision, EntriesPage, ForkRequest, GlobalEvent, Layout, McpResponse, SearchResult, SendResult, ServerInfo, SettingsUpdate, SlashCommand, SubagentInfo, Summary, TakeoverResult, UpdateResult, WireImage } from '../shared/wire.ts';
 
 export interface NetClient {
   post(msg: NetToRenderer): void;
@@ -357,6 +357,21 @@ export class NetCore {
       cacheSize: async () => (this.cache ? this.cache.size() : 0),
       clearCache: async () => {
         await this.cache?.clear();
+      },
+      putLayout: async (server, update) => {
+        const r = await this.api(server).request<{ layout: Layout }>('PUT', '/layout', { body: update });
+        return r.layout;
+      },
+      search: async (server, query, limit): Promise<SearchResult[]> => {
+        try {
+          return (await this.api(server).get<{ results: SearchResult[] }>('/search', { q: query, limit })).results ?? [];
+        } catch {
+          // An older server (404) or any failure: no content matches from it.
+          return [];
+        }
+      },
+      subagents: async (server, session): Promise<SubagentInfo[]> => {
+        return (await this.api(server).get<{ subagents: SubagentInfo[] }>(`/sessions/${sid(session)}/subagents`)).subagents ?? [];
       },
     };
   }

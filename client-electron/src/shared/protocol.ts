@@ -8,8 +8,8 @@
 // structured-cloned on the UI thread.
 
 import type {
-  Decision, ForkRequest, GlobalEvent, McpResponse, PartialBlock, PermissionRequest, SendResult, ServerInfo, SettingsUpdate, SlashCommand, Summary,
-  TakeoverResult, UpdateResult, WireImage,
+  Decision, ForkRequest, GlobalEvent, Layout, LayoutUpdate, McpResponse, PartialBlock, PermissionRequest, SearchResult, SendResult, ServerInfo, SettingsUpdate, SlashCommand,
+  SubagentInfo, Summary, TakeoverResult, UpdateResult, WireImage,
 } from './wire.ts';
 
 /** A configured server as renderers see it (no token). */
@@ -124,6 +124,12 @@ export interface NetCalls {
   cacheSize(): number;
   /** Drops the local cache, in memory and on disk (Settings: Clear Cache). */
   clearCache(): void;
+  /** PUT /layout: the server's layout after the change. */
+  putLayout(server: string, update: LayoutUpdate): Layout;
+  /** GET /search?q=&limit=: messages that match, by session; [] on an older server or any error. */
+  search(server: string, query: string, limit: number): SearchResult[];
+  /** GET /sessions/{id}/subagents (fails with status 404 or 405 on servers without it). */
+  subagents(server: string, session: string): SubagentInfo[];
 }
 
 export type NetMethod = keyof NetCalls;

@@ -3,8 +3,9 @@
 // dependencies installed (cd ../server && npm ci) for its imports to resolve.
 // Nothing here runs.
 
-import type { Summary as S, SubagentInfo as _Sub, McpServer as MS, TakeoverResult as TR } from '../../server/src/manager.js';
+import type { Summary as S, SubagentInfo as Sub, McpServer as MS, TakeoverResult as TR, LayoutUpdate as LU } from '../../server/src/manager.js';
 import type { Command as C } from '../../server/src/commands.js';
+import type { SearchResult as SR, SearchSnippet as SS } from '../../server/src/search.js';
 import type { Entry as E, Block as B } from '../../server/src/normalize.js';
 import type { PermissionRequest as P, PartialBlock as PB, Decision as D, BackgroundTask as BT, ImageInput as II, SettingsUpdate as SU } from '../../server/src/session.js';
 import type { Layout as L } from '../../server/src/store.js';
@@ -35,6 +36,10 @@ ok<Fits<B, W.Block>>();
 ok<Fits<PB, W.PartialBlock>>();
 ok<Fits<BT, W.BackgroundTask>>();
 ok<Fits<L, W.Layout>>();
+ok<Fits<Sub, W.SubagentInfo>>();
+ok<Fits<SR, W.SearchResult>>();
+ok<Fits<SS, W.SearchSnippet>>();
+ok<[W.LayoutUpdate] extends [LU] ? true : false>();
 // Requests the client sends must be what the server reads.
 ok<[W.Decision] extends [D] ? true : false>();
 ok<[D] extends [W.Decision] ? true : false>();

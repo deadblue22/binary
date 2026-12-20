@@ -180,6 +180,42 @@ export interface Layout {
   at: { pinned: number; archived: number; groupOrder: number; projects: number };
 }
 
+/** PUT /layout body (server/src/manager.ts LayoutUpdate, without `projects`). */
+export interface LayoutUpdate {
+  pinned?: string[];
+  archived?: string[];
+  groupOrder?: string[];
+  at?: Partial<{ pinned: number; archived: number; groupOrder: number }>;
+}
+
+/** GET /search results (server/src/search.ts). */
+export interface SearchSnippet {
+  /** The entry the text is in: the transcript row to show. */
+  uuid: string;
+  role: 'user' | 'assistant';
+  time?: string;
+  /** Text around the first match, whitespace flattened. */
+  text: string;
+}
+
+export interface SearchResult {
+  id: string;
+  hits: number;
+  latest?: string;
+  snippets: SearchSnippet[];
+}
+
+/** GET /sessions/{id}/subagents (server/src/manager.ts SubagentInfo). */
+export interface SubagentInfo {
+  id: string;
+  title: string;
+  prompt?: string;
+  entries: number;
+  startedAt?: string;
+  updatedAt?: string;
+  running?: boolean;
+}
+
 /** GET /info (fields this client reads; the server sends more). */
 export interface ServerInfo {
   agents?: AgentInfo[];
