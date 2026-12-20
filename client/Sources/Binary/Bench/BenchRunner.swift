@@ -14,6 +14,7 @@ import SwiftUI
 ///   BENCH_DISPLAY=main|internal|<n>    the screen for the window: the menu bar's (default), the
 ///                                      built-in panel, or the n-th of NSScreen.screens
 ///   BINARY_BENCH_FIXTURE_SHA256=<hex>  the run doesn't count unless the fixture has this hash
+///   BENCH_PLACE=left|right             the window's corner of the screen (default top left)
 ///   BENCH_CLOCK=cvdisplaylink|cadisplaylink  what clocks the frames (default cvdisplaylink, see DisplayClock)
 ///   BINARY_BENCH_FRAMES=<file.csv>     write one line per frame: timing, main-thread CPU, check cost
 ///   BENCH_GLASS=<dir>                  take part in the glass handshake (SPEC "Glass"): announce the
@@ -258,8 +259,10 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
         window.contentView = host
         window.setContentSize(size)
         // Top left of the screen, below the menu bar; other runs usually sit in the middle.
+        // BENCH_PLACE=right: top right, out of the way of another run at the top left.
         let visible = screen.visibleFrame
-        window.setFrameTopLeftPoint(NSPoint(x: visible.minX + 8, y: visible.maxY - 8))
+        let right = ProcessInfo.processInfo.environment["BENCH_PLACE"] == "right"
+        window.setFrameTopLeftPoint(NSPoint(x: right ? visible.maxX - 8 - window.frame.width : visible.minX + 8, y: visible.maxY - 8))
         if window.frame.height > visible.height { problems.append("viewport does not fit on the screen") }
         window.orderFrontRegardless()
 
