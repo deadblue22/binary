@@ -169,6 +169,8 @@ html:not(.inactive) .transcript .hdr.line:hover::after { visibility: visible; }
   border-radius: var(--bubble-radius) var(--bubble-radius) 5px var(--bubble-radius);
   color: var(--user-text);
 }
+/* The Primary style rounds all four corners (UserMessageView: bottomTrailingRadius r in Primary, else 5). */
+:root[data-style="primary"] .transcript .bubble { border-radius: var(--bubble-radius); }
 .transcript .utext { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .transcript .row.user .time { padding-right: 6px; font-size: var(--small); line-height: 13px; color: var(--text-faint); }
 .transcript .strip { align-self: stretch; display: flex; align-items: center; gap: 8px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
