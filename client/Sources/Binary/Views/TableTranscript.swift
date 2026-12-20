@@ -156,6 +156,8 @@ struct TableTranscript: NSViewRepresentable {
         private var pending = IndexSet()
         /// Disclosure state the rows were last laid out with.
         private var shownOpen: [String: Bool] = [:]
+        /// A disclosure changed since expansionChanged last ran.
+        private var expansionDirty = false
         private var observers: [NSObjectProtocol] = []
         private var nearTop = false
         /// SwiftUI rows by the row they show: those in view, and the latest
@@ -438,9 +440,14 @@ struct TableTranscript: NSViewRepresentable {
         /// Rows opened or closed change kind and height.
         private func watchExpansion() {
             withObservationTracking { _ = expansion.open } onChange: { [weak self] in
-                // Called before the change is made. Still in this turn of the
-                // run loop, before anything is drawn: a card closed from its
-                // header is drawn closed in a row of its closed height.
+                // Called before the change is made, on the main thread. Taken
+                // up by the next update or measuring of rows (SwiftUI updates
+                // the table for it too: a row that changed kind must not be
+                // measured into a view of the other kind), or else still in
+                // this turn of the run loop, before anything is drawn: a card
+                // closed from its header is drawn closed in a row of its
+                // closed height.
+                MainActor.assumeIsolated { self?.expansionDirty = true }
                 RunLoop.main.perform(inModes: [.common]) {
                     MainActor.assumeIsolated {
                         guard let self else { return }
@@ -454,6 +461,7 @@ struct TableTranscript: NSViewRepresentable {
 
         private func expansionChanged() {
             guard let table else { return }
+            expansionDirty = false
             var changed = IndexSet()
             for (i, shown) in rows.enumerated() {
                 guard let item = shown.row.item, let was = shownOpen[item.id] else { continue }
@@ -523,6 +531,8 @@ struct TableTranscript: NSViewRepresentable {
             // at another width are measured again.
             guard !settling, let table, table.window != nil, let clip = table.enclosingScrollView?.contentView,
                   clip.bounds.width > 0, !rows.isEmpty else { return }
+            // Rows opened or closed get their new kind first (and then come back here).
+            if expansionDirty { return expansionChanged() }
             settling = true
             defer { settling = false }
             // Rows that shrink bring more rows into the area: measure until none change.
