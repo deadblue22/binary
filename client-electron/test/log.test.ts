@@ -10,6 +10,7 @@ test('scrub: saved tokens, Bearer values and bin_ tokens never reach the log', (
   assert.equal(scrub(`failed with ${secret} twice ${secret}`, [secret]), 'failed with [token] twice [token]');
   assert.equal(scrub('Authorization: Bearer abc.def-123'), 'Authorization: Bearer [token]');
   assert.equal(scrub('token bin_AbCdEf0123456789_-xyz in a URL'), 'token [token] in a URL');
+  assert.equal(scrub('gh said gho_16C7e42F292c6912E7710c838347Ae178B4a and github_pat_11ABCDEFG0123456789_abcdefghijklmnop'), 'gh said [token] and [token]');
   // Short strings are not treated as secrets (an empty or tiny token would blank the line).
   assert.equal(scrub('a b c', ['', 'b']), 'a b c');
 });

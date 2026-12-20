@@ -10,8 +10,8 @@
 //   online or offline (with the reason: "Connection refused", "Invalid token");
 // - renderer: the pages' console errors, first line only, cut to 300 characters.
 //
-// What it never holds: tokens (every saved token, `Bearer …` and `bin_…`
-// strings are replaced by "[token]" before a line is written), message text,
+// What it never holds: tokens (every saved token, `Bearer …`, `bin_…` and
+// GitHub `gh?_…` strings are replaced by "[token]" before a line is written), message text,
 // transcripts or file contents (nothing logs them; a page's error is cut to
 // its first line). Lines over the rate limit (200 a minute) are counted, not written.
 
@@ -32,11 +32,11 @@ export interface LogOptions {
   now?: () => number;
 }
 
-/** Replaces tokens in `text`: the given secrets, `Bearer …` values and binaryd's `bin_…` tokens. */
+/** Replaces tokens in `text`: the given secrets, `Bearer …` values, binaryd's `bin_…` tokens and GitHub's (`gho_…`, `ghp_…`, `github_pat_…`, from `gh auth token`). */
 export function scrub(text: string, secrets: Iterable<string> = []): string {
   let out = text;
   for (const s of secrets) if (s && s.length >= 8) out = out.split(s).join('[token]');
-  return out.replace(/(Bearer\s+)[^\s"',;]+/gi, '$1[token]').replace(/\bbin_[A-Za-z0-9_-]{8,}/g, '[token]');
+  return out.replace(/(Bearer\s+)[^\s"',;]+/gi, '$1[token]').replace(/\bbin_[A-Za-z0-9_-]{8,}/g, '[token]').replace(/\b(gh[opsur]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,})/g, '[token]');
 }
 
 /** A page's console message as the log keeps it: its first line, at most `max` characters. */
