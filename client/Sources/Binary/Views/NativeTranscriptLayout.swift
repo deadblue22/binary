@@ -172,8 +172,8 @@ extension NSAttributedString.Key {
 /// SwiftUI and AppKit text views in the window add such observers) made every
 /// layout off the main thread wait for the main thread, which hung when the
 /// main thread was waiting for those layouts. Its texts get their fonts fixed
-/// (fallbacks for characters the font lacks) before they come in, which
-/// NSTextStorage would do while processing an edit.
+/// (fallbacks for characters the font lacks) and paragraph styles evened out
+/// before they come in, which NSTextStorage would do while processing an edit.
 final class NativeTextStorage: NSTextStorage {
     private let backing = NSMutableAttributedString()
 
@@ -204,7 +204,8 @@ final class NativeTextStorage: NSTextStorage {
         }
     }
 
-    /// `text` with fonts that have its characters, as NSTextStorage's processing would make them.
+    /// `text` as NSTextStorage's processing would make it: fonts that have its characters, and one
+    /// paragraph style per paragraph (a streaming message laid out afresh must match the one grown in place).
     static func fixed(_ text: NSAttributedString) -> NSAttributedString {
         let m = NSMutableAttributedString(attributedString: text)
         m.fixAttributes(in: NSRange(location: 0, length: m.length))

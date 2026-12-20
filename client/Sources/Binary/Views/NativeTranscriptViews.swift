@@ -369,8 +369,13 @@ class NativeBoxView: NSView, NativeTileClient, NSViewToolTipOwner {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
     }
 
+    private var hasToolTips = false
+
     private func updateToolTips() {
+        let any = hits.contains { $0.tooltip != nil }
+        guard any || hasToolTips else { return }
         removeAllToolTips()
+        hasToolTips = any
         for hit in hits where hit.tooltip != nil {
             addToolTip(hit.rect.offsetBy(dx: origin.x, dy: origin.y), owner: self, userData: nil)
         }
