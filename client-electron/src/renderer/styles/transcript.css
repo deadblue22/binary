@@ -351,6 +351,25 @@ html:not(.inactive) .md .md-copy:hover { background: var(--hover); color: var(--
 .md .tbl tr.tr-row td { background: var(--table-row); }
 .md .tbl tr.tr-alt td { background: var(--table-row-alt); }
 
+/* ---- file preview (tools/file-preview.tsx; FilePreviewView): 720 x 520 at least, 1000 x 760 ideally ---- */
+
+.k-sheet.file-preview { width: min(1000px, max(720px, calc(100vw - 40px))) !important; height: min(760px, max(520px, calc(100vh - 80px))); padding: 0; gap: 0; overflow: hidden; }
+.file-preview .fp-head { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.file-preview .fp-icon { color: var(--text-muted); }
+.file-preview .fp-titles { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.file-preview .fp-name { font-size: var(--callout); font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-preview .fp-path { display: flex; min-width: 0; font-size: var(--small); color: var(--text-faint); white-space: pre; }
+.file-preview .fp-a { flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.file-preview .fp-b { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.file-preview .fp-sp { flex: 1 1 auto; }
+.file-preview .fp-body { position: relative; flex: 1 1 auto; min-height: 0; background: var(--background); }
+/* Pages without a background of their own draw on white, as in a browser. */
+.file-preview .fp-frame { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
+.file-preview .fp-note { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--text-muted); }
+.file-preview .fp-fail { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 30px; text-align: center; color: var(--text-muted); background: var(--background); user-select: text; }
+.file-preview .fp-fail-title { font-size: var(--headline); font-weight: 600; }
+.file-preview .fp-fail-text { font-size: var(--callout); white-space: pre-wrap; }
+
 /* Off-screen layout of rows measured while idle (same width as the column). */
 .transcript .measurer {
   position: absolute; top: 0; left: 0; right: 0;

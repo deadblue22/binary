@@ -2,7 +2,8 @@
 // process sends the server list (with tokens) and, per renderer, one end of
 // a MessageChannel; everything else flows directly between that port and
 // NetCore, without passing through the main process. The main process also
-// asks here for images (its app://app/image/… protocol) and, at quit, for
+// asks here for images (its app://app/image/… protocol), for files to
+// preview (binary-file://, src/main/file-preview.ts) and, at quit, for
 // the cache to be written out. The cache folder comes in BINARY_ELECTRON_CACHE.
 
 import { NetCore, type NetClient } from './core.ts';
@@ -39,6 +40,11 @@ parentPort.on('message', (e) => {
     void core.image(msg.server, msg.session, msg.key).then(
       (r) => reply(r.ok ? { t: 'image', id: msg.id, ok: true, data: r.data, type: r.type } : { t: 'image', id: msg.id, ok: false, status: r.status }),
       () => reply({ t: 'image', id: msg.id, ok: false, status: 500 }),
+    );
+  } else if (msg.t === 'file') {
+    void core.file(msg.server, msg.session, msg.path).then(
+      (r) => reply(r.ok ? { t: 'file', id: msg.id, ok: true, data: r.data, type: r.type } : { t: 'file', id: msg.id, ok: false, status: r.status, error: r.error }),
+      (err: unknown) => reply({ t: 'file', id: msg.id, ok: false, status: 0, error: String(err) }),
     );
   } else if (msg.t === 'flush') {
     core.flush();

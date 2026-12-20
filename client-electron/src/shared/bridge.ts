@@ -121,4 +121,22 @@ export interface Bridge {
   copyImage(data: Uint8Array): Promise<void>;
   /** Writes an image to a temporary file and opens it in the default app (the image viewer's Open in Preview). */
   openImage(data: Uint8Array, ext: string): Promise<void>;
+
+  // Links and the file preview (src/main/file-preview.ts).
+  /** A web or mail link from a message, opened by the system (never file: or script URLs). */
+  openExternal(url: string): Promise<void>;
+  /**
+   * Opens a preview of a file a message links to (absolute, ~/…, or relative
+   * to `cwd`, the session's folder): the address for the sandboxed frame, or
+   * why it can't be shown (the server's message; status 415: a kind of file
+   * the preview doesn't show). Close it with `closePreview(grant)`.
+   */
+  openPreview(server: string, session: string, path: string, cwd?: string): Promise<PreviewOpen>;
+  closePreview(grant: string): Promise<void>;
+  /** Local servers only: the previewed file in its default app, or shown in the Finder. */
+  previewExternal(grant: string, how: 'open' | 'reveal'): Promise<void>;
 }
+
+export type PreviewOpen =
+  | { ok: true; grant: string; url: string; name: string; local: boolean }
+  | { ok: false; grant: string; name: string; local: boolean; error: string; status: number };

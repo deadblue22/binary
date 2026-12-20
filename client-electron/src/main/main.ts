@@ -29,6 +29,7 @@ import { refusedSwitch, TEST_HOOKS_ARG, testHooksAllowed } from './hardening.ts'
 import { AppLog, firstLine } from './log.ts';
 import { nativeDir, preview as previewImport, toImport } from './import.ts';
 import { format } from 'node:util';
+import { dropGrants, installFilePreview, PREVIEW_SCHEME_PRIVILEGES } from './file-preview.ts';
 
 const DIST = join(__dirname, '..');
 const background = process.env.BINARY_ELECTRON_BACKGROUND === '1';
@@ -57,7 +58,7 @@ if (background) {
   app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 }
 
-protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
+protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }, PREVIEW_SCHEME_PRIVILEGES]);
 
 const servers = new ServerList(join(dir, 'servers.json'));
 const files = new ClientFiles(dir);
@@ -300,7 +301,9 @@ function createWindow(): BrowserWindow {
       if (!w.isDestroyed()) w.close();
     });
   });
+  const contentsId = w.webContents.id;
   w.on('closed', () => {
+    dropGrants(contentsId);
     clearTimeout(saveTimer);
     if (win === w) {
       win = undefined;
@@ -345,6 +348,15 @@ app.whenReady().then(async () => {
     } catch {
       return new Response('', { status: 404 });
     }
+  });
+
+  // The file preview (binary-file://): files a message links to, through the network process.
+  installFilePreview({
+    fetchFile: async (server, session, path) => {
+      const r = await ask({ t: 'file', id: nextRequest++, server, session, path }, 120_000);
+      return r && r.t === 'file' ? r : null;
+    },
+    isLocal: (server) => !!servers.servers.find((s) => s.id === server)?.local,
   });
 
   appearance.load();

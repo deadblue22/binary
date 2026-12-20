@@ -4,7 +4,7 @@
 // post), so tests drive it directly and the utility process (net/main.ts)
 // wires it to ports.
 
-import { ApiError } from './api.ts';
+import { ApiError, statusText } from './api.ts';
 import { LocalCache } from './cache.ts';
 import { ServerConnection } from './connection.ts';
 import { SessionStream } from './session-stream.ts';
@@ -32,6 +32,10 @@ interface ServerCache {
 }
 
 export type ImageResult = { ok: true; data: Uint8Array; type: string } | { ok: false; status: number };
+export type FileResult = { ok: true; data: Uint8Array; type: string } | { ok: false; status: number; error: string };
+
+/** The largest file the preview shows (the server's limit: it answers 413 above it). */
+export const MAX_PREVIEW_FILE = 50 << 20;
 
 export class NetCore {
   private servers: ServerConfig[] = [];
@@ -160,6 +164,28 @@ export class NetCore {
       const status = err instanceof ApiError ? err.status : 0;
       if (status === 404) this.missingImages.add(k);
       return { ok: false, status: status || 502 };
+    }
+  }
+
+  /**
+   * A file a message links to, for the file preview: GET /sessions/{id}/file?path=
+   * (absolute, ~/…, or relative to the session's folder; the server answers
+   * 404, or 413 over 50 MB). Text comes as UTF-8, as the server sends it.
+   */
+  async file(server: string, session: string, path: string): Promise<FileResult> {
+    let api;
+    try {
+      api = this.api(server);
+    } catch (err) {
+      return { ok: false, status: 0, error: (err as Error).message };
+    }
+    try {
+      const r = await api.bytes(`/sessions/${encodeURIComponent(session)}/file`, { path });
+      if (r.data.byteLength > MAX_PREVIEW_FILE) return { ok: false, status: 413, error: statusText(413) };
+      const type = r.type.startsWith('text/') ? r.type + '; charset=utf-8' : r.type;
+      return { ok: true, data: r.data, type };
+    } catch (err) {
+      return { ok: false, status: err instanceof ApiError ? err.status : 0, error: (err as Error).message };
     }
   }
 

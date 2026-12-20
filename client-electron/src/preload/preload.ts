@@ -63,6 +63,10 @@ const bridge: Bridge = {
   showInFolder: (path) => ipcRenderer.invoke('ui:show-in-folder', path),
   copyImage: (data) => ipcRenderer.invoke('image:copy', data),
   openImage: (data, ext) => ipcRenderer.invoke('image:open', data, ext),
+  openExternal: (url) => ipcRenderer.invoke('links:open-external', url),
+  openPreview: (server, session, path, cwd) => ipcRenderer.invoke('preview:open', server, session, path, cwd),
+  closePreview: (grant) => ipcRenderer.invoke('preview:close', grant),
+  previewExternal: (grant, how) => ipcRenderer.invoke('preview:external', grant, how),
 };
 
 contextBridge.exposeInMainWorld('binary', bridge);

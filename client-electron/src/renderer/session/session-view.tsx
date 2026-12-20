@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { effect, untracked } from '@preact/signals';
 import { tr } from '../../shared/i18n.ts';
 import { draft, jump, selection } from '../state/navigation.ts';
-import { isViewOnly, servers } from '../state/servers.ts';
+import { isViewOnly, servers, summaryOf } from '../state/servers.ts';
 import { SessionController } from '../state/session.ts';
 import { TranscriptPane } from '../transcript/pane.ts';
 import type { Transcript } from '../transcript/transcript.ts';
@@ -27,6 +27,7 @@ import { SubagentController } from '../inspector/subagent-controller.ts';
 import { shownSubagent, SubagentFooter, SubagentHeader, SubagentNotice } from '../inspector/subagent-view.tsx';
 import { installTranscriptHooks } from '../inspector/install.ts';
 import { openSession } from '../state/open-session.ts';
+import { installLinkHook } from '../transcript/tools/links.ts';
 
 /** The open session (tests and other views read it). */
 export let current: SessionController | null = null;
@@ -44,6 +45,11 @@ export function SessionView() {
     const tr0 = p.transcript;
     transcript = tr0;
     installTranscriptHooks(tr0);
+    // Links open the file preview or the system's apps; in a subagent's conversation they resolve against its session.
+    installLinkHook(tr0, () => {
+      const r = selection.peek();
+      return r ? { server: r.server, session: r.session, cwd: summaryOf(r.server, r.session)?.cwd } : null;
+    });
     // A new controller per selection: a subagent's (read-only, polled) or a session's.
     let prev: SessionController | null = null;
     let prevSub: SubagentController | null = null;

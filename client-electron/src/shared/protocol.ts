@@ -188,13 +188,18 @@ export type MainToNet =
   /** An image for the page (the app://app/image/… protocol): answered with an `image` reply. */
   | { t: 'image'; id: number; server: string; session: string; key: string }
   /** The app quits: write what the cache holds back, then answer `flushed`. */
-  | { t: 'flush'; id: number };
+  | { t: 'flush'; id: number }
+  /** A file for the file preview (the binary-file:// protocol): GET /sessions/{id}/file?path=, answered with a `file` reply. */
+  | { t: 'file'; id: number; server: string; session: string; path: string };
 
 /** Network process -> main. */
 export type NetToMain =
   | { t: 'image'; id: number; ok: true; data: Uint8Array; type: string }
   | { t: 'image'; id: number; ok: false; status: number }
-  | { t: 'flushed'; id: number };
+  | { t: 'flushed'; id: number }
+  | { t: 'file'; id: number; ok: true; data: Uint8Array; type: string }
+  /** `status` 0: no answer from the server; `error`: the server's message (or the network error). */
+  | { t: 'file'; id: number; ok: false; status: number; error: string };
 
 /** The page's URL for an image in a user message: served by the main process from the network process's image cache. */
 export function imageUrl(server: string, session: string, key: string): string {
