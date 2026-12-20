@@ -231,7 +231,7 @@ export class SessionListView {
         el.className = 'lrow agent nested' + (sel ? ' selected' : '');
         el.title = subagentTooltip(r.info);
         el.innerHTML = this.lines(r.depth, r.pos) + `<span class="indent" style="width:${contentX(r.depth) - 6}px"></span>` +
-          `<span class="title">${esc(r.info.title || 'Subagent')}</span><span class="fill"></span>` +
+          `<span class="title">${esc(r.info.title || tr('Subagent'))}</span><span class="fill"></span>` +
           (t ? `<span class="time faint">${esc(relative(t, c.now))}</span>` : '') + icon('person.2', { size: 11, class: 'sub-icon' }) +
           (r.info.running ? statusDotHtml('running', true, false) : '');
         return;
