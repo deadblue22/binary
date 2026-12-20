@@ -97,3 +97,56 @@ export function indicatorHtml(ind: Indicator): string {
       return `<span class="ind dot dot-${ind.dot}"></span>`;
   }
 }
+
+/** The classes of a StatusDot (Format.swift): `ind dot dot-<kind>`; idle is a hollow ring, green when its process runs. */
+export function statusDotClass(st: SessionState, live: boolean, background: boolean): string {
+  switch (st) {
+    case 'running':
+    case 'starting':
+      return 'ind dot dot-running';
+    case 'external':
+      return 'ind dot dot-external';
+    case 'waiting':
+      return 'ind dot dot-waiting';
+    case 'error':
+      return 'ind dot dot-error';
+    default:
+      return background ? 'ind dot dot-background' : live ? 'ind dot dot-live' : 'ind dot dot-idle';
+  }
+}
+
+/** A StatusDot's tooltip: the state, and for idle whether the process or background tasks still run. */
+export function statusDotHelp(st: SessionState, live: boolean, background: boolean): string {
+  if (st !== 'idle') return stateLabel(st);
+  if (background) return stateLabel(st) + tr(' · background tasks running');
+  return stateLabel(st) + (live ? tr(' · process running') : '');
+}
+
+/** A StatusDot as markup, for plain-class views. */
+export function statusDotHtml(st: SessionState, live: boolean, background: boolean): string {
+  return `<span class="${statusDotClass(st, live, background)}" title="${escAttr(statusDotHelp(st, live, background))}"></span>`;
+}
+
+/** A server's connection dot (Settings list, sidebar headers): `sdot online|connecting|offline`. */
+export function serverDotClass(s: { kind: 'connecting' | 'online' | 'offline' }): string {
+  return 'sdot ' + s.kind;
+}
+
+/** The text of a `[status]` chip: short enough that the subject still shows; the tooltip has it all. */
+export function statusChipText(status: string): string {
+  const chars = [...status];
+  return chars.length > 18 ? chars.slice(0, 17).join('') + '…' : status;
+}
+
+export function statusChipHelp(status: string, done: boolean): string {
+  return done ? tr('Status: {0}', status) : tr('Open status: {0}. Show → Follow-up lists every session like this.', status);
+}
+
+/** A StatusChip as markup (classes `k-status-chip`, `k-done`, `k-lit`). */
+export function statusChipHtml(status: string, done: boolean, lit = false): string {
+  return `<span class="k-status-chip continuous${done ? ' k-done' : ''}${lit ? ' k-lit' : ''}" title="${escAttr(statusChipHelp(status, done))}">${escAttr(statusChipText(status))}</span>`;
+}
+
+function escAttr(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+}
