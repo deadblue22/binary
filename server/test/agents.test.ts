@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { createServer } from 'node:http';
-import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { AgentSession } from '../src/agent-session.js';
-import { codexPlanUsage } from '../src/agents.js';
+import { agyPlanUsage, codexPlanUsage } from '../src/agents.js';
 import { createHandler } from '../src/api.js';
+import { agyRunningTasks } from '../src/native-subagents.js';
 import { FAKE, harness, waitFor } from './helpers.js';
 
 const executable = join(dirname(FAKE), 'fake-agent.mjs');
@@ -370,4 +371,106 @@ test('ACP elicitation/create maps to AskUserQuestion and normalizes ask_question
   s.respond(req!.id, { behavior: 'deny', message: 'skipped' });
   await waitFor('third declined', () => s.state === 'idle');
   assert.deepEqual(JSON.parse(s.preview), { action: 'decline' });
+});
+
+test('Antigravity defaults include auto, usage parses quota and tier, and stop calls session/close', async t => {
+  const parsed = agyPlanUsage({
+    command: {
+      data: {
+        groups: [
+          { name: 'Gemini Models', buckets: [
+            { id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.75, reset_time: '2026-12-27T00:01:02Z' },
+            { id: 'gemini-5h', window: '5h', remaining_fraction: 0.9, reset_time: '2026-12-20T04:56:04Z' },
+          ] },
+          { name: 'Claude and GPT models', buckets: [
+            { id: '3p-weekly', window: 'weekly', remaining_fraction: 0.8, reset_time: '2026-12-22T04:30:45Z' },
+            { id: '3p-5h', window: '5h', remaining_fraction: 1 },
+          ] },
+        ],
+      },
+    },
+  }, 'Google AI Ultra');
+  assert.equal(parsed?.available, true);
+  assert.equal(parsed?.plan, 'Google AI Ultra');
+  assert.deepEqual(parsed?.windows, [
+    { kind: 'five_hour', percent: 10, resetsAt: '2026-12-20T04:56:04Z' },
+    { kind: 'seven_day', percent: 25, resetsAt: '2026-12-27T00:01:02Z' },
+    { kind: '3p-5h', percent: 0 },
+    { kind: '3p-weekly', percent: 20, resetsAt: '2026-12-22T04:30:45Z' },
+  ]);
+  assert.equal(agyPlanUsage({}), undefined);
+
+  const { h, m } = await setup(t);
+  assert.ok(m.registry.info.agy.permissionModes.includes('auto'));
+  const { id } = await m.create({ cwd: h.cwd, agent: 'agy', permissionMode: 'auto' });
+  const s = m.session(id)!;
+  assert.ok(s instanceof AgentSession);
+
+  const usage = await m.agyUsage();
+  assert.equal(usage?.plan, 'Google AI Ultra');
+  assert.deepEqual(usage?.windows.map(w => [w.kind, w.percent]), [
+    ['five_hour', 10], ['seven_day', 25], ['3p-5h', 0], ['3p-weekly', 20],
+  ]);
+  assert.equal(m.cachedAgentUsage()?.agy?.plan, 'Google AI Ultra');
+
+  await s.stop();
+  assert.ok(existsSync(join(h.configDir, `closed-${s.native}`)));
+});
+
+test('Antigravity slash commands, title, and mode sync from ACP session updates', async t => {
+  const { h, m } = await setup(t);
+  const { id } = await m.create({ cwd: h.cwd, agent: 'agy' });
+  const s = m.session(id)!;
+  assert.ok(s instanceof AgentSession);
+  await waitFor('initial commands', () => s.agentCommands().length === 2);
+  assert.deepEqual(await m.commands(id, undefined), [
+    { name: 'plan', description: 'Plan carefully' },
+    { name: 'compact', description: 'Compact context', argumentHint: 'optional focus' },
+  ]);
+
+  await s.send('meta-updates');
+  await waitFor('meta settled', () => s.state === 'idle');
+  assert.equal(m.summary(id)?.title, 'Refactored Auth Flow');
+  assert.equal(m.summary(id)?.permissionMode, 'plan');
+  assert.deepEqual(await m.commands(id, undefined), [
+    { name: 'goal', description: 'Run until done' },
+    { name: 'usage', description: 'Check usage' },
+  ]);
+});
+
+test('Antigravity background tasks, running subagents, and task output log tailing', async t => {
+  const { h, m } = await setup(t);
+  const home = join(h.root, 'agy-home');
+  writeIndexes(home);
+  Object.assign(m.registry.environment, { HOME: home });
+
+  // Unit check: agyRunningTasks picks up running subagents with type from index.
+  const subTasks = agyRunningTasks(m.registry.environment, 'shared');
+  assert.deepEqual(subTasks.map(x => [x.id, x.type, x.description, x.agentType]), [
+    ['child1', 'subagent', 'Bug Hunter', 'research'],
+  ]);
+
+  // Live session: backgrounded run_command appears in summary.tasks and serves log tail.
+  const { id } = await m.create({ cwd: h.cwd, agent: 'agy' });
+  const s = m.session(id)!;
+  assert.ok(s instanceof AgentSession);
+  await s.send('bgtask');
+  await waitFor('bgtask settled', () => s.state === 'idle');
+  assert.deepEqual(m.summary(id)?.tasks?.map(x => [x.id, x.type, x.description]), [
+    ['task-7', 'shell', 'Dev server'],
+  ]);
+
+  const out = await m.taskOutput(id, 'task-7');
+  assert.equal(out.text, 'server listening on :3000\nready\n');
+  assert.equal(out.truncated, false);
+
+  // Symlinked task log is rejected.
+  const taskDir = join(home, '.gemini', 'antigravity-cli', 'brain', s.native, '.system_generated', 'tasks');
+  symlinkSync(join(taskDir, 'task-7.log'), join(taskDir, 'task-link.log'));
+  await assert.rejects(m.taskOutput(id, 'task-link'), (e: Error & { status?: number }) => e.status === 404);
+
+  // Completion SYSTEM_MESSAGE clears the running task.
+  await s.send('bgtask-stop');
+  await waitFor('bgtask stopped', () => s.state === 'idle' && s.tasks.size === 0);
+  assert.equal(m.summary(id)?.tasks, undefined);
 });

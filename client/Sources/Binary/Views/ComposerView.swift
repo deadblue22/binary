@@ -154,7 +154,7 @@ struct ComposerView: View {
             .overlay(shape.strokeBorder(focused ? theme.c.focus.opacity(0.8) : theme.c.border, lineWidth: focused ? 1.5 : 1))
             .contentShape(shape)
             .onTapGesture { focused = true }
-            .slashCommands(buffer: buffer, focused: focused, conn: summary?.agent == nil ? controller.conn : nil, session: controller.id, mcp: $mcpOpen)
+            .slashCommands(buffer: buffer, focused: focused, conn: controller.conn, session: controller.id, mcp: $mcpOpen)
             SessionControls(controller: controller)
                 .padding(.horizontal, 4)
         }

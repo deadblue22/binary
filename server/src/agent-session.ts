@@ -3,12 +3,13 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { AgentRPC, type Payload, type RemoteAgent } from './agent-rpc.js';
 import { AgentRegistry, codexPolicy, nativeID, type AgentInfo } from './agents.js';
-import { Session, NotLiveError, type SessionHost, type ImageInput } from './session.js';
+import type { Command } from './commands.js';
+import { Session, NotLiveError, type BackgroundTask, type SessionHost, type ImageInput } from './session.js';
 import { Log } from './log.js';
 import { LocalizedError, T, errorText } from './i18n.js';
 import { preview, type Block, type Entry } from './normalize.js';
 import type { Store } from './store.js';
-import { agentPathName, agyChild, agySubagents, agyTranscript, codexSubagents, type NativeSubagent } from './native-subagents.js';
+import { agentPathName, agyChild, agyRunningTasks, agySubagents, agyTranscript, codexSubagents, type NativeSubagent } from './native-subagents.js';
 
 /** What clients get per subagent, as for Claude Code sessions. */
 export interface SubagentSummary {
@@ -73,6 +74,10 @@ export class AgentSession extends Session {
   private fragmentId?: string;
   private counter = 0;
   private tools = new Map<string, Payload>();
+  private toolStarted = new Map<string, string>();
+  private rpcStartedAt = 0;
+  private taskTimer?: NodeJS.Timeout;
+  private acpCommands: Command[] = [];
   /** Codex subagents seen in this thread's items: their path and latest activity. */
   private spawned = new Map<string, { path: string; kind: string; at: number }>();
   /** Codex subagent thread status, reported on this connection while it runs them. */
@@ -88,6 +93,9 @@ export class AgentSession extends Session {
 
   get busy() { return this.state === 'starting' || this.state === 'running' || this.state === 'waiting'; }
   override get live() { return this.busy || (this.attached && this.owned); }
+
+  /** Slash commands reported by ACP `available_commands_update`. */
+  agentCommands(): Command[] { return this.acpCommands; }
 
   static async create(registry: AgentRegistry, a: RemoteAgent, cwd: string, env: Record<string,string> | undefined,
       settings: { model?: string; permissionMode?: string }, from?: string) {
@@ -107,6 +115,7 @@ export class AgentSession extends Session {
 
   bind(rpc: AgentRPC, result?: Payload) {
     this.rpc = rpc;
+    this.rpcStartedAt = Date.now();
     this.lastActive = Date.now();
     rpc.onRequest = (m, p, id) => this.approve(m, p, id);
     rpc.onEvent = (m, p) => this.receive(m, p);
@@ -115,7 +124,9 @@ export class AgentSession extends Session {
       this.rpc = undefined;
       this.attached = false;
       this.settings = undefined;
+      this.liveMode = '';
       this.childActive.clear();
+      this.clearAgyTasks();
       if (this.busy) this.finish(err);
       this.host.markDirty(this.id);
     };
@@ -124,7 +135,12 @@ export class AgentSession extends Session {
 
   private didAttach(result: Payload) {
     this.attached = true;
-    if (this.agent === 'agy') this.setOptions(result.configOptions ?? []);
+    if (this.agent === 'agy') {
+      this.setOptions(result.configOptions ?? []);
+      const tier = result._meta?.antigravity?.tier?.name;
+      if (typeof tier === 'string' && tier) this.registry.setAgyTier(tier);
+      this.reconcileAgyTasks();
+    }
     if (result.model) this.lastModel = result.model;
     if (result.reasoningEffort) this.appliedEffort = result.reasoningEffort;
     if (this.agent === 'agy' && this.owned && this.lastModel && !this.store.get(this.id)?.initialModel) {
@@ -229,6 +245,7 @@ export class AgentSession extends Session {
         this.replay = [];
         this.counter = 0;
         this.tools.clear();
+        this.toolStarted.clear();
         const result = await rpc.call('session/load', { sessionId: this.native, cwd: this.cwd, mcpServers: [] }, 120_000);
         this.flushFragment();
         for (const e of this.replay) log.append(e);
@@ -338,6 +355,39 @@ export class AgentSession extends Session {
     switch (u.sessionUpdate) {
       case 'config_option_update': this.setOptions(u.configOptions ?? []); break;
       case 'usage_update': this.usageUpdate(u.used, u.size); break;
+      case 'available_commands_update': {
+        const list = Array.isArray(u.availableCommands) ? u.availableCommands : [];
+        this.acpCommands = list
+          .filter((c: Payload) => typeof c?.name === 'string' && c.name)
+          .map((c: Payload) => ({
+            name: c.name.replace(/^\//, ''),
+            description: typeof c.description === 'string' ? c.description : '',
+            ...(typeof c.input?.hint === 'string' && c.input.hint && { argumentHint: c.input.hint }),
+          }));
+        break;
+      }
+      case 'session_info_update': {
+        const title = typeof u.title === 'string' ? u.title.trim() : '';
+        if (title) {
+          let dirty = false;
+          const thread = this.registry.threads.get(this.id);
+          if (thread && thread.title !== title) { thread.title = title; dirty = true; }
+          if (!this.replay) {
+            const rec = this.store.get(this.id);
+            if (rec && rec.title !== title) { this.store.update(this.id, r => { r.title = title; }); dirty = true; }
+          }
+          if (dirty) this.host.markDirty(this.id);
+        }
+        break;
+      }
+      case 'current_mode_update': {
+        const mode = typeof u.currentModeId === 'string' ? u.currentModeId : '';
+        if (mode && !this.rpc?.turbo && mode !== this.liveMode) {
+          this.liveMode = mode;
+          this.host.markDirty(this.id);
+        }
+        break;
+      }
       case 'user_message_chunk': {
         this.flushFragment();
         const id = this.nextId();
@@ -353,15 +403,87 @@ export class AgentSession extends Session {
         const last = this.tools.get(id);
         const t = { ...last, ...u };
         this.tools.set(id, t);
-        if (!last) this.record(message(id, 'assistant', [this.acpToolUse(id, t)]));
+        if (!last) {
+          this.toolStarted.set(id, now());
+          this.record(message(id, 'assistant', [this.acpToolUse(id, t)]));
+        }
         if (['completed','failed','cancelled'].includes(t.status)) {
           const out = t.rawOutput ?? t.content?.map((v: Payload) => v.content?.text || v).join('\n') ?? t.status;
           this.record(message(id + '-out', 'user', [{ type: 'tool_result', toolUseId: id, text: textOf(out), isError: t.status !== 'completed' }]));
           this.tools.delete(id);
+          this.toolStarted.delete(id);
           if (t.name === 'invoke_subagent' && !this.replay) this.registry.countSubagents('agy');
         }
+        if (!this.replay) this.reconcileAgyTasks();
         break;
       }
+    }
+  }
+
+  private acpTask(id: string, t: Payload): BackgroundTask | undefined {
+    const name = typeof t.name === 'string' ? t.name : '';
+    const kind = typeof t.kind === 'string' ? t.kind : '';
+    const input = (t.rawInput && typeof t.rawInput === 'object' ? t.rawInput : {}) as Payload;
+    const startedAt = this.toolStarted.get(id) ?? now();
+    if (name === 'run_command' || kind === 'execute') {
+      const desc = input.toolSummary || input.CommandLine || input.command || t.title || 'Shell';
+      return { id, type: 'shell', description: preview(String(desc), 140), startedAt };
+    }
+    if (name === 'invoke_subagent') {
+      const agentType = typeof input.TypeName === 'string' && input.TypeName ? input.TypeName : undefined;
+      const desc = input.Role || agentType || input.Prompt || t.title || 'Subagent';
+      return { id, type: 'subagent', description: preview(String(desc), 140), ...(agentType && { agentType }), startedAt };
+    }
+    if (name === 'schedule') {
+      const desc = input.Prompt || input.CronExpression || t.title || 'Monitor';
+      return { id, type: 'monitor', description: preview(String(desc), 140), startedAt };
+    }
+    if (name === 'run_workflow') {
+      const desc = input.Description || input.ScriptPath || t.title || 'Workflow';
+      return { id, type: 'workflow', description: preview(String(desc), 140), startedAt };
+    }
+    return undefined;
+  }
+
+  private clearAgyTasks() {
+    if (this.taskTimer) { clearInterval(this.taskTimer); this.taskTimer = undefined; }
+    this.tools.clear();
+    this.toolStarted.clear();
+    if (this.tasks.size) {
+      this.tasks.clear();
+      this.host.markDirty(this.id);
+    }
+  }
+
+  private reconcileAgyTasks() {
+    if (this.agent !== 'agy') return;
+    if (!this.live || !this.rpc) { this.clearAgyTasks(); return; }
+    const next = new Map<string, BackgroundTask>();
+    const since = this.rpcStartedAt ? this.rpcStartedAt - 1000 : 0;
+    try {
+      for (const t of agyRunningTasks(this.registry.environment, this.native, since)) next.set(t.id, t);
+    } catch { /* disk read failed */ }
+    for (const [id, t] of this.tools) {
+      const task = this.acpTask(id, t);
+      if (task && !next.has(task.id)) next.set(task.id, task);
+    }
+    const changed = next.size !== this.tasks.size ||
+      [...next.entries()].some(([k, v]) => {
+        const prev = this.tasks.get(k);
+        return !prev || prev.type !== v.type || prev.description !== v.description || prev.agentType !== v.agentType;
+      });
+    if (changed) {
+      this.tasks = next;
+      this.host.markDirty(this.id);
+    }
+    if (this.busy || this.tasks.size > 0) {
+      if (!this.taskTimer) {
+        this.taskTimer = setInterval(() => this.reconcileAgyTasks(), 2000);
+        this.taskTimer.unref();
+      }
+    } else if (this.taskTimer) {
+      clearInterval(this.taskTimer);
+      this.taskTimer = undefined;
     }
   }
 
@@ -650,6 +772,7 @@ export class AgentSession extends Session {
         });
         if (this.busy && this.startedAt === started) this.turn = result.turn.id;
       } else {
+        this.reconcileAgyTasks();
         this.prompt(rpc, input);
       }
     } catch (e) {
@@ -671,6 +794,7 @@ export class AgentSession extends Session {
     this.store.update(this.id, r => { r.updatedAt = now(); if (this.context) r.context = this.context; });
     this.record({ uuid: randomUUID(), seq: 0, kind: 'result', time: now(), durationMs: this.lastActive - this.startedAt,
       isError: !!error, text: error ? this.errMsg : interrupted ? T('interrupted') : undefined });
+    if (this.agent === 'agy') this.reconcileAgyTasks();
     this.host.markDirty(this.id);
     this.host.onTurnEnd?.(this);
   }
@@ -685,7 +809,12 @@ export class AgentSession extends Session {
 
   override async stop() {
     this.finish(undefined, true);
-    this.rpc?.close();
+    this.clearAgyTasks();
+    const rpc = this.rpc;
+    if (rpc && this.agent === 'agy' && this.attached) {
+      await rpc.call('session/close', { sessionId: this.native }, 2000).catch(() => {});
+    }
+    rpc?.close();
   }
 
   override unload() {

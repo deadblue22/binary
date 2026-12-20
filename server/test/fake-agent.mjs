@@ -2,7 +2,7 @@
 // Test peer for both stdio protocols. No account, network or model required.
 import { createInterface } from 'node:readline';
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const cwd = process.env.CLAUDE_CONFIG_DIR;
@@ -28,15 +28,43 @@ if (process.argv[2] === 'models') {
   console.log('gemini-high\tGemini (High)\ngemini-low\tGemini (Low)');
   process.exit(0);
 }
+if (process.argv[2] === 'usage' && process.argv[3] === '--json') {
+  console.log(JSON.stringify({
+    status: 'SUCCESS',
+    command: {
+      name: 'usage',
+      data: {
+        groups: [
+          {
+            name: 'Gemini Models',
+            buckets: [
+              { id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.75, reset_time: '2026-12-27T00:01:02Z' },
+              { id: 'gemini-5h', window: '5h', remaining_fraction: 0.9, reset_time: '2026-12-20T04:56:04Z' },
+            ],
+          },
+          {
+            name: 'Claude and GPT models',
+            buckets: [
+              { id: '3p-weekly', window: 'weekly', remaining_fraction: 0.8, reset_time: '2026-12-22T04:30:45Z' },
+              { id: '3p-5h', window: '5h', remaining_fraction: 1 },
+            ],
+          },
+        ],
+      },
+    },
+  }));
+  process.exit(0);
+}
 const acp = process.argv[2] === 'acp';
 const emit = o => console.log(JSON.stringify({ jsonrpc: '2.0', ...o }));
 const reply = (id, result = {}) => emit({ id, result });
 const notify = (method, params) => emit({ method, params });
 const options = [
-  { id: 'mode', currentValue: 'default', options: [{ value: 'default' }, { value: 'plan' }] },
+  { id: 'mode', currentValue: 'default', options: [{ value: 'default' }, { value: 'accept-edits' }, { value: 'auto' }, { value: 'plan' }] },
   { id: 'model', currentValue: 'gemini', options: [{ value: 'gemini', name: 'Gemini' }] },
   { id: 'thought_level', currentValue: 'low', options: [{ value: 'low' }, { value: 'high' }] },
 ];
+const agyMeta = { antigravity: { tier: { name: 'Google AI Ultra', id: 'g1-ultra-tier' } } };
 let pending;
 function finish(text, cancelled = false) {
   const { id, turnId, threadId, sessionId } = pending;
@@ -60,7 +88,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   }
   switch (method) {
     case 'initialize':
-      reply(id, acp ? { agentInfo: { version: readVersion('1.5.30') }, agentCapabilities: { loadSession: true, sessionCapabilities: { list: {}, fork: {}, resume: {} } } }
+      reply(id, acp ? { agentInfo: { version: readVersion('1.5.30') }, agentCapabilities: { loadSession: true, sessionCapabilities: { list: {}, fork: {}, resume: {}, close: {} } } }
         : { userAgent: `test/${readVersion('0.169.0')}` });
       break;
     case 'initialized': break;
@@ -81,12 +109,23 @@ for await (const line of createInterface({ input: process.stdin })) {
       break;
     }
     case 'thread/start': case 'thread/fork': reply(id, { thread: { id: randomUUID() } }); break;
-    case 'session/new': case 'session/fork': reply(id, { sessionId: randomUUID(), configOptions: options }); break;
+    case 'session/new': case 'session/fork': {
+      const sessionId = randomUUID();
+      reply(id, { sessionId, configOptions: options, _meta: agyMeta });
+      notify('session/update', { sessionId, update: { sessionUpdate: 'available_commands_update', availableCommands: [
+        { name: 'plan', description: 'Plan carefully' },
+        { name: 'compact', description: 'Compact context', input: { hint: 'optional focus' } },
+      ] } });
+      break;
+    }
     case 'session/load':
       for (const sessionUpdate of ['user_message_chunk','agent_message_chunk','user_message_chunk','agent_message_chunk']) {
         notify('session/update', { sessionId: p.sessionId, update: { sessionUpdate, content: { type: 'text', text: 'again' } } });
       }
-      reply(id, { configOptions: options });
+      notify('session/update', { sessionId: p.sessionId, update: { sessionUpdate: 'available_commands_update', availableCommands: [
+        { name: 'plan', description: 'Plan carefully' },
+      ] } });
+      reply(id, { configOptions: options, _meta: agyMeta });
       break;
     case 'turn/start': case 'session/prompt': {
       const text = (p.input ?? p.prompt)[0].text;
@@ -139,6 +178,38 @@ for await (const line of createInterface({ input: process.stdin })) {
           notify('thread/status/changed', { threadId: 'kid1', status: { type: 'active', activeFlags: [] } });
         }
         finish('spawned');
+      } else if (text === 'meta-updates') {
+        notify('session/update', { sessionId: p.sessionId, update: { sessionUpdate: 'session_info_update', title: 'Refactored Auth Flow' } });
+        notify('session/update', { sessionId: p.sessionId, update: { sessionUpdate: 'current_mode_update', currentModeId: 'plan' } });
+        notify('session/update', { sessionId: p.sessionId, update: { sessionUpdate: 'available_commands_update', availableCommands: [
+          { name: 'goal', description: 'Run until done' },
+          { name: '/usage', description: 'Check usage' },
+        ] } });
+        finish('updated');
+      } else if (text === 'bgtask') {
+        const home = process.env.HOME;
+        const sys = join(home, '.gemini', 'antigravity-cli', 'brain', p.sessionId, '.system_generated');
+        mkdirSync(join(sys, 'logs'), { recursive: true });
+        mkdirSync(join(sys, 'tasks'), { recursive: true });
+        const ts = new Date().toISOString();
+        appendFileSync(join(sys, 'logs', 'transcript.jsonl'), [
+          { step_index: 0, type: 'PLANNER_RESPONSE', created_at: ts, tool_calls: [{ name: 'run_command', args: { CommandLine: 'npm run dev', toolSummary: 'Dev server' } }] },
+          { step_index: 1, type: 'RUN_COMMAND', status: 'RUNNING', created_at: ts, content: `Tool is running as a background task with task id: ${p.sessionId}/task-7\n` },
+        ].map(s => JSON.stringify(s)).join('\n') + '\n');
+        writeFileSync(join(sys, 'tasks', 'task-7.log'), 'server listening on :3000\nready\n');
+        const update = (u) => notify('session/update', { sessionId: p.sessionId, update: { toolCallId: 'call_bg', ...u } });
+        update({ sessionUpdate: 'tool_call', name: 'run_command', status: 'in_progress', rawInput: { CommandLine: 'npm run dev', toolSummary: 'Dev server' } });
+        update({ sessionUpdate: 'tool_call_update', status: 'completed', rawOutput: `Tool is running as a background task with task id: ${p.sessionId}/task-7` });
+        finish('started bg');
+      } else if (text === 'bgtask-stop') {
+        const home = process.env.HOME;
+        const sys = join(home, '.gemini', 'antigravity-cli', 'brain', p.sessionId, '.system_generated');
+        const ts = new Date().toISOString();
+        appendFileSync(join(sys, 'logs', 'transcript.jsonl'), JSON.stringify({
+          step_index: 2, type: 'SYSTEM_MESSAGE', created_at: ts,
+          content: `<SYSTEM_MESSAGE>\n[Message] timestamp=${ts} sender=${p.sessionId}/task-7 priority=MESSAGE_PRIORITY_HIGH content=Task id "${p.sessionId}/task-7" finished with result:\nCommand exited with code 0.\n</SYSTEM_MESSAGE>`,
+        }) + '\n');
+        finish('stopped bg');
       } else if (text === 'supplement') {
         setTimeout(() => finish('reply supplement'), 100);
       } else if (text !== 'hold') finish('reply ' + text);
@@ -147,7 +218,11 @@ for await (const line of createInterface({ input: process.stdin })) {
     case 'turn/interrupt': reply(id); finish('', true); break;
     case 'session/cancel': finish('', true); break;
     case 'turn/steer': reply(id); finish('steered ' + p.input[0].text); break;
-    case 'session/set_config_option': case 'thread/resume': case 'session/resume': case 'thread/name/set': reply(id); break;
+    case 'session/close':
+      if (cwd && p?.sessionId) writeFileSync(join(cwd, `closed-${p.sessionId}`), 'ok');
+      reply(id, {});
+      break;
+    case 'session/set_config_option': case 'thread/resume': case 'session/resume': case 'thread/name/set': reply(id, acp ? { _meta: agyMeta } : {}); break;
     default: emit({ id, error: { code: -32601, message: method } });
   }
 }

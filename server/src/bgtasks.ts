@@ -7,15 +7,14 @@
 import { constants } from 'node:fs';
 import { open, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
+import { agyHome } from './native-subagents.js';
 import type { BackgroundTask } from './session.js';
 
 const OUTPUT_LIMIT = 64 * 1024;
 
-/** Read the tail of a regular task log inside Claude Code's temp directory. */
-export async function readTaskOutput(root: string, project: string, session: string, task: string) {
-  if (!/^[\w-]+$/.test(project) || !/^[\w-]+$/.test(session) || !/^[\w-]+$/.test(task)) return;
+/** Read the UTF-8-safe tail of a regular log file without following symlinks. */
+async function readRegularTail(path: string) {
   try {
-    const path = join(await realpath(root), project, session, 'tasks', `${task}.output`);
     // Agent outputs can be links to transcripts. Only serve regular log files.
     if (await realpath(path) !== path) return;
     const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -32,6 +31,29 @@ export async function readTaskOutput(root: string, project: string, session: str
     } finally {
       await file.close();
     }
+  } catch (error) {
+    if (['ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? '')) return;
+    throw error;
+  }
+}
+
+/** Read the tail of a regular task log inside Claude Code's temp directory. */
+export async function readTaskOutput(root: string, project: string, session: string, task: string) {
+  if (!/^[\w-]+$/.test(project) || !/^[\w-]+$/.test(session) || !/^[\w-]+$/.test(task)) return;
+  try {
+    return await readRegularTail(join(await realpath(root), project, session, 'tasks', `${task}.output`));
+  } catch (error) {
+    if (['ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? '')) return;
+    throw error;
+  }
+}
+
+/** Read the tail of an Antigravity background task log. */
+export async function readAgyTaskOutput(env: Record<string, string | undefined>, nativeId: string, taskId: string) {
+  if (!/^[a-z0-9_-]{1,180}$/i.test(nativeId) || !/^[\w-]+$/.test(taskId)) return;
+  try {
+    const dir = join(agyHome(env), 'brain', nativeId, '.system_generated', 'tasks');
+    return await readRegularTail(join(await realpath(dir), `${taskId}.log`));
   } catch (error) {
     if (['ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? '')) return;
     throw error;

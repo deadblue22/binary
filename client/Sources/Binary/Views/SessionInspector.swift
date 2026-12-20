@@ -216,11 +216,15 @@ struct SessionInspector: View {
                 InfoRow(icon: "bolt.horizontal.circle", label: tr("Turn"), value: s.statusText)
             }
             ForEach(tasks) { t in
-                BackgroundTaskRow(task: t, onOutput: outputAction(t)) {
-                    Task {
-                        do { try await conn.stopTask(s.id, task: t.id) } catch { notice = error.localizedDescription }
-                    }
-                }
+                BackgroundTaskRow(
+                    task: t,
+                    onOutput: outputAction(t, provider: s.provider),
+                    onStop: s.provider == .claude ? {
+                        Task {
+                            do { try await conn.stopTask(s.id, task: t.id) } catch { notice = error.localizedDescription }
+                        }
+                    } : nil
+                )
             }
             if busy == 0 && s.shownState == .idle {
                 Text(idleLine(s))
@@ -250,7 +254,7 @@ struct SessionInspector: View {
     private func heldTasksCard(_ s: SessionSummary) -> some View {
         let tasks = (s.tasks ?? []).sorted { ($0.startedAt ?? .distantPast) < ($1.startedAt ?? .distantPast) }
         return InspectorCard(title: tr("Process"), trailing: tr("\(tasks.count) running")) {
-            ForEach(tasks) { t in BackgroundTaskRow(task: t, onOutput: outputAction(t), onStop: nil) }
+            ForEach(tasks) { t in BackgroundTaskRow(task: t, onOutput: outputAction(t, provider: s.provider), onStop: nil) }
             if let x = s.hold {
                 Text(tr("Running in \(x.holderName); stop them there."))
                     .font(theme.font(.caption))
@@ -260,8 +264,9 @@ struct SessionInspector: View {
         }
     }
 
-    private func outputAction(_ task: BackgroundTask) -> (() -> Void)? {
+    private func outputAction(_ task: BackgroundTask, provider: AgentKind) -> (() -> Void)? {
         guard task.type == "shell" else { return nil }
+        if provider == .agy && !task.id.hasPrefix("task-") { return nil }
         return {
             taskOutput = TaskOutputRequest(session: ref, task: task.id, title: task.description)
         }

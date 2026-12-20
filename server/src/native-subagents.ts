@@ -8,6 +8,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { RemoteAgent } from './agent-rpc.js';
 import { preview, type Block, type Entry } from './normalize.js';
+import type { BackgroundTask } from './session.js';
 
 type Row = Record<string, unknown>;
 interface Database { prepare(sql: string): { all(...params: unknown[]): Row[] }; close(): void }
@@ -29,6 +30,7 @@ export function query(path: string | undefined, sql: string, ...params: unknown[
 export interface NativeSubagent {
   id: string;
   title: string;
+  type?: string;
   prompt?: string;
   model?: string;
   startedAt?: number;
@@ -138,9 +140,11 @@ export function agySubagents(env: Record<string, string | undefined>, parent: st
     const desc = (descriptors.get(id)?.subagentDescriptor ?? {}) as Row;
     const task = agyTask(env, id, parent);
     const updated = r ? Date.parse(str(r.updatedAt).replace(' ', 'T').replace(/(\.\d{3})\d+/, '$1')) : NaN;
+    const type = str(desc.typeName) || str(r?.type);
     out.push({
       id,
-      title: str(desc.role) || (task ? preview(task.text, 80) : '') || str(desc.typeName) || str(r?.type) || id,
+      title: str(desc.role) || (task ? preview(task.text, 80) : '') || type || id,
+      ...(type && { type }),
       ...(task && { prompt: task.text, startedAt: task.at || undefined }),
       ...(Number.isFinite(updated) && { updatedAt: updated }),
       ...(num(r?.steps) !== undefined && { steps: num(r?.steps) }),
@@ -219,4 +223,94 @@ export function subagentCounts(a: RemoteAgent, env: Record<string, string | unde
     : query(agyIndex(env), `select parent_conversation_id as p, count(*) as n from conversation_summaries
         where parent_conversation_id <> '' group by parent_conversation_id`);
   return new Map(rows.filter(r => safe(str(r.p))).map(r => [`${a}-${str(r.p)}`, Number(r.n) || 0]));
+}
+
+const AGY_BG_START = /Tool is running as a background task with task id:\s*([a-z0-9_-]+)\/(task-\d+)/i;
+const AGY_SYS_BLOCK = /<SYSTEM_MESSAGE>([\s\S]*?)<\/SYSTEM_MESSAGE>/g;
+const AGY_BG_SENDER = /sender=([a-z0-9_-]+)\/(task-\d+)\b/i;
+
+function agyTaskMeta(call?: { name: string; args: Row }): { type: string; description: string; agentType?: string } {
+  const name = call?.name ?? '';
+  const args = call?.args ?? {};
+  if (name === 'schedule') {
+    return { type: 'monitor', description: str(args.Prompt) || str(args.CronExpression) || 'Monitor' };
+  }
+  if (name === 'run_workflow') {
+    return { type: 'workflow', description: str(args.Description) || str(args.ScriptPath) || 'Workflow' };
+  }
+  if (name === 'invoke_subagent') {
+    const agentType = str(args.TypeName);
+    return {
+      type: 'subagent',
+      description: str(args.Role) || agentType || str(args.Prompt) || 'Subagent',
+      ...(agentType && { agentType }),
+    };
+  }
+  return { type: 'shell', description: str(args.toolSummary) || str(args.CommandLine) || str(args.command) || name || 'Shell' };
+}
+
+/**
+ * Background tasks and running subagents of an Antigravity session, read from
+ * its transcript and subagent index.
+ */
+export function agyRunningTasks(env: Record<string, string | undefined>, nativeId: string, since = 0): BackgroundTask[] {
+  if (!safe(nativeId)) return [];
+  const running = new Map<string, BackgroundTask>();
+  const file = join(agySystem(env, nativeId), 'logs', 'transcript.jsonl');
+  if (existsSync(file)) {
+    let raw = '';
+    try { raw = readFileSync(file, 'utf8'); } catch { /* unreadable */ }
+    const open: { name: string; args: Row }[] = [];
+    for (const line of raw.split('\n')) {
+      if (!line.trim()) continue;
+      let s: Step;
+      try { s = JSON.parse(line) as Step; } catch { continue; }
+      const content = str(s.content);
+      if (s.type === 'USER_INPUT') continue;
+      if (s.type === 'SYSTEM_MESSAGE') {
+        const blocks = [...content.matchAll(AGY_SYS_BLOCK)].map(m => m[1]!);
+        for (const body of blocks.length ? blocks : [content]) {
+          if (body.includes('All your subagents and background tasks have been stopped')) {
+            running.clear();
+            continue;
+          }
+          const sender = AGY_BG_SENDER.exec(body);
+          if (sender && sender[1] === nativeId && (body.includes('finished with result:') || body.includes('was canceled with result:'))) {
+            running.delete(sender[2]!);
+          }
+        }
+        continue;
+      }
+      if (s.type === 'PLANNER_RESPONSE') {
+        for (const c of s.tool_calls ?? []) open.push({ name: c.name || '', args: toolArgs(c.args) });
+        continue;
+      }
+      const call = open.length ? open.shift() : undefined;
+      if (s.status !== 'RUNNING') continue;
+      const m = AGY_BG_START.exec(content);
+      if (!m || m[1] !== nativeId) continue;
+      const at = Date.parse(str(s.created_at));
+      if (since > 0 && Number.isFinite(at) && at < since) continue;
+      const taskId = m[2]!;
+      const meta = agyTaskMeta(call);
+      running.set(taskId, {
+        id: taskId,
+        type: meta.type,
+        description: preview(meta.description, 140),
+        ...(meta.agentType && { agentType: meta.agentType }),
+        startedAt: Number.isFinite(at) ? new Date(at).toISOString() : new Date().toISOString(),
+      });
+    }
+  }
+  for (const sub of agySubagents(env, nativeId)) {
+    if (!sub.running || running.has(sub.id)) continue;
+    running.set(sub.id, {
+      id: sub.id,
+      type: 'subagent',
+      description: sub.title,
+      ...(sub.type && { agentType: sub.type }),
+      startedAt: new Date(sub.startedAt ?? sub.updatedAt ?? Date.now()).toISOString(),
+    });
+  }
+  return [...running.values()];
 }

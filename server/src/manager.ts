@@ -26,7 +26,7 @@ import {
 } from '@anthropic-ai/claude-agent-sdk';
 import { lastMessageAt } from './activity.js';
 import { findTranscript, transcriptPath } from './history.js';
-import { readTaskOutput, runningTasks } from './bgtasks.js';
+import { readAgyTaskOutput, readTaskOutput, runningTasks } from './bgtasks.js';
 import { resumeNote, saveInterrupted, takeInterrupted, type Interrupted } from './restart.js';
 import { activeAgents, claudeVersion, withClaudeProbe, type ActiveAgent } from './claude.js';
 import { CommandProbe, toCommands, type Command } from './commands.js';
@@ -381,9 +381,10 @@ export class Manager implements SessionHost, SessionToolHost {
   /** The account's plan usage (5-hour, weekly windows), as last read. */
   private usage?: PlanUsage;
   private usageReading?: Promise<PlanUsage | undefined>;
-  /** Plan usage of the other agents' accounts (Codex), by agent. */
-  private agentUsage: { codex?: PlanUsage } = {};
+  /** Plan usage of the other agents' accounts (Codex, Antigravity), by agent. */
+  private agentUsage: { codex?: PlanUsage; agy?: PlanUsage } = {};
   private codexReading?: Promise<PlanUsage | undefined>;
+  private agyReading?: Promise<PlanUsage | undefined>;
   private subagentCounts = new Map<string, number>();
   private pendingTitles = new Map<string, string>();
   private pendingTags = new Map<string, string>();
@@ -556,7 +557,7 @@ export class Manager implements SessionHost, SessionToolHost {
   async commands(id: string | undefined, cwd: string | undefined): Promise<Command[]> {
     const s = id ? this.session(id) : undefined;
     if (id && !s) throw new HttpError(404, T('sessionNotFound'));
-    if (s instanceof AgentSession) return [];
+    if (s instanceof AgentSession) return s.agentCommands();
     const dir = (id && this.cwdFor(id)) || s?.cwd || (cwd && expandPath(cwd)) || homedir();
     const list = s?.slashCommands ?? (await this.probe.read(dir));
     const out = toCommands(list, this.terminalCommands);
@@ -931,6 +932,11 @@ export class Manager implements SessionHost, SessionToolHost {
     const s = this.session(id);
     if (!s) throw new HttpError(404, T('sessionNotFound'));
     if (!/^[\w-]+$/.test(taskId)) throw new HttpError(404, T('taskOutputUnavailable'));
+    if (backend(id) === 'agy') {
+      const output = await readAgyTaskOutput(this.registry.environment, s instanceof AgentSession ? s.native : id.slice(4), taskId);
+      if (output) return output;
+      throw new HttpError(404, T('taskOutputUnavailable'));
+    }
     const cwd = s.cwd || this.cwdFor(id);
     const standard = `claude-${process.getuid?.() ?? 'user'}`;
     const custom = this.store.get(id)?.env?.CLAUDE_CODE_TMPDIR || this.opts.env.CLAUDE_CODE_TMPDIR;
@@ -991,8 +997,13 @@ export class Manager implements SessionHost, SessionToolHost {
   onTurnEnd(s: Session): void {
     if (s instanceof AgentSession) {
       if (s.queued.length) setImmediate(() => void this.drainQueues());
-      const u = this.agentUsage.codex;
-      if (s.agent === 'codex' && (!u || Date.now() - Date.parse(u.at) > 120_000)) void this.codexUsage();
+      if (s.agent === 'codex') {
+        const u = this.agentUsage.codex;
+        if (!u || Date.now() - Date.parse(u.at) > 120_000) void this.codexUsage();
+      } else if (s.agent === 'agy') {
+        const u = this.agentUsage.agy;
+        if (!u || Date.now() - Date.parse(u.at) > 120_000) void this.agyUsage();
+      }
       return;
     }
     if (s.context) this.store.update(s.id, (r) => (r.context = s.context));
@@ -1009,6 +1020,8 @@ export class Manager implements SessionHost, SessionToolHost {
     // Codex's limits come over a connection already open, so polling may read them.
     const cu = this.agentUsage.codex;
     if (!cu || Date.now() - Date.parse(cu.at) > 300_000) void this.codexUsage();
+    const au = this.agentUsage.agy;
+    if (!au || Date.now() - Date.parse(au.at) > 300_000) void this.agyUsage();
     if (!refresh) return this.usage;
     this.usageReading ??= this.readUsage(allowProbe).finally(() => (this.usageReading = undefined));
     return this.usageReading;
@@ -1019,8 +1032,8 @@ export class Manager implements SessionHost, SessionToolHost {
   }
 
   /** Other agents' plan usage, when known; sent beside Claude's `usage`. */
-  cachedAgentUsage(): { codex?: PlanUsage } | undefined {
-    return this.agentUsage.codex ? this.agentUsage : undefined;
+  cachedAgentUsage(): { codex?: PlanUsage; agy?: PlanUsage } | undefined {
+    return this.agentUsage.codex || this.agentUsage.agy ? this.agentUsage : undefined;
   }
 
   /** Reads Codex's limits again; a failed read keeps the last good one. */
@@ -1033,6 +1046,18 @@ export class Manager implements SessionHost, SessionToolHost {
       return this.agentUsage.codex;
     }).finally(() => (this.codexReading = undefined));
     return this.codexReading;
+  }
+
+  /** Reads Antigravity's limits again; a failed read keeps the last good one. */
+  async agyUsage(): Promise<PlanUsage | undefined> {
+    this.agyReading ??= this.registry.agyUsage().then((u) => {
+      if (u && (u.available || !this.agentUsage.agy)) {
+        this.agentUsage.agy = u;
+        this.broadcastGlobal(event('agentUsage', { agent: 'agy', usage: u }));
+      }
+      return this.agentUsage.agy;
+    }).finally(() => (this.agyReading = undefined));
+    return this.agyReading;
   }
 
   // ------------------------------------------------------------ layout

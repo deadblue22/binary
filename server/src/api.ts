@@ -393,7 +393,11 @@ export function createHandler(o: ApiOptions): (req: IncomingMessage, res: Server
   // The account's plan usage (5-hour and weekly windows). ?refresh=1 reads it again now.
   route('GET', '/api/v1/usage', async ({ url }) => {
     const refresh = url.searchParams.get('refresh') === '1';
-    const [usage] = await Promise.all([m.planUsage(refresh, url.searchParams.get('probe') === '1'), refresh ? m.codexUsage() : undefined]);
+    const [usage] = await Promise.all([
+      m.planUsage(refresh, url.searchParams.get('probe') === '1'),
+      refresh ? m.codexUsage() : undefined,
+      refresh ? m.agyUsage() : undefined,
+    ]);
     return ok({ usage: usage ?? null, ...(m.cachedAgentUsage() && { agentUsage: m.cachedAgentUsage() }) });
   });
 

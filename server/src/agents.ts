@@ -33,6 +33,32 @@ export function codexPlanUsage(r: Payload): PlanUsage | undefined {
   return { available: windows.length > 0, windows, at: new Date().toISOString(), ...(plan && { plan }) };
 }
 
+/** Antigravity's `agy usage --json` answer as plan usage. */
+export function agyPlanUsage(r: Payload, plan?: string): PlanUsage | undefined {
+  const groups = r?.command?.data?.groups;
+  if (!Array.isArray(groups)) return undefined;
+  const windows: PlanUsage['windows'] = [];
+  const primary = groups.find((g: Payload) => typeof g?.name === 'string' && /gemini/i.test(g.name)) ?? groups[0];
+  for (const g of groups) {
+    const isPrimary = g === primary;
+    for (const b of Array.isArray(g?.buckets) ? g.buckets : []) {
+      if (!b || typeof b.remaining_fraction !== 'number' || !Number.isFinite(b.remaining_fraction)) continue;
+      const percent = Math.max(0, Math.min(100, Math.round((1 - b.remaining_fraction) * 1000) / 10));
+      const win = b.window === '5h' ? 'five_hour' : b.window === 'weekly' ? 'seven_day' : String(b.window || 'window');
+      const kind = isPrimary ? win : (typeof b.id === 'string' && b.id ? b.id : `${g.name || 'other'}_${win}`);
+      if (windows.some(x => x.kind === kind)) continue;
+      windows.push({
+        kind,
+        percent,
+        ...(typeof b.reset_time === 'string' && b.reset_time && { resetsAt: b.reset_time }),
+      });
+    }
+  }
+  const order = (k: string) => (k === 'five_hour' ? 0 : k === 'seven_day' ? 1 : k.endsWith('-5h') ? 2 : 3);
+  windows.sort((a, b) => order(a.kind) - order(b.kind));
+  return { available: windows.length > 0, windows, at: new Date().toISOString(), ...(plan && { plan }) };
+}
+
 export type Agent = 'claude' | RemoteAgent;
 export interface AgentModel { value: string; displayName: string; supportedEffortLevels?: string[]; defaultEffort?: string; isDefault?: boolean }
 export interface AgentInfo {
@@ -73,7 +99,7 @@ const remote: RemoteAgent[] = ['codex', 'agy'];
 const defaults = (id: RemoteAgent): AgentInfo => ({
   id, status: 'checking', models: [], canFork: id === 'codex',
   effortLevels: id === 'codex' ? ['low', 'medium', 'high', 'xhigh'] : [],
-  permissionModes: id === 'codex' ? ['on-request', 'auto-review', 'untrusted', 'read-only'] : ['default', 'accept-edits', 'plan'],
+  permissionModes: id === 'codex' ? ['on-request', 'auto-review', 'untrusted', 'read-only'] : ['default', 'accept-edits', 'auto', 'plan'],
 });
 
 export function codexPolicy(mode?: string) {
@@ -94,6 +120,7 @@ export class AgentRegistry {
   private timer?: NodeJS.Timeout;
   private lastAttempt = new Map<RemoteAgent, number>();
   private upgradeGuard?: (a: RemoteAgent) => boolean;
+  private agyTier?: string;
 
   constructor(private cfg: Config, private env: Record<string, string>,
     private changed: () => void, private dirty: (id: string) => void) {
@@ -154,6 +181,23 @@ export class AgentRegistry {
     }
   }
 
+  /** Records Antigravity's subscription tier from ACP session metadata. */
+  setAgyTier(tier: string) {
+    if (tier) this.agyTier = tier;
+  }
+
+  /** Antigravity plan limits, read from `agy usage --json`; undefined when agy isn't ready. */
+  async agyUsage(): Promise<PlanUsage | undefined> {
+    if (!this.enabled('agy') || this.info.agy.status !== 'ready') return undefined;
+    try {
+      const { stdout } = await promisify(execFile)(this.cfg.data.agentPaths?.agy || 'agy', ['usage', '--json'],
+        { env: this.env, cwd: this.env.HOME || homedir(), timeout: 20_000 });
+      return agyPlanUsage(JSON.parse(stdout) as Payload, this.agyTier);
+    } catch {
+      return undefined;
+    }
+  }
+
   checkMode(a: RemoteAgent, mode?: string) {
     if ((mode === 'full-access' || mode === 'turbo') && (!this.cfg.data.allowBypassPermissions || !this.info[a].permissionModes.includes(mode)))
       throw new LocalizedError(T('modeNotAllowed', { value: mode }));
@@ -196,7 +240,7 @@ export class AgentRegistry {
   // conversation. The CLI prints one tab-separated row per effort variant.
   private async agyModels(): Promise<AgentModel[]> {
     const { stdout } = await promisify(execFile)(this.cfg.data.agentPaths?.agy || 'agy', ['models'],
-      { env: this.env, cwd: this.env.HOME || homedir(), timeout: 6000 });
+      { env: this.env, cwd: this.env.HOME || homedir(), timeout: 20_000 });
     const models = new Map<string, AgentModel>();
     for (const line of stdout.split(/\r?\n/)) {
       const [id, label] = line.split('\t');
