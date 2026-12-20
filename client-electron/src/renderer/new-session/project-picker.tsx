@@ -217,7 +217,15 @@ function PickerRow(r: {
     f();
   };
   return (
-    <div class={cx('pk-row continuous', r.highlighted && 'on')} data-id={r.id} role="option" aria-selected={!!r.highlighted} onClick={r.onPick} onContextMenu={r.onMenu}>
+    // Focusable like the Swift row (a Button): Tab reaches it, ↩ or Space picks it (Open Folder… has no other key).
+    <div class={cx('pk-row continuous', r.highlighted && 'on')} data-id={r.id} role="option" aria-selected={!!r.highlighted} tabIndex={0} onClick={r.onPick} onContextMenu={r.onMenu}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          r.onPick();
+        }
+      }}>
       <Icon name={r.icon} class="pk-icon" />
       <div class="pk-text">
         <div class="pk-title">{r.title}</div>

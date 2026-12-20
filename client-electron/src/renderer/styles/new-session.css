@@ -54,7 +54,7 @@
 .pk-sub { font-size: var(--small); color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
 .pk-check { flex: none; font-size: var(--caption); color: var(--focus); --icon-stroke: 2.4; }
 .pk-row .pk-hover { display: none; }
-.pk-row:hover .pk-hover { display: inline-flex; }
+.pk-row:hover .pk-hover, .pk-row:focus-within .pk-hover { display: inline-flex; }
 .pk-key { flex: none; min-width: 34px; text-align: right; font-size: var(--small); color: var(--text-faint); font-variant-numeric: tabular-nums; }
 
 /* ---- the project editor ---- */
