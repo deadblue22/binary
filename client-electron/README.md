@@ -53,15 +53,28 @@ main process (src/main)          network utility process (src/net)        render
   composer that read it.
 - **Transcript** (`renderer/transcript/`) is built from the benchmark
   prototype's renderer:
-  - Its own virtualizer, with heights in a Fenwick tree and one read/write
-    pass per frame.
-  - Rows are anchored across history pages and measurements, and heights are
-    measured while idle.
-  - Markdown is parsed once, in the worker. Streaming re-parses only the open
-    last block.
+  - Its own virtualizer (`transcript.ts`), with heights in a Fenwick tree
+    and one read/write pass per frame. Items are keyed by a position that
+    never changes (a page of history counts down from the first row), in a
+    tree with room at both ends (`fenwick.ts` `SlotTree`), so a page costs
+    O(log n) per new row and renumbers nothing.
+  - Rows are anchored across history pages, measurements, resizes and open /
+    close; following the end (within 40 pt) keeps it in view through
+    viewport changes. Heights are measured while idle, before a row shows.
+  - Markdown is parsed once, in the worker (`markdown.ts`). Streaming
+    re-parses only the open last block.
   - `items.ts` maps entries to rows as the Swift `TranscriptBuilder` does,
     pairing tool results with their calls. It does this incrementally, with
-    append, prepend, in-place update and remove operations.
+    append, prepend, in-place update and remove operations, and answers find.
+  - Row DOM: `rows.ts`; around it `pane.ts` (find bar, "Latest"),
+    `find.ts` / `find-view.tsx`, `images.ts` / `image-viewer.tsx`,
+    `source.ts` (the shared worker, `TranscriptSource`, `EntriesSource` for a
+    read-only transcript without paging).
+  - Plug-in points for later packages: `tools/registry.ts`
+    `registerToolInput(name, render)` for a tool card's input; `markdown.ts`
+    for the Markdown renderer (rows, streaming, notification and card bodies
+    all go through it); `Transcript.hooks` for link clicks, "View output" and
+    subagent links.
 - **Settings folder.** `~/Library/Application Support/Binary Electron/`, or
   `BINARY_ELECTRON_DIR`. Never the Swift client's folder. The local binaryd
   is found through `$BINARY_HOME/server.json` (default `~/.binary`).
@@ -159,11 +172,14 @@ node ../bench/run.mjs --stack electron-app                                      
     starred projects; until provided, project sections are named by folder
     and Star / Edit / Delete are left out of the menus).
 - Session view:
-  - The transcript shows user, assistant, thinking, tool (paired with its
-    result), system and result rows.
+  - The transcript shows every row kind of the Swift client: user bubbles
+    (long-text cut, images and the viewer), assistant Markdown, thinking,
+    collapsed tool lines and cards, notifications, app events, pills, the
+    compaction summary, results, activity and streaming rows.
   - History pages load automatically near the top.
   - Live entries and streaming partials appear as they arrive.
-  - The view sticks to the bottom.
+  - The view sticks to the bottom; "Latest" brings it back.
+  - Find in the conversation (⌘F, ⌘G, ⇧⌘G) and jump to a message (`jumpTo`).
   - Permission cards: tool (Allow / Always Allow / Deny with a reason; Allow once or for this turn for Codex and Antigravity), question and plan cards; ⌘↩ answers the first card.
   - Header: window title, "Provider · project · server", the title menu (fork, rename, copy id / resume command / folder, take over, stop), the offline icon, the inspector toggle.
   - Exactly one bottom bar: view-only, agent unavailable, handoff, or the composer.
@@ -230,7 +246,7 @@ node ../bench/run.mjs --stack electron-app                                      
 | Sidebar | `renderer/sidebar/`, `state/session-list.ts`, `state/sidebar-organizer.ts`, `state/sidebar-projects.ts`, `styles/sidebar.css` | `ui/status.ts`, `ui/format.ts`, `ui/title-status.ts` |
 | Cache, resume, offline | `src/net/` (cache next to `session-stream.ts`), `state/session.ts` | `shared/protocol.ts` |
 | Transcript engine and rows | `renderer/transcript/` (`transcript.ts`, `items.ts`, `prep.ts`) | `prep.ts` layout constants, `ui/format.ts` |
-| Tool cards, Markdown, file preview | `renderer/transcript/tools/` (new), `prep.ts` `toolInputHtml` | `tool-info.ts` |
+| Tool cards, Markdown, file preview | `renderer/transcript/tools/` (`registry.ts`), `transcript/markdown.ts` | `tool-info.ts`, `Transcript.hooks` |
 | Composer, controls, permissions | `renderer/composer/`, `styles/composer.css` | `state/session.ts` |
 | Inspector, subagents, tasks, usage | `renderer/inspector/` (new) | `transcript/` for subagent transcripts |
 | New session, projects, agents | `renderer/new-session/` (new) | `composer/`, `main/files.ts` |
@@ -248,7 +264,7 @@ private buttons, fields or icons; extend them here when something is missing.
   - shape: `--card-radius --control-radius --row-radius --chip-radius --bubble-radius --gutter --send-button`, `--card-shadow`, `--heading-weight`, fonts `--font --font-mono`.
 - Continuous corners: add class `continuous` and use the `--card-corner`, `--control-corner`, `--row-corner`, `--chip-corner` or `--bubble-corner` radius.
 - `<html data-style="binary|primary" data-size="small|medium|large|xlarge">`; dark comes from `prefers-color-scheme`. Style-specific CSS: `:root[data-style="primary"] .x { … }`.
-- In JS: `theme.value` (`state/appearance.ts`: `base`, `size[role]`, `lineSpacing`, `readingWidth`, `shape`, `style`, `lang`), `typeScale(base)` and `shapeOf(style)` (`shared/appearance.ts`), `PALETTES[style][light|dark]` (`theme/palette.ts`). A view whose layout constants depend on the text size reads `theme.value` (the transcript's `L` must follow `typeScale(theme.value.base)`).
+- In JS: `theme.value` (`state/appearance.ts`: `base`, `size[role]`, `lineSpacing`, `readingWidth`, `shape`, `style`, `lang`), `typeScale(base)` and `shapeOf(style)` (`shared/appearance.ts`), `PALETTES[style][light|dark]` (`theme/palette.ts`). A view whose layout constants depend on the text size reads `theme.value` (the transcript reads its sizes from the theme's CSS variables and measures every row again when the text size or style changes).
 
 ### State and helpers
 
