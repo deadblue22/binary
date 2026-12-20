@@ -59,15 +59,17 @@ export type IconButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'ico
   help: string;
   /** Shows as pressed (a toggle that is on). */
   active?: boolean;
+  /** A small spinner in place of the glyph (`ProgressView().controlSize(.mini)` as the label), e.g. while a stop or a refresh runs. */
+  busy?: boolean;
   ref?: Ref<HTMLButtonElement>;
 };
 
 /** A borderless icon button that highlights on hover (IconButtonStyle, 26 pt). */
-export function IconButton({ icon, size = 26, iconSize, tint, help, active, class: c, style, type = 'button', ...rest }: IconButtonProps) {
+export function IconButton({ icon, size = 26, iconSize, tint, help, active, busy, class: c, style, type = 'button', ...rest }: IconButtonProps) {
   const st = { '--k-size': size + 'px', ...(tint ? { color: tint } : {}), ...(typeof style === 'object' ? style : {}) } as CSSProperties;
   return (
     <button type={type} class={cx('k-icon-btn continuous', active && 'k-active', !!tint && 'k-tinted', c as string)} style={st} title={help} aria-label={help} aria-pressed={active} {...rest}>
-      <Icon name={icon} size={iconSize ?? Math.round(Math.max(12, size * 0.54))} />
+      {busy ? <span class="k-spinner k-mini" role="progressbar" aria-label={help} /> : <Icon name={icon} size={iconSize ?? Math.round(Math.max(12, size * 0.54))} />}
     </button>
   );
 }
