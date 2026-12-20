@@ -11,6 +11,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = dirname(fileURLToPath(import.meta.url));
+// Node runs the TypeScript directly (type stripping), so the theme has one source.
+const { themeCss } = await import('./src/renderer/theme/theme.ts');
 const out = join(root, 'dist');
 const watch = process.argv.includes('--watch');
 
@@ -28,9 +30,10 @@ function copyStatic() {
   mkdirSync(join(out, 'renderer'), { recursive: true });
   mkdirSync(join(out, 'bench'), { recursive: true });
   copyFileSync(join(root, 'src/renderer/index.html'), join(out, 'renderer/index.html'));
-  // One stylesheet: theme tokens first, then components.
-  const css = ['theme.css', 'app.css', 'sidebar.css', 'transcript.css', 'composer.css']
-    .map((f) => `/* ${f} */\n` + readFileSync(join(root, 'src/renderer/styles', f), 'utf8'))
+  // One stylesheet: the theme (generated from src/renderer/theme), the UI kit, then the views.
+  const css = [themeCss()]
+    .concat(['app.css', 'kit.css', 'sidebar.css', 'transcript.css', 'composer.css', 'settings.css']
+      .map((f) => `/* ${f} */\n` + readFileSync(join(root, 'src/renderer/styles', f), 'utf8')))
     .join('\n');
   writeFileSync(join(out, 'renderer/app.css'), css);
   // The Swift client's translation table, keyed by the English text, is the single source.
