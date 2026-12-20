@@ -2,8 +2,9 @@
 // shownState, Views/SidebarRows.swift status slot, Views/Format.swift
 // StatusDot). One copy: every view that shows a status uses these.
 
-import type { SessionState, Summary } from '../../shared/wire.ts';
+import type { Holder, SessionState, Summary } from '../../shared/wire.ts';
 import { tr } from '../../shared/i18n.ts';
+import { esc } from './html.ts';
 
 /** The raw state; read-only history that older servers marked external counts as idle. */
 export function status(s: Summary): SessionState {
@@ -43,7 +44,7 @@ export type Indicator =
   | null;
 
 /** running/external pulse; waiting/error solid; background solid green; live a hollow green ring. */
-export type Dot = 'running' | 'external' | 'waiting' | 'error' | 'background' | 'live';
+export type Dot = 'running' | 'external' | 'waiting' | 'error' | 'background' | 'live' | 'idle';
 
 export function indicator(s: Summary, pending = s.pending, viewOnly = false): Indicator {
   const st = shownState(s);
@@ -149,4 +150,71 @@ export function statusChipHtml(status: string, done: boolean, lit = false): stri
 
 function escAttr(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+}
+
+// ---- StatusDot, PulseRing, StatusPill (Views/Format.swift) ------------------------
+// CSS in styles/status.css: an 8 pt dot in a 14 pt frame; running, starting and
+// external pulse (a compositor-only ring); idle is a hollow ring, green when a
+// process is open; idle with background work is solid green.
+
+/** Idle, but background tasks still run (SessionSummary.hasBackgroundWork). */
+export const hasBackgroundWork = (s: Summary) => busyTasks(s).length > 0;
+
+/** The dot's look for a shown state. */
+export function dotKind(state: SessionState, live: boolean, background = false): Dot {
+  switch (state) {
+    case 'running':
+    case 'starting':
+      return 'running';
+    case 'external':
+      return 'external';
+    case 'waiting':
+      return 'waiting';
+    case 'error':
+      return 'error';
+    case 'idle':
+      return background ? 'background' : live ? 'live' : 'idle';
+  }
+}
+
+/** The dot's tooltip: the state, plus " · background tasks running" or " · process running" when idle. */
+export function dotTitle(state: SessionState, live: boolean, background = false): string {
+  if (state !== 'idle') return stateLabel(state);
+  if (background) return stateLabel(state) + tr(' · background tasks running');
+  return stateLabel(state) + (live ? tr(' · process running') : '');
+}
+
+/** A session held by another program, by its holder (ExternalHold.shortName). */
+export function holderName(holder: Holder | string): string {
+  switch (holder) {
+    case 'desktop': return tr('Claude desktop');
+    case 'tmux': return 'tmux';
+    case 'terminal': return tr('Terminal');
+    case 'ide': return 'IDE';
+    default: return tr('another app');
+  }
+}
+
+export interface PillOptions {
+  state: SessionState;
+  live: boolean;
+  /** The program a turn is running in, named in the pill. */
+  holder?: Holder | string;
+  background?: boolean;
+  /** Replaces the state's own label (SessionSummary.statusText). */
+  text?: string;
+}
+
+/** StatusPill's label. */
+export function pillLabel(o: PillOptions): string {
+  if (o.text && (o.state !== 'idle' || (!o.live && !o.background))) return o.text;
+  if (o.state === 'external' && o.holder) return tr('Working in {0}', holderName(o.holder));
+  if (o.state !== 'idle') return stateLabel(o.state);
+  if (o.background) return tr('Idle · background tasks running');
+  return o.live ? tr('Idle · process running') : stateLabel(o.state);
+}
+
+/** StatusPill as markup: the dot and the label on a 13% tint of the state's color. */
+export function statusPillHtml(o: PillOptions): string {
+  return `<span class="status-pill pill-${o.state === 'starting' ? 'running' : o.state}">${statusDotHtml(o.state, o.live, !!o.background)}<span>${esc(pillLabel(o))}</span></span>`;
 }
