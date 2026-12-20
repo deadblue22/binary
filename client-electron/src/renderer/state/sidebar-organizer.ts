@@ -440,7 +440,8 @@ export class Organizer {
    */
   receive(server: string, layout: Layout): void {
     // Fields a server leaves out (older or newer than this client expects) read as empty and never stamped.
-    const remote: Layout = { ...layout, pinned: layout.pinned ?? [], archived: layout.archived ?? [], groupOrder: layout.groupOrder ?? [], at: { pinned: 0, archived: 0, groupOrder: 0, projects: 0, ...(layout.at as Partial<Layout['at']> | undefined) } };
+    const whole = !!layout.at && Array.isArray(layout.pinned) && Array.isArray(layout.archived) && Array.isArray(layout.groupOrder);
+    const remote: Layout = whole ? layout : { ...layout, pinned: layout.pinned ?? [], archived: layout.archived ?? [], groupOrder: layout.groupOrder ?? [], at: { pinned: 0, archived: 0, groupOrder: 0, projects: 0, ...(layout.at as Partial<Layout['at']> | undefined) } };
     this.remote.set(server, remote);
     const old = this.layout(server);
     const l: ServerLayout = { ...old, pinned: new Set(old.pinned), archived: new Set(old.archived) };
