@@ -181,7 +181,12 @@ async function serveImage(path: string): Promise<Response> {
   return new Response(r.data as Uint8Array<ArrayBuffer>, { headers: { 'content-type': r.type, 'cache-control': 'private, max-age=604800, immutable' } });
 }
 
+/** Restarts of the network process: 1 s doubling to 30 s while it keeps ending within a minute of starting. */
+let netStarted = 0;
+let netRestartDelay = 0;
+
 function startNet(): void {
+  netStarted = Date.now();
   net = utilityProcess.fork(join(DIST, 'net', 'net.cjs'), [], {
     serviceName: 'Binary Network',
     stdio: 'pipe',
@@ -195,14 +200,19 @@ function startNet(): void {
     waiting.delete(m.id);
     fn(m);
   });
-  net.on('exit', (code) => {
-    if (app.isReady() && !quitting) {
-      console.error(`network process exited (${code}); restarting`);
+  const proc = net;
+  proc.on('exit', (code) => {
+    if (net !== proc || !app.isReady() || quitting) return;
+    netRestartDelay = Date.now() - netStarted > 60_000 ? 0 : Math.min(30_000, Math.max(1000, netRestartDelay * 2));
+    console.error(`network process exited (${code}); restarting${netRestartDelay ? ` in ${netRestartDelay / 1000} s` : ''}`);
+    net = undefined;
+    setTimeout(() => {
+      if (quitting || net) return;
       startNet();
       if (win && !win.isDestroyed()) connectRenderer(win);
       const sw = settingsWindow();
       if (sw) connectRenderer(sw);
-    }
+    }, netRestartDelay);
   });
   watchSessions();
   sendConfig();
@@ -223,8 +233,10 @@ function watchSessions(): void {
 
 /** Hands the renderer one end of a channel whose other end goes to the network process. */
 function connectRenderer(w: BrowserWindow): void {
+  // While the network process restarts, windows are connected once it is back (startNet's exit handler).
+  if (!net) return;
   const { port1, port2 } = new MessageChannelMain();
-  net!.postMessage({ t: 'port' } satisfies MainToNet, [port1]);
+  net.postMessage({ t: 'port' } satisfies MainToNet, [port1]);
   w.webContents.postMessage('net-port', null, [port2]);
 }
 
