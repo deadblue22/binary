@@ -34,13 +34,13 @@ export interface ControlsModel {
 }
 
 /** A compact menu label: icon, text, small chevron, hover highlight. */
-export function ControlLabel({ icon, text, note, showText = true, tint, help, onClick, class: c, ref }: {
-  icon: string; text: string; note?: string; showText?: boolean; tint?: string; help?: string; onClick: (e: MouseEvent) => void; class?: string; ref?: Ref<HTMLButtonElement>;
+export function ControlLabel({ icon, text, note, showText = true, tint, help, onClick, class: c, ref, disabled }: {
+  icon: string; text: string; note?: string; showText?: boolean; tint?: string; help?: string; onClick: (e: MouseEvent) => void; class?: string; ref?: Ref<HTMLButtonElement>; disabled?: boolean;
 }) {
   // The value too: the icons-only bar hides it.
   const tip = [help, showText ? (note ? `${note} · ${text}` : text) : ''].filter(Boolean).join('\n');
   return (
-    <button ref={ref} type="button" class={cx('ctl-label continuous', c)} style={tint ? { color: tint } : undefined} title={tip} aria-haspopup="menu" onClick={onClick}>
+    <button ref={ref} type="button" class={cx('ctl-label continuous', c)} style={tint ? { color: tint } : undefined} title={tip} aria-haspopup="menu" disabled={disabled} onClick={onClick}>
       <Icon name={icon} class="ctl-icon" />
       <span class="ctl-text">
         {note && <span class="ctl-note">{note + ' ·'}</span>}

@@ -99,9 +99,8 @@ export function ProjectEditor({ draft: initial, isNew, onSave, onDelete, onClose
           <TextField plain class="pe-path" value={draft.folder} onValue={(folder) => set({ folder })} placeholder="/path/to/project" />
           {checking && <Spinner mini />}
           <span class={isRepo ? '' : 'pe-off'}>
-            <ControlLabel icon="arrow.triangle.branch" text={draft.branch ?? git?.current ?? tr('Branch')} class="pe-branch"
+            <ControlLabel icon="arrow.triangle.branch" text={draft.branch ?? git?.current ?? tr('Branch')} class="pe-branch" disabled={!isRepo}
               onClick={async (e) => {
-                if (!isRepo) return;
                 const cur = draft.branch ?? '';
                 const items = [
                   { id: '\u0000', label: tr('Current') + (git?.current ? ` (${git.current})` : ''), checked: cur === '' },
