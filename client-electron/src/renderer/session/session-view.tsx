@@ -136,7 +136,8 @@ export function SessionView() {
   return (
     <main class="detail" {...drop.handlers}>
       {ctl ? <SessionHeader ctl={ctl} /> : sub ? <SubagentHeader ctl={sub} /> : <div class="toolbar drag" />}
-      <div class={'transcript-pane' + (ctl || sub ? '' : ' invisible')} ref={host} />
+      {/* Keyed: the transcript lives in this element, and an unkeyed diff reused it for the header's placeholder when a session gave way to the new-session screen (the transcript was left detached, empty for every later session). */}
+      <div key="transcript-pane" class={'transcript-pane' + (ctl || sub ? '' : ' invisible')} ref={host} />
       {ctl && !ctl.loaded.value && <LoadingView />}
       {sub && !sub.loaded.value && <LoadingView />}
       {ctl && <SavedCopyHint ctl={ctl} />}

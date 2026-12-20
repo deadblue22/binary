@@ -84,7 +84,11 @@ exports.run = async ({ win, openSettings }) => {
   key('Return');
   const child = await until('child selected', `const s = B.selection.value; return s && !B.newSession() && s.session !== ${JSON.stringify(created)} && s.session`, 20000);
   await until('child summary', `const s = B.list.server(${JSON.stringify(server)}).nodes.get(${JSON.stringify(child)})?.s; return s && s.parentId === ${JSON.stringify(created)}`, 15000);
-  log('child session', child, 'has parentId', created);
+  // The screen came after a session was shown: the child's transcript shows in the window (it was once left detached and empty).
+  await until('child transcript shown', `const t = B.transcript(); return t.scroller.isConnected && t.scroller.clientHeight > 0 && [...document.querySelectorAll('.transcript .row.user')].some((e) => e.textContent.includes('child please'))`, 20000);
+  await js(`B.select({ server: ${JSON.stringify(server)}, session: ${JSON.stringify(created)} }); return true`);
+  await until('first session shown again', `return [...document.querySelectorAll('.transcript .row.md')].some((e) => e.textContent.includes('echo: first from new session'))`, 15000);
+  log('child session', child, 'has parentId', created, '; transcripts show after the new-session screen');
 
   // 4. ⌥⌘0: a new project with an environment variable (an invalid name blocks Save).
   await js(`B.runAction('newSession'); return true`);
