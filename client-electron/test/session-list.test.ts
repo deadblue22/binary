@@ -370,6 +370,14 @@ test('rows by pixel range match rows by index, with nested rows shorter', () => 
   assert.equal(byY.length, byIndex.length);
   assert.deepEqual(describe(byY.map((x) => x.row)), describe(byIndex));
   for (let k = 1; k < byY.length; k++) assert.equal(byY[k].y, byY[k - 1].y + byY[k - 1].h);
+  for (const x of byY) assert.equal(m.offsetOf(x.i), x.y);
+  assert.equal(m.offsetOf(byY.length), m.height());
+  // With a group above and a footer line below.
+  m.upsert('A', sum('g1', { tag: 'G' }));
+  m.upsert('A', sum('old', { updatedAt: ago(5 * DAY) }));
+  const again = m.rowsIn(0, m.height());
+  assert.ok(again.some((x) => x.row.t === 'older') && again.some((x) => x.row.t === 'header' && x.row.h === 'group'));
+  for (const x of again) assert.equal(m.offsetOf(x.i), x.y);
   const mid = m.rowsIn(300, 400);
   assert.ok(mid[0].y <= 300 && mid[0].y + mid[0].h > 300);
   assert.equal(m.offsetOf(mid[0].i), mid[0].y);

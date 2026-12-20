@@ -1671,16 +1671,46 @@ export class SessionListModel {
     return out;
   }
 
-  /** The top (px) of row `i`. */
+  /** The top (px) of row `i`. Costs the blocks and the extra rows before it, not the root rows. */
   offsetOf(i: number): number {
     this.layout();
     for (const b of this.blocks) {
       if (i >= b.i + b.n) continue;
+      let k = i - b.i;
       let y = b.y;
-      for (let k = 0; k < i - b.i; k++) y += this.rowH(this.rowIn(b, k));
+      if (b.head) {
+        if (k <= 0) return y;
+        y += this.rowH(b.head);
+        k--;
+      }
+      if (k < b.body) return y + this.bodyOffset(b, k);
+      y += b.bodyH;
+      for (let j = 0; j < k - b.body; j++) y += this.rowH(b.footRows[j]);
       return y;
     }
     return this.totalH;
+  }
+
+  /** The top (px, from the body's top) of body row `k` of block `b` (as bodyRow lays them out). */
+  private bodyOffset(b: Block, k: number): number {
+    const R = this.metrics.root;
+    let roots = 0;
+    let rows = 0;
+    let at = 0;
+    for (const s of b.segs) {
+      const plain = s.rank - b.from + 1 - roots;
+      if (k < rows + plain) return at + (k - rows) * R;
+      at += plain * R;
+      rows += plain;
+      roots += plain;
+      if (k < rows + s.rows.length) {
+        for (let j = 0; j < k - rows; j++) at += this.rowH(s.rows[j]);
+        return at;
+      }
+      at += s.h;
+      rows += s.rows.length;
+    }
+    return at + (k - rows) * R;
   }
 
   // ---- places, order, stepping ----------------------------------------------------------------
