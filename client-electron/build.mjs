@@ -1,7 +1,7 @@
 // Builds everything into dist/ with esbuild:
 //   dist/main/main.cjs, dist/main/preload.cjs   main process and preload (CommonJS)
 //   dist/net/net.cjs                            network utility process
-//   dist/renderer/{index.html,app.js,worker.js,app.css,zh-Hans.json}
+//   dist/renderer/{index.html,app.js,worker.js,image-worker.js,app.css,zh-Hans.json}
 //   dist/bench/{main.cjs,preload.cjs,app.js,index.html,bench.css}
 // `node build.mjs --watch` rebuilds on change.
 
@@ -23,7 +23,7 @@ const builds = [
   { ...node, entryPoints: { 'main/main': 'src/main/main.ts', 'main/preload': 'src/preload/preload.ts', 'net/net': 'src/net/main.ts', 'bench/main': 'bench/main.ts', 'bench/preload': 'bench/preload.ts' }, outdir: out, outExtension: { '.js': '.cjs' } },
   { ...web, format: 'esm', entryPoints: { 'renderer/app': 'src/renderer/main.tsx', 'bench/app': 'bench/app.ts' }, outdir: out },
   // Classic worker: works with `new Worker(url)` under the page's CSP.
-  { ...web, format: 'iife', entryPoints: { 'renderer/worker': 'src/renderer/transcript/worker.ts' }, outdir: out },
+  { ...web, format: 'iife', entryPoints: { 'renderer/worker': 'src/renderer/transcript/worker.ts', 'renderer/image-worker': 'src/renderer/composer/image-worker.ts' }, outdir: out },
 ];
 
 function copyStatic() {
