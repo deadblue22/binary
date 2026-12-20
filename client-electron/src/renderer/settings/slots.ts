@@ -6,4 +6,6 @@
 // also runs this in the main window, so a module here may install other
 // per-window things (provideLocalCache, setShortcutLabeler) as well.
 
+import './shortcuts-tab.tsx';
+
 export {};
