@@ -97,21 +97,23 @@ export function ControlsBar({ m, leading }: { m: ControlsModel; leading?: Compon
   const bar = useRef<HTMLDivElement>(null);
   const s = m.summary;
 
-  // ViewThatFits: the most detailed density that fits the width.
+  // ViewThatFits: the most detailed density that fits the width, after every render (the labels change) and on resize.
+  const fit = () => {
+    const w = wrap.current;
+    const b = bar.current;
+    if (!w || !b) return;
+    for (const d of ['full', 'compact', 'icons'] as Density[]) {
+      b.dataset.density = d;
+      if (b.scrollWidth <= w.clientWidth + 0.5 || d === 'icons') break;
+    }
+  };
+  useLayoutEffect(fit);
   useLayoutEffect(() => {
-    const w = wrap.current!;
-    const b = bar.current!;
-    const fit = () => {
-      for (const d of ['full', 'compact', 'icons'] as Density[]) {
-        b.dataset.density = d;
-        if (b.scrollWidth <= w.clientWidth + 0.5 || d === 'icons') break;
-      }
-    };
-    fit();
-    const ro = new ResizeObserver(fit);
-    ro.observe(w);
+    // One observer for the bar's life, not one per render.
+    const ro = new ResizeObserver(() => fit());
+    ro.observe(wrap.current!);
     return () => ro.disconnect();
-  });
+  }, []);
 
   const mode = m.mode;
   const risky = unrestricted(mode);
