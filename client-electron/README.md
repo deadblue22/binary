@@ -364,6 +364,18 @@ BENCH_INSPECTOR=1 node ../bench/run.mjs --stack electron-app --out /tmp/b.json  
     `openSubagent({server, session, agent})`, `loadSubagents(server, session)`;
     `inspector/subagent-view.tsx` `shownSubagent` (the subagent shown, with its parent `session` for file links);
     `state/open-session.ts` `openSession` (the open session's controller as a signal).
+- GitHub references (`renderer/github/`, PARITY WP-F) for the inspector:
+  `<GitHubReferences session={controller} card={({ title, count, children }) => …} />`
+  renders the list inside the card the inspector supplies (title "Pull
+  Requests" / "Issues" / "Issues and PRs", count), or nothing when there is
+  nothing to list. References come from the network process (`githubReferences`:
+  loaded rows, rows the cache trimmed, and the history before them, which
+  `scanReferenceHistory` pages back by `beforeUuid` and the cache keeps as
+  `referenceHistory`). Details are read from the server (`GET /github/issue`,
+  when its info has `githubIssueDetails`), else from api.github.com by the
+  main process with the Mac's `gh` login (`src/main/github.ts`; the token
+  never reaches the page); 4 at a time, 15 s each, kept 5 minutes (failures
+  too). Rows open github.com in the browser; the hover card shows after 220 ms.
 - English and Chinese at run time through `tr()`, keyed by the same text as
   `client/Resources/zh-Hans.json` (copied into the build).
 
