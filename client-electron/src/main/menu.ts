@@ -8,7 +8,7 @@
 import { app, BrowserWindow, ipcMain, Menu, type MenuItemConstructorOptions } from 'electron';
 import { canStepFontSize, stepFontSize } from '../shared/appearance.ts';
 import { isActionId, type ActionId } from '../shared/shortcuts.ts';
-import { flatItems, menuTemplate, type MenuItemData } from './menu-template.ts';
+import { flatItems, menuTemplate, type AppCommand, type MenuItemData } from './menu-template.ts';
 import type { AppearanceStore } from './appearance.ts';
 import type { ShortcutStore } from './shortcuts.ts';
 
@@ -18,6 +18,8 @@ export interface MenuDeps {
   /** The main window, if one is open. */
   mainWindow(): BrowserWindow | undefined;
   openSettings(): void;
+  /** Help → Show Log in Finder. */
+  revealLog?(): void;
 }
 
 const TEXT_SIZE: ReadonlySet<string> = new Set(['biggerText', 'smallerText', 'defaultTextSize']);
@@ -63,10 +65,11 @@ export class AppMenu {
   }
 
   /** Runs an action as its menu item does (tests: `run(id)`). */
-  run(id: ActionId | 'settings', source: 'menu' | 'key' | 'forward' = 'menu'): void {
+  run(id: ActionId | AppCommand, source: 'menu' | 'key' | 'forward' = 'menu'): void {
     this.log.push({ action: id, viaKey: source !== 'menu' });
     if (this.log.length > 50) this.log.shift();
     if (id === 'settings') return this.deps.openSettings();
+    if (id === 'revealLog') return this.deps.revealLog?.();
     const w = this.deps.mainWindow();
     if (!w) {
       if (TEXT_SIZE.has(id) && this.textSizeEnabled(id)) this.runTextSize(id);
@@ -103,7 +106,7 @@ export class AppMenu {
   private refresh(): void {
     if (!this.menu) return;
     for (const it of flatItems(this.template)) {
-      if (!it.action || it.action === 'settings') continue;
+      if (!it.action || !isActionId(it.action)) continue;
       const on = this.enabled(it.action);
       it.enabled = on;
       const mi = this.menu.getMenuItemById(it.id!);

@@ -2,7 +2,7 @@
 // standard menus). Pure, so tests check it per language, per platform and
 // per enabled state; menu.ts turns it into an Electron Menu.
 //
-// Items that run an action carry `action` (an ActionId, or 'settings') and
+// Items that run an action carry `action` (an ActionId, or an AppCommand) and
 // the id `action:<id>` (`action:<id>:2` for a second key's item), so the
 // enabled state can change in place. Accelerators of configurable shortcuts
 // are display-only where Electron allows it (Windows, Linux): the page reads
@@ -11,6 +11,9 @@
 
 import { tr } from '../shared/i18n.ts';
 import { ACTION_TITLES, chordAccelerator, type ActionId, type ShortcutSet } from '../shared/shortcuts.ts';
+
+/** Menu items the main process runs itself: Settings, and Help → Show Log in Finder (log.ts). */
+export type AppCommand = 'settings' | 'revealLog';
 
 export interface MenuItemData {
   id?: string;
@@ -21,8 +24,8 @@ export interface MenuItemData {
   /** false: shown, but the key is left to the page (Windows, Linux). */
   registerAccelerator?: boolean;
   enabled?: boolean;
-  /** Run on click: an action id, or 'settings'. */
-  action?: ActionId | 'settings';
+  /** Run on click: an action id, or an AppCommand. */
+  action?: ActionId | AppCommand;
   submenu?: MenuItemData[];
 }
 
@@ -108,7 +111,7 @@ export function menuTemplate(m: MenuInput): MenuItemData[] {
   const window: MenuItemData = mac
     ? { role: 'windowMenu', label: tr('Window') }
     : { label: tr('Window'), submenu: [{ role: 'minimize' }, { role: 'zoom' }] };
-  const help: MenuItemData = { role: 'help', label: tr('Help'), submenu: [] };
+  const help: MenuItemData = { role: 'help', label: tr('Help'), submenu: [{ id: 'revealLog', label: tr('Show Log in Finder'), action: 'revealLog', enabled: true }] };
   return mac ? [app, file, edit, view, session, window, help] : [file, edit, view, session, window];
 }
 

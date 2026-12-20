@@ -48,8 +48,11 @@ export class NetCore {
 
   private readonly fetchImpl?: typeof fetch;
 
-  constructor(fetchImpl?: typeof fetch, opts: { cacheDir?: string; cache?: LocalCache } = {}) {
+  private readonly log: (line: string) => void;
+
+  constructor(fetchImpl?: typeof fetch, opts: { cacheDir?: string; cache?: LocalCache; log?: (line: string) => void } = {}) {
     this.fetchImpl = fetchImpl;
+    this.log = opts.log ?? (() => {});
     this.cache = opts.cache ?? (opts.cacheDir ? new LocalCache(opts.cacheDir) : undefined);
   }
 
@@ -165,7 +168,24 @@ export class NetCore {
   }
 
   private onStatus(server: string, status: ConnStatus, info?: ServerInfo): void {
+    this.logStatus(server, status, info);
     this.broadcast({ t: 'status', server, status, info });
+  }
+
+  /** The last status line written per server: a retry that fails the same way writes nothing. */
+  private logged = new Map<string, string>();
+
+  /** A connection going online or offline, for the app's log (the main process reads this process's output). */
+  private logStatus(server: string, status: ConnStatus, info?: ServerInfo): void {
+    const line = status.kind === 'offline' ? `offline: ${status.message}` : status.kind === 'online' ? `online${info?.version ? ` (binaryd ${info.version})` : ''}` : '';
+    if (!line || this.logged.get(server) === line) return;
+    this.logged.set(server, line);
+    const c = this.conns.get(server);
+    let host = '';
+    try {
+      host = c ? new URL(c.config.url).host : '';
+    } catch {}
+    this.log(`server "${c?.config.name || host}" (${host}) ${line}`);
   }
 
   private serverState(server: string): ServerCache {

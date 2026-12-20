@@ -120,6 +120,8 @@ test('menu: every item of the Session, View and File menus, second keys as secon
   const keys = new ShortcutSet();
   const t = menuTemplate({ platform: 'darwin', appName: 'Binary', keys, enabled: () => true, accelerators: true });
   assert.deepEqual(t.map((m) => m.label ?? m.role), ['Binary', 'File', 'Edit', 'View', 'Session', 'Window', 'Help']);
+  assert.deepEqual(labels(t[6].submenu), ['Show Log in Finder']);
+  assert.equal(find(t, 'revealLog')!.action, 'revealLog');
   const session = t[4].submenu!;
   assert.deepEqual(labels(session), [
     'Find in Conversation…', 'Search Sessions', 'separator', 'Previous', 'Next', 'separator',

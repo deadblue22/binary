@@ -21,7 +21,8 @@ interface ParentPort {
 }
 
 const parentPort = (process as unknown as { parentPort: ParentPort }).parentPort;
-const core = new NetCore(undefined, { cacheDir: process.env.BINARY_ELECTRON_CACHE || undefined });
+// Connection changes go to stdout, which the main process writes to the app's log (src/main/log.ts).
+const core = new NetCore(undefined, { cacheDir: process.env.BINARY_ELECTRON_CACHE || undefined, log: (line) => console.log(line) });
 const reply = (m: NetToMain) => parentPort.postMessage(m);
 
 parentPort.on('message', (e) => {

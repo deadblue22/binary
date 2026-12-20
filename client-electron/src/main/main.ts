@@ -26,6 +26,8 @@ import { Notifier, type NotifierSink } from './notifier.ts';
 import { flushWindow, runQuitHooks } from './lifecycle.ts';
 import { MIN_HEIGHT, minWidth, readFrame, usableFrame, writeFrame, type WindowFrame } from './window-state.ts';
 import { refusedSwitch, TEST_HOOKS_ARG, testHooksAllowed } from './hardening.ts';
+import { AppLog, firstLine } from './log.ts';
+import { format } from 'node:util';
 
 const DIST = join(__dirname, '..');
 const background = process.env.BINARY_ELECTRON_BACKGROUND === '1';
@@ -34,6 +36,8 @@ const background = process.env.BINARY_ELECTRON_BACKGROUND === '1';
 const dir = settingsDir(app.getPath('appData'));
 app.setPath('userData', dir);
 app.setName('Binary Electron');
+const log = new AppLog(join(dir, 'logs'));
+installLog();
 // The packaged app runs with no remote debugging port unless asked for on purpose (hardening.ts).
 const refused = refusedSwitch({ packaged: app.isPackaged, env: process.env, hasSwitch: (s) => app.commandLine.hasSwitch(s) });
 if (refused) {
@@ -77,7 +81,57 @@ const menu = new AppMenu({
   openSettings: () => {
     openSettings();
   },
+  revealLog: () => shell.showItemInFolder(log.path),
 });
+
+/**
+ * The log (log.ts): this process's warnings, errors and crashes, every
+ * page's console errors and every renderer or helper that goes away. The
+ * network process's output comes in through its pipes (startNet).
+ */
+function installLog(): void {
+  log.info('main', `Binary Electron ${app.getVersion()} (Electron ${process.versions.electron}, ${app.isPackaged ? 'packaged' : 'from source'}, ${process.platform}/${process.arch})`);
+  for (const level of ['warn', 'error'] as const) {
+    const original = console[level].bind(console);
+    console[level] = (...args: unknown[]) => {
+      log.write('main', level, format(...args));
+      original(...args);
+    };
+  }
+  // Monitor only: Electron's own handling of an uncaught exception stays as it is.
+  process.on('uncaughtExceptionMonitor', (err, origin) => log.error('main', `${origin}: ${err?.stack ?? String(err)}`));
+  process.on('unhandledRejection', (reason) => log.error('main', `unhandled rejection: ${reason instanceof Error ? reason.stack : String(reason)}`));
+  app.on('child-process-gone', (_e, d) => log.error('main', `${d.type}${d.name ? ` (${d.name})` : ''} process gone: ${d.reason}, exit code ${d.exitCode}`));
+  app.on('web-contents-created', (_e, wc) => {
+    const page = () => {
+      try {
+        return new URL(wc.getURL()).searchParams.get('view') ?? 'main';
+      } catch {
+        return 'page';
+      }
+    };
+    wc.on('console-message', (e) => {
+      if (e.level === 'error') log.error('renderer', `${page()}: ${firstLine(e.message)} (${e.sourceId.split('/').pop()}:${e.lineNumber})`);
+    });
+    wc.on('preload-error', (_e, _path, err) => log.error('renderer', `${page()}: preload: ${firstLine(err.stack ?? err.message)}`));
+    wc.on('render-process-gone', (_e, d) => log.error('renderer', `${page()}: renderer gone: ${d.reason}, exit code ${d.exitCode}`));
+    wc.on('unresponsive', () => log.warn('renderer', `${page()}: not responding`));
+    wc.on('responsive', () => log.info('renderer', `${page()}: responding again`));
+  });
+}
+
+/** The network process's output, line by line, into the log (and the terminal when run from source). */
+function pipeToLog(stream: NodeJS.ReadableStream | null | undefined, level: 'info' | 'error', echo: NodeJS.WriteStream): void {
+  if (!stream) return;
+  let rest = '';
+  stream.setEncoding('utf8');
+  stream.on('data', (chunk: string) => {
+    if (!app.isPackaged) echo.write(chunk);
+    const lines = (rest + chunk).split('\n');
+    rest = lines.pop() ?? '';
+    for (const l of lines) if (l.trim()) log.write('net', level, l);
+  });
+}
 
 const MIME: Record<string, string> = {
   '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
@@ -85,6 +139,7 @@ const MIME: Record<string, string> = {
 };
 
 function sendConfig(): void {
+  log.setSecrets(servers.servers.map((s) => s.token));
   // The UI language ('en' or 'zh'); a change reconnects every stream (NetCore.setLanguage).
   net?.postMessage({ t: 'config', servers: servers.servers, lang: appearance.value.language } satisfies MainToNet);
 }
@@ -128,9 +183,11 @@ async function serveImage(path: string): Promise<Response> {
 function startNet(): void {
   net = utilityProcess.fork(join(DIST, 'net', 'net.cjs'), [], {
     serviceName: 'Binary Network',
-    stdio: 'inherit',
+    stdio: 'pipe',
     env: { ...process.env, BINARY_ELECTRON_CACHE: join(dir, 'cache') },
   });
+  pipeToLog(net.stdout, 'info', process.stdout);
+  pipeToLog(net.stderr, 'error', process.stderr);
   net.on('message', (m: NetToMain) => {
     const fn = waiting.get(m.id);
     if (!fn) return;
