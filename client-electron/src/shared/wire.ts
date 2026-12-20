@@ -58,7 +58,23 @@ export interface AgentInfo {
   effortLevels: string[];
   permissionModes: string[];
   canFork: boolean;
-  upgrade?: unknown;
+  upgrade?: AgentUpgrade;
+}
+
+/** An agent's update state (server agent-upgrade.ts AgentUpgradeState); progress arrives in `agents` events. */
+export interface AgentUpgrade {
+  supported: boolean;
+  reason?: string;
+  status: 'idle' | 'checking' | 'upgrading' | 'done' | 'error';
+  latestVersion?: string;
+  updateAvailable?: boolean;
+  checkedAt?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  fromVersion?: string;
+  toVersion?: string;
+  output?: string;
+  error?: string;
 }
 
 /** GET /sessions, `sessions` / `session` events. */
@@ -180,12 +196,13 @@ export interface Layout {
   at: { pinned: number; archived: number; groupOrder: number; projects: number };
 }
 
-/** PUT /layout body (server/src/manager.ts LayoutUpdate, without `projects`). */
+/** PUT /layout body (server/src/manager.ts LayoutUpdate); `projects` is renderer/new-session's. */
 export interface LayoutUpdate {
   pinned?: string[];
   archived?: string[];
   groupOrder?: string[];
-  at?: Partial<{ pinned: number; archived: number; groupOrder: number }>;
+  projects?: SharedProject[];
+  at?: Partial<{ pinned: number; archived: number; groupOrder: number; projects: number }>;
 }
 
 /** GET /search results (server/src/search.ts). */
@@ -304,6 +321,73 @@ export interface McpServer {
 export interface McpResponse {
   live: boolean;
   servers: McpServer[];
+}
+
+/** POST /sessions (server manager.ts CreateRequest): 201 with the new session's summary. */
+export interface CreateSessionRequest {
+  /** Omitted for Claude. */
+  agent?: AgentId;
+  cwd: string;
+  prompt?: string;
+  model?: string;
+  effort?: string;
+  permissionMode?: string;
+  title?: string;
+  tag?: string;
+  parentId?: string;
+  /** Branch to start from: the base of a new worktree, or checked out in the folder. */
+  branch?: string;
+  worktree?: boolean | string;
+  env?: Record<string, string>;
+  images?: WireImage[];
+}
+
+/** GET /fs/dirs?path=&hidden=1: a folder's subfolders on the server (at most 3000, case-insensitive order). */
+export interface DirListing {
+  path: string;
+  /** "" at the root. */
+  parent: string;
+  home: string;
+  isGit: boolean;
+  entries: DirEntry[];
+}
+
+export interface DirEntry {
+  name: string;
+  path: string;
+  isGit?: boolean;
+}
+
+/** GET /fs/git?path= (server git.ts GitInfo). */
+export interface GitInfo {
+  isRepo: boolean;
+  root?: string;
+  /** Absent when HEAD is detached. */
+  current?: string;
+  branches: string[];
+  dirty?: boolean;
+  worktrees?: { path: string; branch?: string }[];
+}
+
+/**
+ * A project as servers keep it for every client (the Swift SharedProject):
+ * a Project without its server, `lastUsed` in ms. Servers store these
+ * objects as sent.
+ */
+export interface SharedProject {
+  id: string;
+  name: string;
+  folder: string;
+  branch?: string;
+  worktree: boolean;
+  env: { key: string; value: string }[];
+  model: string;
+  effort: string;
+  permissionMode: string;
+  preferredAgent?: string;
+  agentDefaults?: Record<string, { model: string; effort: string; permissionMode: string }>;
+  starred: boolean;
+  lastUsed?: number;
 }
 
 // ---- events -----------------------------------------------------------------

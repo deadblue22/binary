@@ -10,6 +10,7 @@
 import type {
   Decision, ForkRequest, GlobalEvent, Layout, LayoutUpdate, McpResponse, PartialBlock, PermissionRequest, SearchResult, SendResult, ServerInfo, SettingsUpdate, SlashCommand,
   SubagentInfo, Summary, TakeoverResult, UpdateResult, WireImage,
+  AgentId, AgentInfo, CreateSessionRequest, DirListing, GitInfo,
 } from './wire.ts';
 
 /** A configured server as renderers see it (no token). */
@@ -130,6 +131,24 @@ export interface NetCalls {
   search(server: string, query: string, limit: number): SearchResult[];
   /** GET /sessions/{id}/subagents (fails with status 404 or 405 on servers without it). */
   subagents(server: string, session: string): SubagentInfo[];
+
+  // ---- new session, projects, directories, agents (renderer/new-session/) ----
+  /** POST /sessions: 201 with the new session's summary (400 / 409 with the server's message). */
+  createSession(server: string, req: CreateSessionRequest): Summary;
+  /** GET /fs/dirs?path=(&hidden=1): a folder's subfolders on the server. */
+  listDirs(server: string, path: string, hidden: boolean): DirListing;
+  /** GET /fs/recent: folders sessions ran in lately (up to 40). */
+  recentDirs(server: string): string[];
+  /** GET /fs/git?path=: the folder's repository, or null when the server can't say. */
+  gitInfo(server: string, path: string): GitInfo | null;
+  /** POST /fs/mkdir `{path}`: the folder made (201). */
+  mkdir(server: string, path: string): string;
+  /** PUT /agents/{a} `{enabled}`, or POST /agents/{a}/refresh when `enabled` is null; 409 while busy. Every window gets the list as an `agents` event. */
+  configureAgent(server: string, agent: AgentId, enabled: boolean | null): AgentInfo[];
+  /** POST /agents/check-updates (never forced). */
+  checkAgentUpdates(server: string): AgentInfo[];
+  /** POST /agents/{a}/upgrade (202): installs the agent's update on the server; progress follows as `agents` events. */
+  upgradeAgent(server: string, agent: AgentId): AgentInfo[];
 }
 
 export type NetMethod = keyof NetCalls;

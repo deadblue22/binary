@@ -3,7 +3,9 @@
 // dependencies installed (cd ../server && npm ci) for its imports to resolve.
 // Nothing here runs.
 
-import type { Summary as S, SubagentInfo as Sub, McpServer as MS, TakeoverResult as TR, LayoutUpdate as LU } from '../../server/src/manager.js';
+import type { Summary as S, SubagentInfo as Sub, McpServer as MS, TakeoverResult as TR, LayoutUpdate as LU, CreateRequest as CR } from '../../server/src/manager.js';
+import type { GitInfo as GI } from '../../server/src/git.js';
+import type { AgentUpgradeState as AU } from '../../server/src/agent-upgrade.js';
 import type { Command as C } from '../../server/src/commands.js';
 import type { SearchResult as SR, SearchSnippet as SS } from '../../server/src/search.js';
 import type { Entry as E, Block as B } from '../../server/src/normalize.js';
@@ -51,3 +53,8 @@ ok<Fits<MS, W.McpServer>>();
 ok<Fits<TR, Omit<W.TakeoverResult, 'session'>>>();
 ok<[W.SettingsUpdate] extends [SU] ? true : false>();
 ok<[SU] extends [W.SettingsUpdate] ? true : false>();
+// New-session and agents requests (renderer/new-session/).
+ok<Fits<GI, W.GitInfo>>();
+ok<Fits<AU, W.AgentUpgrade>>();
+ok<Fits<Omit<CR, 'images'>, Omit<W.CreateSessionRequest, 'images'>>>();
+ok<[W.CreateSessionRequest] extends [CR] ? true : false>();

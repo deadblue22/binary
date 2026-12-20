@@ -10,6 +10,7 @@ import { ServerConnection } from './connection.ts';
 import { SessionStream } from './session-stream.ts';
 import type { ConnStatus, FolderCheck, NetCalls, NetToRenderer, RendererToNet, ServerConfig, ServerView } from '../shared/protocol.ts';
 import type { Decision, EntriesPage, ForkRequest, GlobalEvent, Layout, McpResponse, SearchResult, SendResult, ServerInfo, SettingsUpdate, SlashCommand, SubagentInfo, Summary, TakeoverResult, UpdateResult, WireImage } from '../shared/wire.ts';
+import type { AgentInfo, CreateSessionRequest, DirListing, GitInfo } from '../shared/wire.ts';
 
 export interface NetClient {
   post(msg: NetToRenderer): void;
@@ -219,6 +220,15 @@ export class NetCore {
     this.saveList(server);
   }
 
+  /** An agents list from a call's answer: every window gets it, as the server's own `agents` event. */
+  private agentsChanged(server: string, agents: AgentInfo[] | undefined): AgentInfo[] {
+    if (!agents) return [];
+    const c = this.conns.get(server);
+    if (c?.info) c.info.agents = agents;
+    this.onGlobal(server, { type: 'agents', agents });
+    return agents;
+  }
+
   private replay(server: string): GlobalEvent[] {
     const st = this.state.get(server);
     if (!st) return [];
@@ -373,6 +383,30 @@ export class NetCore {
       subagents: async (server, session): Promise<SubagentInfo[]> => {
         return (await this.api(server).get<{ subagents: SubagentInfo[] }>(`/sessions/${sid(session)}/subagents`)).subagents ?? [];
       },
+      createSession: async (server, req: CreateSessionRequest) => {
+        const s = await this.api(server).post<Summary>('/sessions', req);
+        this.onStreamSummary(server, s);
+        return s;
+      },
+      listDirs: (server, path, hidden) => this.api(server).get<DirListing>('/fs/dirs', hidden ? { path, hidden: '1' } : { path }),
+      recentDirs: async (server) => (await this.api(server).get<{ dirs?: string[] }>('/fs/recent')).dirs ?? [],
+      gitInfo: async (server, path) => {
+        try {
+          return await this.api(server).get<GitInfo>('/fs/git', { path });
+        } catch {
+          // As the Swift client: no answer is no repository information, not an error to show.
+          return null;
+        }
+      },
+      mkdir: async (server, path) => (await this.api(server).post<{ path: string }>('/fs/mkdir', { path })).path,
+      configureAgent: async (server, agent, enabled) => {
+        const api = this.api(server);
+        const path = `/agents/${sid(agent)}`;
+        const r = enabled === null ? await api.post<{ agents: AgentInfo[] }>(path + '/refresh') : await api.request<{ agents: AgentInfo[] }>('PUT', path, { body: { enabled } });
+        return this.agentsChanged(server, r.agents);
+      },
+      checkAgentUpdates: async (server) => this.agentsChanged(server, (await this.api(server).post<{ agents: AgentInfo[] }>('/agents/check-updates')).agents),
+      upgradeAgent: async (server, agent) => this.agentsChanged(server, (await this.api(server).post<{ agents: AgentInfo[] }>(`/agents/${sid(agent)}/upgrade`)).agents),
     };
   }
 
