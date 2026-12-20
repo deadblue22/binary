@@ -389,7 +389,10 @@ BENCH_INSPECTOR=1 node ../bench/run.mjs --stack electron-app --out /tmp/b.json  
   never reaches the page); 4 at a time, 15 s each, kept 5 minutes (failures
   too). Rows open github.com in the browser; the hover card shows after 220 ms.
 - English and Chinese at run time through `tr()`, keyed by the same text as
-  `client/Resources/zh-Hans.json` (copied into the build).
+  `client/Resources/zh-Hans.json`. Strings only the port has get their Chinese
+  in `src/zh-Hans.port.json`, which the build merges over the Swift table (that
+  table gains no port-only keys); `test/i18n-port.test.ts` fails when a `tr()`
+  key has Chinese in neither.
 
 ## Where things go
 

@@ -61,8 +61,10 @@ function copyStatic() {
       .map((f) => `/* ${f} */\n` + readFileSync(join(root, 'src/renderer/styles', f), 'utf8')))
     .join('\n');
   writeFileSync(join(out, 'renderer/app.css'), css);
-  // The Swift client's translation table, keyed by the English text, is the single source.
-  copyFileSync(join(root, '../client/Resources/zh-Hans.json'), join(out, 'renderer/zh-Hans.json'));
+  // The Swift client's translation table, keyed by the English text, with the
+  // port's own strings (src/zh-Hans.port.json: only keys the Swift table lacks) merged over it.
+  const zh = { ...JSON.parse(readFileSync(join(root, '../client/Resources/zh-Hans.json'), 'utf8')), ...JSON.parse(readFileSync(join(root, 'src/zh-Hans.port.json'), 'utf8')) };
+  writeFileSync(join(out, 'renderer/zh-Hans.json'), JSON.stringify(zh));
   if (production) return;
   mkdirSync(join(out, 'bench'), { recursive: true });
   for (const f of ['index.html', 'bench.css']) copyFileSync(join(root, 'bench', f), join(out, 'bench', f));
