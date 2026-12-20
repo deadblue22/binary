@@ -58,8 +58,8 @@ test('preview: local paths, names, what shows and as what', () => {
   assert.equal(localPath('rel', undefined, '/h'), null);
   assert.equal(fileName('/a/b/c.html'), 'c.html');
   assert.equal(fileName('c.html'), 'c.html');
-  for (const t of ['text/html; charset=utf-8', 'text/markdown; charset=utf-8', 'text/csv', 'image/png', 'image/svg+xml', 'application/pdf', 'application/json', 'video/mp4']) assert.equal(previewable(t), true, t);
-  for (const t of ['application/octet-stream', 'image/heic', 'image/tiff', 'font/woff2']) assert.equal(previewable(t), false, t);
+  for (const t of ['text/html; charset=utf-8', 'text/markdown; charset=utf-8', 'text/csv', 'image/png', 'image/svg+xml', 'application/json', 'video/mp4']) assert.equal(previewable(t), true, t);
+  for (const t of ['application/octet-stream', 'application/pdf', 'image/heic', 'image/tiff', 'font/woff2']) assert.equal(previewable(t), false, t);
   assert.equal(documentType('text/markdown; charset=utf-8'), 'text/plain; charset=utf-8', 'Markdown shows as text');
   assert.equal(documentType('text/csv; charset=utf-8'), 'text/plain; charset=utf-8');
   assert.equal(documentType('text/html; charset=utf-8'), 'text/html; charset=utf-8');

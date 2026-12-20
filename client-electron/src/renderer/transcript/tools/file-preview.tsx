@@ -7,7 +7,8 @@
 //
 // Markdown, CSV and other text files show their text as plain text (as
 // WebKit shows them); HTML pages run with their relative assets; images,
-// SVG, JSON, PDF, audio and video show as Chromium draws them. A Word file
+// SVG, JSON, audio and video show as Chromium draws them. A PDF (Chromium's
+// viewer is a plugin, never loaded in a sandboxed frame), a Word file
 // (served as application/octet-stream) or any other kind Chromium would
 // only download shows "Couldn't open the file".
 

@@ -211,7 +211,7 @@ exports.run = async ({ win, evaluate }) => {
   key('Escape');
   await until('closed', `return !document.querySelector('.file-preview')`);
   await click(link('report.docx'));
-  await until('docx not shown', `const s = document.querySelector('.file-preview'); return s && s.querySelector('.fp-fail-text')?.textContent === "This kind of file can't be shown here."`);
+  await until('docx not shown', `const s = document.querySelector('.file-preview'); return s && s.querySelector('.fp-fail-title')?.textContent === "Couldn't open the file" && s.querySelector('.fp-fail-text')?.textContent === "This kind of file can't be shown here." && !s.querySelector('iframe')`);
   key('Escape');
   await until('closed', `return !document.querySelector('.file-preview')`);
   await click(link('https://example.com/web'));

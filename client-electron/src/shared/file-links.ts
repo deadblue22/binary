@@ -126,17 +126,18 @@ export function fileName(path: string): string {
 
 /**
  * Whether the preview can show a file of this media type itself (as the
- * top document): text, the image formats Chromium draws, JSON, PDF, audio
- * and video it plays. Anything else (a Word file arrives as
+ * top document): text, the image formats Chromium draws, JSON, audio and
+ * video it plays. Anything else (a Word file arrives as
  * application/octet-stream) shows "Couldn't open the file" instead of a
- * download.
+ * download. Not PDF: Chromium's viewer is a plugin, which a sandboxed frame
+ * never loads (the sheet stayed blank).
  */
 export function previewable(type: string): boolean {
   const t = type.split(';')[0].trim().toLowerCase();
   if (t.startsWith('text/')) return true;
   return [
     'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml', 'image/x-icon', 'image/bmp', 'image/avif',
-    'application/json', 'application/pdf', 'video/mp4', 'video/webm', 'audio/mpeg', 'audio/wav',
+    'application/json', 'video/mp4', 'video/webm', 'audio/mpeg', 'audio/wav',
   ].includes(t);
 }
 
