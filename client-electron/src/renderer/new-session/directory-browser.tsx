@@ -79,7 +79,7 @@ export function DirectoryBrowser({ server, initial, onPick, onClose }: { server:
       <div class="db-rule" />
       <div class="db-body">
         {error ? <div class="db-error">{error}</div>
-          : listing ? <DirRows listing={listing} selection={selection} onSelect={setSelection} onOpen={(p) => void load(p)} />
+          : listing ? <DirRows listing={listing} selection={selection} onSelect={setSelection} onOpen={(p) => void load(p)} onUp={() => listing.parent && void load(listing.parent)} />
           : <div class="db-center"><Spinner /></div>}
       </div>
       <div class="db-rule" />
@@ -95,8 +95,12 @@ export function DirectoryBrowser({ server, initial, onPick, onClose }: { server:
   );
 }
 
-/** The folder's subfolders; only the rows in view are in the DOM. ↑↓ move the selection, ↩ chooses (the sheet's default). */
-function DirRows({ listing, selection, onSelect, onOpen }: { listing: DirListing; selection: string | null; onSelect: (p: string) => void; onOpen: (p: string) => void }) {
+/**
+ * The folder's subfolders; only the rows in view are in the DOM. ↑↓ move the
+ * selection, ↩ chooses (the sheet's default), ⌘↓ opens the selected folder and
+ * ⌘↑ the one above (Finder's keys; a double-click is the only other way in).
+ */
+function DirRows({ listing, selection, onSelect, onOpen, onUp }: { listing: DirListing; selection: string | null; onSelect: (p: string) => void; onOpen: (p: string) => void; onUp: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const [rowH, setRowH] = useState(28);
   const [view, setView] = useState({ top: 0, height: 360 });
@@ -145,6 +149,12 @@ function DirRows({ listing, selection, onSelect, onOpen }: { listing: DirListing
       onKeyDown={(e) => {
         if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
         e.preventDefault();
+        const mac = document.documentElement.dataset.platform === 'darwin';
+        if (mac ? e.metaKey : e.ctrlKey) {
+          if (e.key === 'ArrowUp') onUp();
+          else if (selection !== null) onOpen(selection);
+          return;
+        }
         const i = selection === null ? -1 : entries.findIndex((x) => x.path === selection);
         const next = e.key === 'ArrowDown' ? Math.min(entries.length - 1, i + 1) : i < 0 ? entries.length - 1 : Math.max(0, i - 1);
         onSelect(entries[next].path);
