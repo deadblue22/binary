@@ -56,6 +56,7 @@ const bridge: Bridge = {
   clipboardFilePaths: () => ipcRenderer.invoke('composer:clipboard-paths'),
   decodeImage: (bytes) => ipcRenderer.invoke('composer:decode-image', bytes),
   copyText: (text) => ipcRenderer.invoke('composer:copy', text),
+  showInFolder: (path) => ipcRenderer.invoke('ui:show-in-folder', path),
 };
 
 contextBridge.exposeInMainWorld('binary', bridge);

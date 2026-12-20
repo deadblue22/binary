@@ -3,7 +3,7 @@
 // client-file changes broadcast to every window (so a setting changed in the
 // Settings window reaches the main window).
 
-import { BrowserWindow, dialog, ipcMain, Menu, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
+import { BrowserWindow, dialog, ipcMain, Menu, shell, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
 import { toTemplate, type MenuItemSpec, type MessageBoxResult, type MessageBoxSpec } from '../shared/menu.ts';
 import type { ClientFiles } from './files.ts';
 
@@ -57,6 +57,10 @@ export function installUiIpc(files: ClientFiles): void {
     };
     const r = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts);
     return { response: r.response, checkboxChecked: r.checkboxChecked };
+  });
+
+  ipcMain.handle('ui:show-in-folder', (_e, path: string) => {
+    if (typeof path === 'string' && path) shell.showItemInFolder(path);
   });
 
   // Client files: a write or a merge of top-level keys, then every other window hears of it.

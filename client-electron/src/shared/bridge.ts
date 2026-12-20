@@ -69,6 +69,8 @@ export interface Bridge {
   decodeImage(bytes: Uint8Array): Promise<Uint8Array | null>;
   /** Puts text on the clipboard. */
   copyText(text: string): Promise<void>;
+  /** Reveals a file or folder in the system's file manager (Finder on macOS). */
+  showInFolder(path: string): Promise<void>;
 
   /** Settings window only: the main process asks it to show a tab. */
   onSettingsTab(fn: (tab: SettingsTab, addServer: boolean) => void): () => void;
