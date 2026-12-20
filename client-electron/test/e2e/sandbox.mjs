@@ -45,7 +45,8 @@ function writeTranscript(configDir, cwd, id, messages, mtime) {
   let t = mtime - messages.length * 1000;
   const lines = messages.map((m) => {
     const uuid = randomUUID();
-    const line = { parentUuid: parent, isSidechain: false, userType: 'external', cwd, sessionId: id, version: '9.9.9', type: m.role, uuid, timestamp: new Date((t += 1000)).toISOString(), message: m.message };
+    const { role, message, ...extra } = m;
+    const line = { parentUuid: parent, isSidechain: false, userType: 'external', cwd, sessionId: id, version: '9.9.9', type: role, uuid, timestamp: new Date((t += 1000)).toISOString(), message, ...extra };
     parent = uuid;
     return JSON.stringify(line);
   });
@@ -92,7 +93,7 @@ export function appendTranscript(file, messages) {
   appendFileSync(file, out.join('\n') + '\n');
 }
 
-const user = (content) => ({ role: 'user', message: { role: 'user', content } });
+const user = (content, extra = {}) => ({ role: 'user', message: { role: 'user', content }, ...extra });
 const asst = (content) => ({ role: 'assistant', message: { id: 'msg_' + randomUUID().slice(0, 12), model: 'fake-model', role: 'assistant', content } });
 
 /** The benchmark fixture as a real transcript: user, assistant, thinking, tool calls and results. */
@@ -109,6 +110,29 @@ function fixtureMessages(rows) {
     }
   }
   return out;
+}
+
+
+/** One of every row kind the transcript draws (system rows come from the CLI's tags). */
+function rowKinds() {
+  const long = Array.from({ length: 40 }, (_, i) => `Line ${i + 1} of a long message, long enough to be cut at 1600 characters.`).join('\n') + '\nTHE END OF THE LONG MESSAGE';
+  return [
+    user([{ type: 'text', text: 'Here is a screenshot' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: gradientPng() } }]),
+    asst([{ type: 'thinking', thinking: 'Considering the screenshot carefully.', signature: '' }]),
+    asst([{ type: 'text', text: 'It shows **a gradient**. See [the docs](https://example.com/docs).' }]),
+    user(long),
+    asst([{ type: 'tool_use', id: 'toolu_rows1', name: 'Bash', input: { command: 'ls -la /tmp/some/really/long/path/that/goes/on/and/on/and/on/and/on/and/on/and/on/file.txt', description: 'List the files in a very long directory path that needs to be cut in the middle somewhere' } }]),
+    user([{ type: 'tool_result', tool_use_id: 'toolu_rows1', content: 'total 0\nfile.txt', is_error: false }]),
+    asst([{ type: 'tool_use', id: 'toolu_rows2', name: 'Read', input: { file_path: '/etc/hosts' } }]),
+    user([{ type: 'tool_result', tool_use_id: 'toolu_rows2', content: 'No such file', is_error: true }]),
+    asst([{ type: 'tool_use', id: 'toolu_rows3', name: 'TodoWrite', input: { todos: [{ content: 'Write the tests', status: 'completed', activeForm: 'Writing the tests' }, { content: 'Ship it', status: 'in_progress', activeForm: 'Shipping it' }, { content: 'Celebrate', status: 'pending', activeForm: 'Celebrating' }] } }]),
+    user('<task-notification><task-id>b1</task-id><status>completed</status><summary>Background agent finished</summary><result>**All** checks passed.</result></task-notification>'),
+    user('<local-command-stdout>Compacted the conversation</local-command-stdout>'),
+    user('[Request interrupted by user]'),
+    user('Summary of the earlier conversation: the user asked for row kinds.', { isCompactSummary: true }),
+    user('Find the needle in this message'),
+    asst([{ type: 'text', text: 'The needle is here, and another needle there.' }]),
+  ];
 }
 
 export async function startSandbox({ port = 7399, sessions = 1500, log = () => {} } = {}) {
@@ -135,7 +159,7 @@ export async function startSandbox({ port = 7399, sessions = 1500, log = () => {
   const now = Date.now();
   const titles = ['Fix the login redirect', 'Speed up the sidebar', '[waiting on review] PR 1271', 'Refactor the cache', '[done] Update docs',
     'Investigate flaky test', '修复滚动时的跳动', 'Add dark mode', 'Write the migration', 'Profile startup'];
-  const ids = { long: randomUUID(), chat: randomUUID(), image: randomUUID() };
+  const ids = { long: randomUUID(), chat: randomUUID(), image: randomUUID(), rows: randomUUID() };
   const files = {};
   if (existsSync(FIXTURE)) {
     const rows = JSON.parse(readFileSync(FIXTURE, 'utf8')).rows;
@@ -146,6 +170,7 @@ export async function startSandbox({ port = 7399, sessions = 1500, log = () => {
     user([{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: gradientPng() } }, { type: 'text', text: 'What is in this picture?' }]),
     asst([{ type: 'text', text: 'A small gradient.' }]),
   ], now - 40_000);
+  writeTranscript(configDir, projects[3], ids.rows, rowKinds(), now - 20_000);
   for (let i = 0; i < sessions; i++) {
     const cwd = projects[Math.floor(rand() * projects.length)];
     const title = titles[i % titles.length] + (i >= titles.length ? ` #${i}` : '');

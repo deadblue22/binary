@@ -20,7 +20,10 @@ exports.run = async ({ win, evaluate, openSettings }) => {
     for (;;) {
       const v = await js(code);
       if (v) return v;
-      if (Date.now() - t0 > ms) throw new Error('timed out waiting for ' + what);
+      if (Date.now() - t0 > ms) {
+        await shot('failed');
+        throw new Error('timed out waiting for ' + what);
+      }
       await sleep(50);
     }
   }
@@ -74,9 +77,43 @@ exports.run = async ({ win, evaluate, openSettings }) => {
   if (!(top > 0)) throw new Error('view not anchored after paging');
   // Open a tool card by clicking its line.
   await click(`[...document.querySelectorAll('.transcript .row.tool')].find((e) => { const b = e.getBoundingClientRect(); return b.top > 120 && b.bottom < innerHeight - 200; })?.firstChild`);
-  await until('a tool card opens', `return !!document.querySelector('.transcript .row.tool.open .card')`);
+  await until('a tool card opens', `return !!document.querySelector('.transcript .row.tool.open .cbody')`);
   log('tool card opens on click');
   await shot('3-paged');
+
+  // 3b. Find with older pages: ⌘F, a word from the oldest message; every page loads, matches newest first.
+  const fixture = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../bench/fixtures/out/mixed-5k.json'), 'utf8'));
+  const oldest = fixture.rows.find((r) => r.kind === 'user').text.trim().split('\n')[0].slice(0, 24);
+  wc.sendInputEvent({ type: 'keyDown', keyCode: 'F', modifiers: ['meta'] });
+  wc.sendInputEvent({ type: 'keyUp', keyCode: 'F', modifiers: ['meta'] });
+  await until('find bar', `return B.pane().find.isOpen && document.activeElement === document.querySelector('.find-bar input')`);
+  await js(`B.pane().find.setQuery(${JSON.stringify(oldest)}); return 1`);
+  await until('every older page loaded', `const f = B.pane().find; return !B.transcript().hasMore && !f.finding && f.matches.length > 0`, 60000);
+  const fnd = await js(`const f = B.pane().find; return { n: f.matches.length, sel: f.selected, first: f.matches[0], count: document.querySelector('.find-bar .count').textContent, note: !!document.querySelector('.find-bar .note') }`);
+  if (fnd.sel !== fnd.first || fnd.count !== `1 / ${fnd.n}` || fnd.note) throw new Error('find state ' + JSON.stringify(fnd));
+  await until('selected match revealed and marked', `const r = B.transcript().rowById(B.pane().find.selected); if (!r || !r.el) return false; const b = r.el.getBoundingClientRect(), v = B.transcript().scroller.getBoundingClientRect(); return r.el.classList.contains('marked') && b.bottom > v.top && b.top < v.bottom && !!r.el.querySelector('mark.hl.sel')`, 10000);
+  if (fnd.n > 1) {
+    wc.sendInputEvent({ type: 'keyDown', keyCode: 'G', modifiers: ['meta'] });
+    wc.sendInputEvent({ type: 'keyUp', keyCode: 'G', modifiers: ['meta'] });
+    await until('next match', `return document.querySelector('.find-bar .count').textContent === '2 / ${fnd.n}'`);
+  }
+  log(`find "${oldest}": loaded every page (${await js('return B.transcript().count')} rows), ${fnd.n} matches, the newest selected and shown`);
+  await shot('3b-find');
+  await js(`document.querySelector('.find-bar input').focus(); return 1`);
+  wc.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+  wc.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+  await until('find closed, marks cleared', `return !B.pane().find.isOpen && !document.querySelector('.transcript mark.hl, .transcript .row.marked')`);
+
+  // 3c. Jump to a message that is not loaded: reopen the session (tail only), jump to an early row.
+  const early = await js(`const t = B.transcript(); for (let i = 20; i < t.total; i++) { const r = t.row(i); if (r.meta.k === 0) return r.meta.id; } return null`);
+  await click(`[...document.querySelectorAll('.lrow.session')].find((e) => e._row && e._row.node.s.id === ${JSON.stringify(process.env.E2E_CHAT)})`);
+  await until('chat open', `return B.selection.value?.session === ${JSON.stringify(process.env.E2E_CHAT)} && B.session()?.loaded.value`);
+  await click(rowEl(long));
+  await until('long session reopened', `return B.selection.value?.session === ${JSON.stringify(long)} && B.session()?.loaded.value && B.transcript().count > 0 && !B.transcript().rowById(${JSON.stringify(early)})`);
+  await js(`B.sidebar.jump.value = { ref: B.selection.value, uuid: ${JSON.stringify(early)}, serial: 1000 }; return 1`);
+  await until('jumped: row centered and flashing', `const t = B.transcript(); const r = t.rowById(${JSON.stringify(early)}); if (!r || !r.el) return false; const b = r.el.getBoundingClientRect(), v = t.scroller.getBoundingClientRect(); const mid = (b.top + Math.min(b.bottom, b.top + v.height)) / 2; return r.el.classList.contains('flash') && Math.abs(mid - (v.top + v.height / 2)) < v.height / 2 && !t.follow`, 30000);
+  log('jumped to an early message: older pages loaded, the row centered and flashed');
+  await shot('3c-jump');
 
   // 4. The short chat: send a message to the fake agent, watch the reply stream in.
   const chat = process.env.E2E_CHAT;
@@ -91,7 +128,7 @@ exports.run = async ({ win, evaluate, openSettings }) => {
   if (!streamed.length) throw new Error('no streaming partial was shown');
   const userRow = await js(`return [...document.querySelectorAll('.transcript .row.user')].some((e) => e.textContent.includes('hello from the e2e test'))`);
   if (!userRow) throw new Error('sent message not in the transcript');
-  await until('stream tail gone', `return !B.transcript().tail`, 5000);
+  await until('stream row gone', `return !B.transcript().streaming`, 5000);
   log(`sent a message; partials streamed (${streamed.length}: ${JSON.stringify(streamed.slice(-2))}); final reply row shown`);
   await shot('4-sent');
 
@@ -108,7 +145,7 @@ exports.run = async ({ win, evaluate, openSettings }) => {
   log('permission card shown (Write), sidebar shows the pending badge:', sidebarPending);
   await click(`[...document.querySelectorAll('.perm-card button')].find((b) => b.textContent === 'Allow')`);
   await until('card gone', `return !document.querySelector('.perm-card')`);
-  await until('tool result attached', `const t = B.transcript(); return t.rows.some((r) => r.meta.k === 3 && r.meta.name === 'Write' && r.meta.status === 0)`, 20000);
+  await until('tool result attached', `const t = B.transcript(); for (let i = 0; i < t.total; i++) { const r = t.row(i); if (r.meta.k === 3 && r.meta.name === 'Write' && r.meta.status === 0) return true; } return false`, 20000);
   await until('reply after permission', `return [...document.querySelectorAll('.transcript .row.md')].some((e) => e.textContent.includes('echo: please ask permission'))`, 20000);
   log('allowed: the Write row got its result, the turn finished');
   await shot('6-allowed');
@@ -119,11 +156,65 @@ exports.run = async ({ win, evaluate, openSettings }) => {
   await click(`document.querySelector('.composer .round.send')`);
   // The interrupt must reach the agent after the turn started: one sent earlier can overtake the
   // message in the agent's input and be forgotten when the turn begins (the step used to be flaky).
-  await until('the slow turn started', `return [...document.querySelectorAll('.transcript .row.user:not(.out)')].some((e) => e.textContent.includes('be slow'))`, 15000);
+  await until('the slow turn started', `return [...document.querySelectorAll('.transcript .row.user:not(.outgoing)')].some((e) => e.textContent.includes('be slow'))`, 15000);
   await until('stop button', `return !!document.querySelector('.composer .round.stop')`, 10000);
   await click(`document.querySelector('.composer .round.stop')`);
   await until('interrupted', `return [...document.querySelectorAll('.transcript .row')].some((e) => /interrupted/i.test(e.textContent))`, 15000);
   log('interrupted a running turn');
+
+  // 6b. Every row kind: user images and the viewer, a long message, cards, notifications, find in one session.
+  const rowsId = process.env.E2E_ROWS;
+  await click(rowEl(rowsId));
+  await until('rows session open', `return B.selection.value?.session === ${JSON.stringify(rowsId)} && B.session()?.loaded.value && B.transcript().count >= 10`);
+  await sleep(300);
+  // Kinds drawn: task notification, pills (local command on the left), summary capsule, TodoWrite card, result marks.
+  const kinds = await js(`return { note: !!document.querySelector('.row.note'), pillLeft: !!document.querySelector('.row.pill-row.left'), pill: document.querySelectorAll('.row.pill-row').length, summary: !!document.querySelector('.row.summary .capsule'), todo: !!document.querySelector('.row.tool.card .todos'), err: !!document.querySelector('.row.tool .st.err'), ok: !!document.querySelector('.row.tool .st.ok') }`);
+  if (!kinds.note || !kinds.pillLeft || kinds.pill < 2 || !kinds.summary || !kinds.todo || !kinds.err || !kinds.ok) throw new Error('row kinds ' + JSON.stringify(kinds));
+  // A task notification opens its body; the summary capsule opens its card.
+  await click(`document.querySelector('.row.note .nhit')`);
+  await until('notification body', `return /All checks passed/.test(document.querySelector('.row.note.open .nbody')?.textContent ?? '')`);
+  await click(`document.querySelector('.row.summary .capsule')`);
+  await until('summary card', `return !!document.querySelector('.row.summary.open .scard')`);
+  // Links go through the hook (never navigate the page).
+  await js(`B.transcript().hooks.link = (href) => { window.__link = href; }; return 1`);
+  await click(`document.querySelector('.row.md a[href]')`);
+  await until('link hook', `return window.__link === 'https://example.com/docs'`);
+  // The long message: cut with "Show all"; opening keeps the rows above in place.
+  const longSel = `[...document.querySelectorAll('.row.user')].find((e) => e.querySelector('[data-act=more]'))`;
+  const cut = await js(`const e = ${longSel}; return { text: e.querySelector('.utext').textContent, btn: e.querySelector('[data-act=more]').textContent }`);
+  if (cut.text.includes('THE END') || !cut.text.endsWith('…') || cut.btn !== 'Show all') throw new Error('long message not cut: ' + JSON.stringify(cut.btn));
+  await js(`const e = ${longSel}; e.scrollIntoView({ block: 'end' }); return 1`);
+  await sleep(200);
+  const aboveBefore = await js(`const e = ${longSel}; const t = B.transcript(); const above = t.row(t.indexOf(e._row) - 1); return above.el.getBoundingClientRect().top`);
+  await click(`${longSel}.querySelector('[data-act=more]')`);
+  await until('whole message', `const e = [...document.querySelectorAll('.row.user')].find((x) => x.querySelector('[data-act=more]')); return e && e.querySelector('.utext').textContent.includes('THE END') && e.querySelector('[data-act=more]').textContent === 'Collapse'`);
+  const aboveAfter = await js(`const e = ${longSel}; const t = B.transcript(); const above = t.row(t.indexOf(e._row) - 1); return above.el.getBoundingClientRect().top`);
+  if (Math.abs(aboveAfter - aboveBefore) > 1) throw new Error(`row above moved by ${aboveAfter - aboveBefore}`);
+  // Open and close a tool card in place: laid out at its height in the frame it opens.
+  await click(`document.querySelector('.row.tool:not(.card) .hdr')`);
+  await until('card open at its height', `const e = document.querySelector('.row.tool.open'); if (!e) return false; const t = B.transcript(); return Math.abs(e.getBoundingClientRect().height - e._row.h) < 0.5 && !!e.querySelector('.dresult')`);
+  await click(`document.querySelector('.row.tool.open .hdr')`);
+  await until('card closed', `return !document.querySelector('.row.tool.open')`);
+  await click(`document.querySelector('.row.thinking .hdr')`);
+  await until('thinking open', `return /Considering/.test(document.querySelector('.row.thinking.open .think-text')?.textContent ?? '')`);
+  await shot('6b-rows');
+  // The image viewer: thumbnail, viewer with the size, Done.
+  await js(`document.querySelector('.thumb').scrollIntoView({ block: 'center' }); return 1`);
+  await until('thumbnail loaded', `return !!document.querySelector('.thumb.loaded img')`);
+  await click(`document.querySelector('.thumb.loaded')`);
+  await until('image viewer', `return document.querySelector('.image-viewer .iv-size')?.textContent === '48 × 32'`);
+  await shot('6c-viewer');
+  wc.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+  wc.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+  await until('viewer closed', `return !document.querySelector('.image-viewer')`);
+  // Find within the session: two matches, newest first, highlighted.
+  await js(`B.pane().find.open(); B.pane().find.setQuery('needle'); return 1`);
+  await until('needle matches', `const f = B.pane().find; return f.matches.length === 2 && !f.finding && document.querySelector('.find-bar .count').textContent === '1 / 2'`);
+  const matchKinds = await js(`const f = B.pane().find; return f.matches.map((id) => B.transcript().rowById(id).meta.k)`);
+  if (matchKinds[0] !== 1 || matchKinds[1] !== 0) throw new Error('match order ' + matchKinds);
+  await until('highlights', `return document.querySelectorAll('.transcript mark.hl.sel').length === 2 && document.querySelectorAll('.transcript mark.hl:not(.sel)').length === 1`);
+  await js(`B.pane().find.close(); return 1`);
+  log('rows: notification, pills, summary, TodoWrite, links, long message, card and thinking open in place, image viewer, find in one session');
 
   // 7. Search narrows the list.
   await js(`const i = document.querySelector('.sb-top input'); i.value = 'Say hello'; i.dispatchEvent(new Event('input', { bubbles: true })); return true`);

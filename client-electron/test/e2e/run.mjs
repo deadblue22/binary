@@ -45,6 +45,7 @@ function runApp(driver, onSignal, extra = {}) {
         E2E_LONG: sb.ids.long,
         E2E_CHAT: sb.ids.chat,
         E2E_IMAGE: sb.ids.image,
+        E2E_ROWS: sb.ids.rows,
         E2E_CLIENT_DIR: clientDir,
         E2E_SIGNALS: signals,
         E2E_SHOTS: process.env.E2E_SHOTS ?? '',
@@ -59,7 +60,7 @@ function runApp(driver, onSignal, extra = {}) {
     child.stderr.on('data', out);
     // The driver asks for things only this process can do by writing a file.
     const poll = onSignal && setInterval(() => onSignal(), 100);
-    const t = setTimeout(() => child.kill('SIGKILL'), 180_000);
+    const t = setTimeout(() => child.kill('SIGKILL'), 360_000);
     child.on('exit', (c) => {
       clearTimeout(t);
       if (poll) clearInterval(poll);

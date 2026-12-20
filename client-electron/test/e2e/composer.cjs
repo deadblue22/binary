@@ -146,13 +146,13 @@ exports.run = async ({ win, evaluate }) => {
   await until('reply', `return [...document.querySelectorAll('.transcript .row.md')].some((e) => e.textContent.includes('echo: what about these'))`, 25000);
   const out = await js(`return window.__out`);
   if (!out.some((l) => l[0] === 1)) throw new Error('outgoing preview not passed: ' + JSON.stringify(out));
-  const imgs = await until('image in the sent row', `const rows = B.transcript().rows; const r = [...rows].reverse().find((x) => x.meta.k === 0 && x.meta.images); return r && r.meta.images`, 10000);
+  const imgs = await until('image in the sent row', `const r = B.transcript().items().reverse().find((x) => x.meta.k === 0 && x.meta.images); return r && r.meta.images.length`, 10000);
   log(`sent with an image and a document: outgoing preview passed, the server's row has ${imgs} image(s)`);
 
   // 5. Stop: the interrupt action (the shortcut's) while a slow turn runs.
   await type('please be slow');
   key('Return');
-  await until('the slow turn started', `return [...document.querySelectorAll('.transcript .row.user:not(.out)')].some((e) => e.textContent.includes('please be slow'))`, 15000);
+  await until('the slow turn started', `return [...document.querySelectorAll('.transcript .row.user:not(.outgoing)')].some((e) => e.textContent.includes('please be slow'))`, 15000);
   await until('stop button and interrupt enabled', `return !!document.querySelector('.composer .round.stop') && B.runAction && document.querySelector('.composer-placeholder')?.textContent.startsWith('Claude is working')`, 10000);
 
   // 6. Queue while busy and edit the queued message (driven at the controller: the server queues only for another program's turn).
@@ -169,7 +169,7 @@ exports.run = async ({ win, evaluate }) => {
   await until('the first slow turn over', `return !document.querySelector('.composer .round.stop')`, 15000);
   await type('be slow again');
   key('Return');
-  await until('the second slow turn started', `return [...document.querySelectorAll('.transcript .row.user:not(.out)')].some((e) => e.textContent.includes('be slow again'))`, 15000);
+  await until('the second slow turn started', `return [...document.querySelectorAll('.transcript .row.user:not(.outgoing)')].some((e) => e.textContent.includes('be slow again'))`, 15000);
   await until('busy again', `return !!document.querySelector('.composer .round.stop')`, 10000);
   if (!(await js(`return B.runAction('interrupt')`))) throw new Error('interrupt action not enabled while busy');
   await until('interrupted', `return [...document.querySelectorAll('.transcript .row')].some((e) => /interrupted/i.test(e.textContent))`, 15000);
@@ -187,7 +187,7 @@ exports.run = async ({ win, evaluate }) => {
   await focusBox();
   key('Return', ['meta']);
   await until('card gone', `return !document.querySelector('.perm-card')`);
-  await until('allowed', `return B.transcript().rows.some((r) => r.meta.k === 3 && r.meta.name === 'Write' && r.meta.status === 0)`, 20000);
+  await until('allowed', `return B.transcript().items().some((r) => r.meta.k === 3 && r.meta.name === 'Write' && r.meta.status === 0)`, 20000);
   await until('turn done', `return [...document.querySelectorAll('.transcript .row.md')].some((e) => e.textContent.includes('echo: ask permission one'))`, 20000);
   log(`permission: ⌘↩ allowed it (Always Allow tooltip "${always}")`);
 
@@ -201,7 +201,7 @@ exports.run = async ({ win, evaluate }) => {
   await until('denied with the reason', `return !document.querySelector('.perm-card') && [...document.querySelectorAll('.transcript .row.md')].some((e) => e.textContent.includes('echo: ask permission two'))`, 20000);
   // The fake agent puts the reason in the tool result: open the Write row's card.
   const lastWrite = `[...document.querySelectorAll('.transcript .row.tool')].filter((e) => e.textContent.includes('Write')).pop()`;
-  const reasonShown = `[...document.querySelectorAll('.transcript .row.tool.open .card')].some((c) => c.textContent.includes('denied: not this file'))`;
+  const reasonShown = `[...document.querySelectorAll('.transcript .row.tool.open')].some((c) => c.textContent.includes('denied: not this file'))`;
   for (let i = 0; i < 6 && !(await js(`return ${reasonShown}`)); i++) {
     // Rows are recycled as the view scrolls: find the row again after it settles, then open it.
     await js(`${lastWrite}?.scrollIntoView({ block: 'center' }); return true`);

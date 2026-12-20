@@ -31,7 +31,7 @@ exports.run = async ({ win, evaluate }) => {
   const select = (id) => js(`B.select({ server: B.servers.value[0].view.id, session: ${JSON.stringify(id)} }); return true`);
   const rowText = (text) => `[...document.querySelectorAll('.transcript .row')].some((e) => e.textContent.includes(${JSON.stringify(text)}))`;
   const uniqueRows = async () => {
-    const r = await js(`const ids = B.transcript().rows.map((r) => r.meta.id); return [ids.length, new Set(ids).size]`);
+    const r = await js(`const t = B.transcript(); const ids = []; for (let i = 0; i < t.total; i++) { const r = t.row(i); if (r.zone === 1 && !r.hidden) ids.push(r.meta.id); } return [ids.length, new Set(ids).size]`);
     if (r[0] !== r[1]) throw new Error(`duplicate rows: ${r[0]} rows, ${r[1]} ids`);
     return r[0];
   };
@@ -73,8 +73,8 @@ exports.run = async ({ win, evaluate }) => {
   await js(`const ta = document.querySelector('.composer textarea'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(ta, 'an outgoing message'); ta.dispatchEvent(new Event('input', { bubbles: true })); return true`);
   await sleep(100);
   await js(`document.querySelector('.composer .round.send').click(); return true`);
-  await until('outgoing row drawn', `return !!document.querySelector('.transcript .outgoing .row.user') || window.__out.length >= 3`, 5000);
-  await until('the copy arrived', `return ${rowText('echo: an outgoing message')} && !document.querySelector('.transcript .outgoing') && [...document.querySelectorAll('.transcript .row.user:not(.out)')].some((e) => e.textContent.includes('an outgoing message'))`, 20000);
+  await until('outgoing row drawn', `return !!document.querySelector('.transcript .row.user.outgoing') || window.__out.length >= 3`, 5000);
+  await until('the copy arrived', `return ${rowText('echo: an outgoing message')} && !document.querySelector('.transcript .row.outgoing') && [...document.querySelectorAll('.transcript .row.user:not(.outgoing)')].some((e) => e.textContent.includes('an outgoing message'))`, 20000);
   const out = await js(`return window.__out`);
   if (JSON.stringify(out[0]) !== JSON.stringify(['an outgoing message|false']) || out[out.length - 1].length !== 0) throw new Error('outgoing states: ' + JSON.stringify(out));
   await uniqueRows();
@@ -97,8 +97,8 @@ exports.run = async ({ win, evaluate }) => {
 
   // 6. An image in a user message, fetched through the network process.
   await select(process.env.E2E_IMAGE);
-  await until('image shown', `const i = document.querySelector('.transcript .row.user .images img'); return i && i.complete && i.naturalWidth === 48 && i.naturalHeight === 32`, 15000);
-  const src = await js(`return document.querySelector('.transcript .row.user .images img').getAttribute('src')`);
+  await until('image shown', `const i = document.querySelector('.transcript .row.user .thumb img'); return i && i.complete && i.naturalWidth === 48 && i.naturalHeight === 32`, 15000);
+  const src = await js(`return document.querySelector('.transcript .row.user .thumb img').getAttribute('src')`);
   if (!src.startsWith('app://app/image/')) throw new Error('image src ' + src);
   let images = [];
   for (let i = 0; i < 60 && !images.length; i++, await sleep(50)) images = fs.existsSync(path.join(dir, 'images')) ? fs.readdirSync(path.join(dir, 'images')) : [];
