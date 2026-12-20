@@ -294,12 +294,46 @@ final class NativeRaster {
         return e.surface
     }
 
-    /// Draws a tile on the main thread, for a tile in view that isn't drawn yet.
-    func drawNow(_ key: NativeTileKey, _ picture: NativePicture, rect: CGRect) -> IOSurface? {
+    /// Draws a tile on the main thread, for a tile in view that isn't drawn yet. In a
+    /// batch, nil: the tile is drawn at its end, with the others, and `client` gets it.
+    func drawNow(_ key: NativeTileKey, _ picture: NativePicture, rect: CGRect, for client: NativeTileClient?) -> IOSurface? {
+        if batching > 0 {
+            if !urgent.contains(where: { $0.key == key }) { urgent.append((key, picture, rect, Weak(client: client))) }
+            return nil
+        }
         guard let (surface, complete) = NativePainter.render(picture, rect: rect, look: look) else { return nil }
         drawnHere += 1
         if complete { store(key, surface) }
         return surface
+    }
+
+    private var batching = 0
+    private var urgent: [(key: NativeTileKey, picture: NativePicture, rect: CGRect, client: Weak)] = []
+
+    /// Runs `body` (placing rows), then draws the tiles in view it found missing, on all
+    /// cores at once while the main thread waits: before the frame, as drawing them one by one was.
+    func batch(_ body: () -> Void) {
+        batching += 1
+        body()
+        batching -= 1
+        guard batching == 0, !urgent.isEmpty else { return }
+        let jobs = urgent
+        urgent.removeAll()
+        let look = self.look
+        var out = [(surface: IOSurface, complete: Bool)?](repeating: nil, count: jobs.count)
+        out.withUnsafeMutableBufferPointer { buffer in
+            let base = buffer.baseAddress!
+            nonisolated(unsafe) let pointer = base
+            DispatchQueue.concurrentPerform(iterations: jobs.count) { i in
+                pointer[i] = autoreleasepool { NativePainter.render(jobs[i].picture, rect: jobs[i].rect, look: look) }
+            }
+        }
+        for (job, result) in zip(jobs, out) {
+            guard let result else { continue }
+            drawnHere += 1
+            if result.complete { store(job.key, result.surface) }
+            job.client.client?.tileArrived(job.key, result.surface)
+        }
     }
 
     /// Asks for a tile to be drawn off the main thread; `client` gets it when it is.

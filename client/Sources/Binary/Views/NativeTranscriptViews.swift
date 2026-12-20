@@ -161,9 +161,12 @@ class NativeBoxView: NSView, NativeTileClient {
             if tiles[i]?.key == key { continue }
             let rect = grid.rect(i)
             var surface = raster.cached(key)
+            // In view and not drawn: drawn now (with the others of this pass, see NativeRaster.batch).
+            var now = false
             if surface == nil, rect.intersects(seen), !lagging {
                 if p == nil { p = picture }
-                surface = raster.drawNow(key, p!, rect: rect)
+                now = true
+                surface = raster.drawNow(key, p!, rect: rect, for: self)
             }
             let layer = tiles[i]?.layer ?? makeTile()
             if layer.frame != rect { layer.frame = rect }
@@ -172,7 +175,7 @@ class NativeBoxView: NSView, NativeTileClient {
                 tiles[i] = (layer, key)
             } else {
                 if p == nil { p = picture }
-                raster.request(key, p!, rect: rect, for: self)
+                if !now { raster.request(key, p!, rect: rect, for: self) }
                 // A tile of other content would show the wrong thing; one of this content (hover), or of
                 // the last version of a streaming message, can stay until then.
                 let keep = lagging || tiles[i]?.key?.source == source

@@ -472,9 +472,18 @@ struct NativeTranscript: NSViewRepresentable {
                 let range = rows(from: visible.minY - overscan, to: visible.maxY + overscan)
                 let missing = range.filter { slots[$0].layout == nil }
                 guard let first = missing.first else { break }
+                // On all cores while the main thread waits: the rows are needed for this frame.
+                let inputs = missing.map { input(slots[$0]) }
+                var made = [NativeRowLayout?](repeating: nil, count: inputs.count)
+                made.withUnsafeMutableBufferPointer { buffer in
+                    nonisolated(unsafe) let base = buffer.baseAddress!
+                    DispatchQueue.concurrentPerform(iterations: inputs.count) { k in
+                        base[k] = NativeLayout.make(inputs[k], style: style)
+                    }
+                }
                 keepingPlace {
-                    for i in missing {
-                        let layout = NativeLayout.make(input(slots[i]), style: style)
+                    for (k, i) in missing.enumerated() {
+                        let layout = made[k]!
                         slots[i].layout = layout
                         slots[i].content = slots[i].line.map(style.height) ?? layout.height
                         slots[i].version = nextVersion()
@@ -487,6 +496,10 @@ struct NativeTranscript: NSViewRepresentable {
         }
 
         private func place() {
+            raster.batch { placeRows() }
+        }
+
+        private func placeRows() {
             guard let scroll, let doc, let style else { return }
             let visible = scroll.contentView.bounds
             let range = rows(from: visible.minY - overscan, to: visible.maxY + overscan)
@@ -700,25 +713,40 @@ struct NativeTranscript: NSViewRepresentable {
 
         /// Whether the end is in view, as scrolling last found it, until it is written to the model.
         private var pendingBottom: Bool?
-        private var bottomWrite: DispatchWorkItem?
+        /// When scrolling last moved, and whether a check for it to rest is due.
+        private var lastScroll = 0.0
+        private var bottomCheck = false
 
         /// Tells the model whether the end is in view once scrolling rests: the transcript's
         /// SwiftUI parent rebuilds its rows when that changes, which took a frame or more.
         private func noteBottom(_ bottom: Bool) {
-            bottomWrite?.cancel()
-            bottomWrite = nil
             guard model?.atBottom != bottom else {
                 pendingBottom = nil
                 return
             }
             pendingBottom = bottom
-            let write = DispatchWorkItem { [weak self] in
-                guard let self, let bottom = self.pendingBottom else { return }
+            lastScroll = CACurrentMediaTime()
+            if !bottomCheck {
+                bottomCheck = true
+                writeBottomWhenResting()
+            }
+        }
+
+        /// One timer while scrolling goes on, not one per step.
+        private func writeBottomWhenResting() {
+            let rest = 0.15
+            let wait = lastScroll + rest - CACurrentMediaTime()
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(wait, 0.01)) { [weak self] in
+                guard let self else { return }
+                guard let bottom = self.pendingBottom else {
+                    self.bottomCheck = false
+                    return
+                }
+                if CACurrentMediaTime() - self.lastScroll < rest - 0.005 { return self.writeBottomWhenResting() }
+                self.bottomCheck = false
                 self.pendingBottom = nil
                 if self.model?.atBottom != bottom { self.model?.atBottom = bottom }
             }
-            bottomWrite = write
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: write)
         }
 
         func scrollToEnd() {
@@ -736,7 +764,6 @@ struct NativeTranscript: NSViewRepresentable {
         func reveal(_ uuid: String) -> Bool {
             guard let i = slots.firstIndex(where: { $0.row.item.map { $0.id == uuid || $0.id.hasPrefix(uuid + "-") } ?? false }),
                   let scroll, let doc else { return false }
-            bottomWrite?.cancel()
             pendingBottom = nil
             model?.atBottom = false
             let clip = scroll.contentView
