@@ -302,7 +302,7 @@ export class SessionListView {
       }
       html += '<span class="fill"></span>';
       if (stats.pending > 0) html += `<button class="k-chip pending" data-act="pending" style="--k-tint:var(--warning)">${icon('hand.raised.fill', { size: 10 })}<span class="k-chip-text">${esc(tr('{0} pending', stats.pending))}</span></button>`;
-      html += `<button class="hbtn" data-act="menu" aria-haspopup="menu">${icon('ellipsis', { size: 13 })}</button>`;
+      html += `<button class="hbtn" data-act="menu" aria-haspopup="menu" aria-label="${esc(tr('More'))}">${icon('ellipsis', { size: 13 })}</button>`;
       el.className = 'lrow header server';
       el.title = help.join('\n');
       el.setAttribute('aria-label', r.title + (r.collapsed ? tr(', collapsed') : tr(', expanded')));
