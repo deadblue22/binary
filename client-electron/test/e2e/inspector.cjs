@@ -1,0 +1,270 @@
+// Drives the inspector package for test/e2e/run.mjs against the sandbox
+// binaryd (E2E_URL / E2E_TOKEN for the driver's own requests; the page never
+// sees the token). Native menus are answered here, as in sidebar.cjs.
+//
+// End to end: the inspector toggled with the sessionInfo action and its
+// width dragged and kept; cards and their order; pin, archive and a group
+// from the Organize card, confirmed on the server; a child session listed
+// and opened; the subagent of a synthetic transcript opened from Subtasks,
+// its conversation shown and refreshed (⌘R action) after the transcript
+// grew; task output from a transcript notification; a background task from
+// the fake agent: its row, its output, Stop with the spinner until it goes;
+// plan usage read from the sandbox (the fake agent's /usage), the popover
+// and Refresh. With fake events: usage and agentUsage events into the store.
+// Render counts: a summary change re-renders only the rows it changes;
+// scrolling the transcript re-renders nothing.
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { ipcMain } = require('electron');
+
+exports.run = async ({ win, evaluate }) => {
+  const wc = win.webContents;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const log = (...a) => console.log('[inspector-e2e]', ...a);
+  const shots = process.env.E2E_SHOTS;
+  const shot = async (name) => {
+    if (!shots) return;
+    fs.mkdirSync(shots, { recursive: true });
+    fs.writeFileSync(path.join(shots, 'inspector-' + name + '.png'), (await wc.capturePage()).toPNG());
+  };
+  const js = (code) => evaluate(`(() => { const B = window.__binary; ${code} })()`);
+  async function until(what, code, ms = 15000) {
+    const t0 = Date.now();
+    for (;;) {
+      const v = await js(code);
+      if (v) return v;
+      if (Date.now() - t0 > ms) {
+        await shot('failed-' + what.replace(/\W+/g, '-'));
+        throw new Error('timed out waiting for ' + what);
+      }
+      await sleep(50);
+    }
+  }
+  async function click(selectorCode, o = {}) {
+    const r = await js(`const el = ${selectorCode}; if (!el) return null; el.scrollIntoView({ block: 'nearest' }); const b = el.getBoundingClientRect(); return { x: Math.round(b.left + Math.min(b.width / 2, 60)), y: Math.round(b.top + b.height / 2) };`);
+    if (!r) throw new Error('nothing to click: ' + selectorCode);
+    wc.sendInputEvent({ type: 'mouseMove', x: r.x, y: r.y });
+    wc.sendInputEvent({ type: 'mouseDown', x: r.x, y: r.y, button: 'left', clickCount: 1 });
+    wc.sendInputEvent({ type: 'mouseUp', x: r.x, y: r.y, button: 'left', clickCount: 1 });
+    await sleep(80);
+  }
+  const key = (keyCode, modifiers = []) => {
+    wc.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
+    if (keyCode.length === 1 || keyCode === 'Return') wc.sendInputEvent({ type: 'char', keyCode: keyCode === 'Return' ? '\r' : keyCode, modifiers });
+    wc.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
+  };
+  async function api(method, p, body) {
+    const r = await fetch(process.env.E2E_URL + '/api/v1' + p, { method, headers: { Authorization: 'Bearer ' + process.env.E2E_TOKEN, 'X-Binary-Agents': '1', ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    return r.json();
+  }
+  async function serverUntil(what, f, ms = 15000) {
+    const t0 = Date.now();
+    for (;;) {
+      const v = await f();
+      if (v) return v;
+      if (Date.now() - t0 > ms) throw new Error('timed out waiting on the server for ' + what);
+      await sleep(100);
+    }
+  }
+  // Native menus: answered with a scripted pick.
+  let answer = () => null;
+  ipcMain.removeHandler('ui:menu');
+  ipcMain.handle('ui:menu', (_e, items) => {
+    const id = answer(items);
+    answer = () => null;
+    return id;
+  });
+  const pick = (label) => (answer = (items) => items.find((it) => it.label === label && it.id !== undefined)?.id ?? null);
+  const titles = `[...document.querySelectorAll('.inspector .icard-title')].map((e) => e.textContent)`;
+  const card = (title) => `[...document.querySelectorAll('.inspector .icard')].find((e) => e.querySelector('.icard-title').textContent === ${JSON.stringify(title)})`;
+  const rowValue = (label) => `[...document.querySelectorAll('.inspector .irow')].find((e) => e.querySelector('.irow-label')?.textContent === ${JSON.stringify(label)})?.querySelector('.irow-value, .irow-field')?.textContent`;
+
+  const server = await until('server online', `const s = B.servers.value[0]; return s?.status.kind === 'online' && s.view.id`);
+  await until('sessions listed', `const s = B.list.server(${JSON.stringify(server)}); return s && s.nodes.size > 1000`);
+  const agents = process.env.E2E_AGENTS;
+  const S = (id) => JSON.stringify(id);
+
+  // 1. The inspector is on by default; it shows for an open session, cards in order (Actions folded).
+  await js(`B.select({ server: ${S(server)}, session: ${S(agents)} }); return true`);
+  await until('inspector column', `return !!document.querySelector('.app > .inspector')`);
+  await until('session card', `return ${titles}.includes('Usage')`);
+  const order = await js(`return ${titles}`);
+  if (order.join() !== 'Session,Organize,Usage,Subtasks,Actions') throw new Error('card order ' + order.join());
+  if (await js(`return !!${card('Actions')}.querySelector('.icard-body')`)) throw new Error('Actions starts open');
+  if (!(await js(`return !!${card('Session')}.querySelector('.icard-body')`))) throw new Error('Session starts closed');
+  log('cards:', order.join(' · '), '(Actions folded)');
+  await shot('1-cards');
+
+  // 2. Toggled with the sessionInfo action (the setting, persisted in appearance.json), on again.
+  await js(`B.runAction('sessionInfo'); return true`);
+  await until('inspector hidden', `return !document.querySelector('.app > .inspector')`);
+  const appearanceFile = path.join(process.env.E2E_CLIENT_DIR, 'appearance.json');
+  for (let i = 0; i < 40 && JSON.parse(fs.readFileSync(appearanceFile, 'utf8')).inspector !== false; i++) await sleep(50);
+  if (JSON.parse(fs.readFileSync(appearanceFile, 'utf8')).inspector !== false) throw new Error('inspector setting not saved');
+  await js(`B.runAction('sessionInfo'); return true`);
+  await until('inspector shown again', `return !!document.querySelector('.app > .inspector')`);
+  log('sessionInfo action hides and shows the column; appearance.json follows');
+
+  // 3. The divider drags the width (240–440), kept in localStorage and across hiding.
+  const w0 = await js(`return document.querySelector('.app > .inspector').getBoundingClientRect().width`);
+  const d = await js(`const b = document.querySelector('.inspector-divider').getBoundingClientRect(); const x = Math.floor(b.left + b.width / 2), y = Math.round(b.top + b.height / 2); return { x, y, hit: document.elementFromPoint(x, y)?.className }`);
+  if (!String(d.hit).includes('inspector-divider')) throw new Error('divider not under the pointer: ' + d.hit);
+  wc.sendInputEvent({ type: 'mouseMove', x: d.x, y: d.y });
+  wc.sendInputEvent({ type: 'mouseDown', x: d.x, y: d.y, button: 'left', clickCount: 1 });
+  for (let i = 1; i <= 6; i++) {
+    await sleep(20);
+    wc.sendInputEvent({ type: 'mouseMove', x: d.x - i * 10, y: d.y, modifiers: ['leftButtonDown'] });
+  }
+  await sleep(20);
+  wc.sendInputEvent({ type: 'mouseUp', x: d.x - 60, y: d.y, button: 'left', clickCount: 1 });
+  const saved = await until('width saved', `return Number(localStorage.getItem('inspectorWidth'))`);
+  const w1 = await js(`return document.querySelector('.app > .inspector').getBoundingClientRect().width`);
+  if (Math.abs(w1 - (w0 + 60)) > 3 || Math.abs(saved - w1) > 1) throw new Error(`width ${w0} -> ${w1}, saved ${saved}`);
+  await js(`B.runAction('sessionInfo'); return true`);
+  await until('hidden', `return !document.querySelector('.app > .inspector')`);
+  await js(`B.runAction('sessionInfo'); return true`);
+  const w2 = await until('shown', `return document.querySelector('.app > .inspector')?.getBoundingClientRect().width`);
+  if (Math.abs(w2 - w1) > 1) throw new Error('width not kept: ' + w2);
+  log(`divider: ${Math.round(w0)} -> ${Math.round(w1)} px, saved and kept`);
+
+  // 4. A subagent of the synthetic transcript, from Subtasks: its conversation, the Subagent inspector, Refresh.
+  const agentId = process.env.E2E_AGENT;
+  await until('subagent in Subtasks', `return [...document.querySelectorAll('.inspector .itask-title')].some((e) => e.textContent.length > 0) && B.inspector.subagentsOf(${S(server)}, ${S(agents)})?.length === 1`);
+  await click(`[...document.querySelectorAll('.inspector .itask')].find((e) => !e.querySelector('.itask-dot'))`);
+  await until('subagent selected', `return B.selection.value?.agent === ${S(agentId)}`);
+  const rows0 = await until('subagent rows', `const t = B.transcript(); return B.inspector.shownSubagent.value?.loaded.value && t.count > 0 && t.count`);
+  const footer = await js(`return document.querySelector('.subagent-footer-text')?.textContent`);
+  if (!footer?.startsWith('Read-only: subagents are driven by their parent session.')) throw new Error('footer ' + footer);
+  await until('subagent inspector', `return ${titles}.join() === 'Subagent,Usage,Prompt'`);
+  const msgs = await until('messages counted', `return ${rowValue('Messages')}`);
+  if (await js(`return !!document.querySelector('.composer, .composer-bar')`)) throw new Error('a composer under a subagent');
+  log(`subagent opened from Subtasks: ${rows0} rows, inspector Subagent / Usage (${msgs} messages) / Prompt; footer "${footer}"`);
+  await shot('2-subagent');
+  // The subagent goes on; Refresh (the refreshSubagent action) shows the new rows.
+  const lines = fs.readFileSync(process.env.E2E_AGENT_FILE, 'utf8').trim().split('\n');
+  const last = JSON.parse(lines[lines.length - 1]);
+  fs.appendFileSync(process.env.E2E_AGENT_FILE, JSON.stringify({ ...last, parentUuid: last.uuid, uuid: require('node:crypto').randomUUID(), timestamp: new Date().toISOString(), message: { id: 'msg_more', model: 'fake-model', role: 'assistant', content: [{ type: 'text', text: 'One more finding after the refresh.' }] } }) + '\n');
+  if (!(await js(`return B.runAction('refreshSubagent')`))) throw new Error('refreshSubagent not registered');
+  const rows1 = await until('rows after refresh', `const t = B.transcript(); return t.count > ${rows0} && t.count`);
+  await until('messages updated', `return ${rowValue('Messages')} === ${S(String(Number(msgs) + 1))}`);
+  log(`refreshSubagent: ${rows0} -> ${rows1} rows`);
+  await click(`[...document.querySelectorAll('.subagent-footer .k-btn')].find((e) => e.textContent.includes('Back to Parent Session'))`);
+  await until('back to the parent', `return B.selection.value?.session === ${S(agents)} && !B.selection.value.agent && !!B.session()`);
+
+  // 5. Task output from a transcript notification ("View output", Transcript.hooks.viewOutput).
+  await until('notification row', `return !!document.querySelector('.transcript [data-act="output"]')`);
+  await click(`document.querySelector('.transcript [data-act="output"]')`);
+  await until('task output sheet', `return document.querySelector('.task-output .to-text')?.textContent.includes('BUILD OK')`);
+  const atEnd = await js(`const b = document.querySelector('.task-output .to-body'); return b.scrollHeight - b.scrollTop - b.clientHeight < 4`);
+  if (!atEnd) throw new Error('output not tailed from the bottom');
+  log('task output from a notification: "Command output", tailed to "BUILD OK"');
+  await shot('3-output');
+  key('Escape');
+  await until('sheet closed', `return !document.querySelector('.task-output')`);
+
+  // 6. Organize: pin, archive and a group, each confirmed on the server.
+  const rows = process.env.E2E_ROWS;
+  await js(`B.select({ server: ${S(server)}, session: ${S(rows)} }); return true`);
+  await until('rows session inspector', `return B.inspector.inspected.value?.id === ${S(rows)} && ${titles}.includes('Organize')`);
+  const sw = (label) => `[...document.querySelectorAll('.inspector .itoggle')].find((e) => e.textContent.includes(${S(label)})).querySelector('input')`;
+  await click(sw('Pinned'));
+  await serverUntil('pinned', async () => (await api('GET', '/layout')).layout.pinned.includes(rows));
+  // Archiving unpins (the organizer's rule): both switches follow.
+  await click(sw('Archived'));
+  await serverUntil('archived and unpinned', async () => {
+    const l = (await api('GET', '/layout')).layout;
+    return l.archived.includes(rows) && !l.pinned.includes(rows);
+  });
+  await until('Pinned switch off', `return !${sw('Pinned')}.checked && ${sw('Archived')}.checked`);
+  await click(sw('Archived'));
+  await serverUntil('unarchived', async () => !(await api('GET', '/layout')).layout.archived.includes(rows));
+  pick('New Group…');
+  await click(`document.querySelector('.inspector .igroup-btn')`);
+  await until('group prompt', `return !!document.querySelector('.k-alert input')`);
+  await js(`const i = document.querySelector('.k-alert input'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, 'Inspector Group'); i.dispatchEvent(new Event('input', { bubbles: true })); return true`);
+  key('Return');
+  await serverUntil('tag on the server', async () => (await api('GET', `/sessions/${rows}`))?.tag === 'Inspector Group' || (await api('GET', `/sessions/${rows}`))?.session?.tag === 'Inspector Group');
+  await until('group shown', `return document.querySelector('.inspector .igroup-btn')?.textContent.includes('Inspector Group')`);
+  pick('Remove from Group');
+  await click(`document.querySelector('.inspector .igroup-btn')`);
+  await until('group removed', `return document.querySelector('.inspector .igroup-btn')?.textContent.includes('None')`);
+  log('Organize: pinned, archived (unpinning it) and back, in the server layout; New Group… and Remove from Group as the session tag');
+
+  // 7. Render counts: a summary change re-renders only the rows that read the changed fields.
+  await sleep(800);
+  const before = await js(`return { ...B.inspector.renders }`);
+  await api('PATCH', `/sessions/${rows}`, { effort: 'high' });
+  await until('effort update arrived', `return B.inspector.inspected.value?.effort === 'high'`);
+  await sleep(300);
+  const after = await js(`return { ...B.inspector.renders }`);
+  const changed = Object.keys(after).filter((k) => after[k] !== before[k]);
+  const extra = changed.filter((k) => k !== 'row:Effort' && k !== 'row:Updated');
+  if (!changed.includes('row:Effort') || extra.length) throw new Error('an effort change re-rendered: ' + changed.join());
+  log('an effort change re-rendered only:', changed.join(', '));
+  // Scrolling the transcript re-renders nothing here.
+  const long = process.env.E2E_LONG;
+  await js(`B.select({ server: ${S(server)}, session: ${S(long)} }); return true`);
+  await until('long transcript', `const t = B.transcript(); return t && t.count > 20 && B.session()?.loaded.value`, 30000);
+  await sleep(500);
+  const s0 = await js(`return JSON.stringify(B.inspector.renders)`);
+  for (let i = 0; i < 30; i++) {
+    await js(`const t = B.transcript(); t.scroller.scrollTop = Math.max(0, t.scroller.scrollTop - 400); return true`);
+    await sleep(16);
+  }
+  await sleep(200);
+  if ((await js(`return JSON.stringify(B.inspector.renders)`)) !== s0) throw new Error('the inspector re-rendered while the transcript scrolled');
+  log('scrolling the transcript: no inspector render');
+
+  // 8. A child session: created with parentId on the server, listed in Subtasks, opened from there.
+  const child = await api('POST', '/sessions', { cwd: process.env.E2E_PROJECT, prompt: 'hello from the child', parentId: rows, title: 'Inspector child' });
+  if (!child?.id) throw new Error('child not created: ' + JSON.stringify(child));
+  await js(`B.select({ server: ${S(server)}, session: ${S(rows)} }); return true`);
+  await until('child listed', `return [...document.querySelectorAll('.inspector .itask-title')].some((e) => e.textContent === 'Inspector child')`);
+  await click(`[...document.querySelectorAll('.inspector .itask')].find((e) => e.querySelector('.itask-title').textContent === 'Inspector child')`);
+  await until('child selected', `return B.selection.value?.session === ${S(child.id)}`);
+  log('child session listed in Subtasks and opened from there');
+
+  // 9. A background task from the fake agent: its row, View output, Stop (spinner until the row goes).
+  const chat = process.env.E2E_CHAT;
+  await js(`B.select({ server: ${S(server)}, session: ${S(chat)} }); return true`);
+  await until('chat open', `return B.session()?.loaded.value`);
+  await js(`void B.session().send('start a background task'); return true`);
+  await until('process card with the task', `return [...document.querySelectorAll('.inspector .ibg-title')].some((e) => e.textContent === 'npm run dev')`, 30000);
+  const taskOrder = await js(`return [...document.querySelectorAll('.inspector .ibg-title')].map((e) => e.textContent)`);
+  if (taskOrder.join() !== 'npm run dev,file watcher') throw new Error('task order ' + taskOrder.join());
+  fs.mkdirSync(process.env.E2E_CHAT_TASKS, { recursive: true });
+  fs.writeFileSync(path.join(process.env.E2E_CHAT_TASKS, 'bash_1.output'), 'ready on http://localhost:5173\n');
+  const bg = `[...document.querySelectorAll('.inspector .ibg')].find((e) => e.textContent.includes('npm run dev'))`;
+  await click(`${bg}.querySelector('[aria-label="View output"]')`);
+  await until('live task output', `return document.querySelector('.task-output .to-text')?.textContent.includes('ready on')`);
+  fs.appendFileSync(path.join(process.env.E2E_CHAT_TASKS, 'bash_1.output'), 'compiled in 120 ms\n');
+  await until('output refetched', `return document.querySelector('.task-output .to-text')?.textContent.includes('compiled in')`, 6000);
+  log('background task: row, View output, refetched while running');
+  await shot('4-task');
+  key('Escape');
+  await until('sheet closed', `return !document.querySelector('.task-output')`);
+  if (await js(`return !!${bg}.querySelector('.ibg-stop') === false`)) throw new Error('no Stop for a Claude task');
+  if ((await js(`return getComputedStyle(${bg}.querySelector('.ibg-stop')).opacity`)) !== '0.35') log('note: Stop opacity is not 0.35 (the pointer is over the row)');
+  await click(`${bg}.querySelector('.ibg-stop')`);
+  await until('task gone after Stop', `return ![...document.querySelectorAll('.inspector .ibg-title')].some((e) => e.textContent === 'npm run dev')`, 15000);
+  log('Stop: POST tasks/{task}/stop; the row went');
+
+  // 10. Plan usage: the sandbox's own (the fake agent's /usage), then fake events, the popover and Refresh.
+  const real = await until('usage footer from the server', `return document.querySelector('.usage-footer .pw') && [...document.querySelectorAll('.usage-footer .pw-label')].map((e) => e.textContent).join()`, 20000).catch(() => null);
+  log('usage footer from the sandbox:', real ?? '(none read)');
+  const at = new Date().toISOString();
+  await js(`B.inspector.feedUsage({ t: 'global', server: ${S(server)}, ev: { type: 'usage', usage: { available: true, at: ${S(at)}, plan: 'max', windows: [{ kind: 'five_hour', percent: 12 }, { kind: 'seven_day', percent: 85 }] } } }); return true`);
+  await until('footer rows', `return [...document.querySelectorAll('.usage-footer .pw-label')].map((e) => e.textContent).join() === 'Week,5 hours'`);
+  if (!(await js(`return document.querySelector('.usage-footer .pw-pct').classList.contains('warn')`))) throw new Error('85% not in the warning color');
+  await js(`B.inspector.feedUsage({ t: 'global', server: ${S(server)}, ev: { type: 'agentUsage', agent: 'codex', usage: { available: true, at: ${S(at)}, windows: [{ kind: 'seven_day', percent: 40 }] } } }); return true`);
+  await until('two agents: weeks only', `return [...document.querySelectorAll('.usage-footer .pw-label')].map((e) => e.textContent).join() === 'Week,Week'`);
+  await click(`document.querySelector('.usage-footer [aria-label="All servers"]')`);
+  await until('usage popover', `return !!document.querySelector('.usage-detail .ud-name')`);
+  const headers = await js(`return [...document.querySelectorAll('.usage-detail .ud-agent-head')].map((e) => e.textContent)`);
+  await click(`document.querySelector('.usage-detail [aria-label="Refresh"]')`);
+  await until('refresh done', `return !document.querySelector('.usage-detail [aria-label="Refreshing…"]')`, 20000);
+  log('usage: footer from fake events (Week, 5 hours; then Week per agent), popover headers', headers.join(' | '), ', Refresh');
+  await shot('5-usage');
+  key('Escape');
+};

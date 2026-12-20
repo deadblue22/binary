@@ -78,6 +78,23 @@ function gradientPng(w = 48, h = 32) {
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]).toString('base64');
 }
 
+/** A subagent's transcript next to its parent's, as Claude Code writes it (projects/<cwd>/<session>/subagents/agent-<id>.jsonl). */
+function writeSubagent(configDir, cwd, session, agentId, messages, mtime) {
+  const dir = join(configDir, 'projects', dashed(cwd), session, 'subagents');
+  mkdirSync(dir, { recursive: true });
+  let parent = null;
+  let t = mtime - messages.length * 1000;
+  const lines = messages.map((m) => {
+    const uuid = randomUUID();
+    const line = { parentUuid: parent, isSidechain: true, userType: 'external', cwd, sessionId: session, agentId, version: '9.9.9', type: m.role, uuid, timestamp: new Date((t += 1000)).toISOString(), message: m.message };
+    parent = uuid;
+    return JSON.stringify(line);
+  });
+  const file = join(dir, `agent-${agentId}.jsonl`);
+  writeFileSync(file, lines.join('\n') + '\n');
+  return file;
+}
+
 /** Appends messages to a transcript as Claude Code would (chained to its last line). */
 export function appendTranscript(file, messages) {
   const lines = readFileSync(file, 'utf8').trim().split('\n');
@@ -147,6 +164,8 @@ export async function startSandbox({ port = 7399, sessions = 1500, log = () => {
   writeFileSync(join(home, 'server.json'), JSON.stringify({
     name: 'Sandbox', listen: `127.0.0.1:${port}`, token, claudePath: FAKE, idleTimeoutMinutes: 30, allowBypassPermissions: false,
     defaultPermissionMode: 'default', desktopLinks: false, chrome: false, agents: { claude: true, codex: false, agy: false },
+    // Task output is read from CLAUDE_CODE_TMPDIR (the sandbox's own), which binaryd drops unless kept.
+    keepEnv: ['CLAUDE_CODE_TMPDIR'],
   }, null, 2), { mode: 0o600 });
 
   // Projects (folders that exist) and sessions spread over the last ten days.
@@ -159,7 +178,7 @@ export async function startSandbox({ port = 7399, sessions = 1500, log = () => {
   const now = Date.now();
   const titles = ['Fix the login redirect', 'Speed up the sidebar', '[waiting on review] PR 1271', 'Refactor the cache', '[done] Update docs',
     'Investigate flaky test', '修复滚动时的跳动', 'Add dark mode', 'Write the migration', 'Profile startup'];
-  const ids = { long: randomUUID(), chat: randomUUID(), image: randomUUID(), rows: randomUUID() };
+  const ids = { long: randomUUID(), chat: randomUUID(), image: randomUUID(), rows: randomUUID(), agents: randomUUID() };
   const files = {};
   if (existsSync(FIXTURE)) {
     const rows = JSON.parse(readFileSync(FIXTURE, 'utf8')).rows;
@@ -171,6 +190,28 @@ export async function startSandbox({ port = 7399, sessions = 1500, log = () => {
     asst([{ type: 'text', text: 'A small gradient.' }]),
   ], now - 40_000);
   writeTranscript(configDir, projects[3], ids.rows, rowKinds(), now - 20_000);
+  // A session that ran a subagent (a Task call and its result), with the subagent's own transcript.
+  const agentPrompt = 'Find every TODO in the sources';
+  writeTranscript(configDir, projects[4], ids.agents, [
+    user('Look for TODOs with a subagent'),
+    asst([{ type: 'tool_use', id: 'toolu_agent1', name: 'Task', input: { description: 'Find TODOs', prompt: agentPrompt, subagent_type: 'general-purpose' } }]),
+    user([{ type: 'tool_result', tool_use_id: 'toolu_agent1', content: 'Found 3 TODOs.' }]),
+    asst([{ type: 'text', text: 'The subagent found 3 TODOs.' }]),
+    user('<task-notification><task-id>b7</task-id><output-file>/tmp/claude/tasks/b7.output</output-file><status>completed</status><summary>Build finished</summary></task-notification>'),
+  ], now - 25_000);
+  ids.agent = 'a' + randomBytes(8).toString('hex');
+  files.agent = writeSubagent(configDir, projects[4], ids.agents, ids.agent, [
+    user(agentPrompt),
+    asst([{ type: 'text', text: 'Searching the sources for TODO markers.' }]),
+    asst([{ type: 'tool_use', id: 'toolu_sub1', name: 'Grep', input: { pattern: 'TODO' } }]),
+    user([{ type: 'tool_result', tool_use_id: 'toolu_sub1', content: 'a.ts:1 TODO\nb.ts:2 TODO\nc.ts:3 TODO' }]),
+    asst([{ type: 'text', text: 'Found 3 TODOs.' }]),
+  ], now - 26_000);
+  // Background task output where binaryd reads it (CLAUDE_CODE_TMPDIR/<cwd>/<session>/tasks/<task>.output): that session's notification task b7.
+  const tmp = join(root, 'tmp');
+  const taskDir = join(tmp, dashed(projects[4]), ids.agents, 'tasks');
+  mkdirSync(taskDir, { recursive: true });
+  writeFileSync(join(taskDir, 'b7.output'), Array.from({ length: 80 }, (_, i) => `build step ${i + 1}`).join('\n') + '\nBUILD OK\n');
   for (let i = 0; i < sessions; i++) {
     const cwd = projects[Math.floor(rand() * projects.length)];
     const title = titles[i % titles.length] + (i >= titles.length ? ` #${i}` : '');
@@ -178,7 +219,7 @@ export async function startSandbox({ port = 7399, sessions = 1500, log = () => {
     writeTranscript(configDir, cwd, randomUUID(), [user(title + '\n\nDetails for this synthetic session.'), asst([{ type: 'text', text: `Working on it (${i}).` }])], now - age);
   }
 
-  const env = { PATH: process.env.PATH, HOME: userHome, CLAUDE_CONFIG_DIR: configDir, BINARY_HOME: home, LANG: 'en_US.UTF-8' };
+  const env = { PATH: process.env.PATH, HOME: userHome, CLAUDE_CONFIG_DIR: configDir, BINARY_HOME: home, LANG: 'en_US.UTF-8', CLAUDE_CODE_TMPDIR: join(root, 'tmp') };
   const url = `http://127.0.0.1:${port}`;
   let child;
   async function up() {
@@ -205,7 +246,7 @@ export async function startSandbox({ port = 7399, sessions = 1500, log = () => {
   }
   await up();
   return {
-    url, token, root, home, ids, projects, files,
+    url, token, root, home, ids, projects, files, tmp: join(root, 'tmp'), dashed,
     get pid() {
       return child.pid;
     },

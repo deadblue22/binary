@@ -16,6 +16,9 @@
 // notifications through the test hook, the window closed and reopened, and
 // a second launch (started here when the driver writes `second`).
 // E2E_ONLY=shell runs that one alone; E2E_PORT picks the sandbox's port.
+//
+// The inspector run (inspector.cjs) drives the inspector column, subagents,
+// task output and plan usage against the same sandbox.
 
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -133,6 +136,13 @@ try {
     } finally {
       await sb2.stop();
     }
+  }
+  if (code === 0 && want('inspector')) {
+    // The inspector, subagents, task output and plan usage (inspector.cjs).
+    code = await runApp('inspector.cjs', undefined, {
+      E2E_URL: sb.url, E2E_TOKEN: sb.token, E2E_AGENTS: sb.ids.agents, E2E_AGENT: sb.ids.agent, E2E_AGENT_FILE: sb.files.agent,
+      E2E_PROJECT: sb.projects[3], E2E_CHAT_TASKS: join(sb.tmp, sb.dashed(sb.projects[1]), sb.ids.chat, 'tasks'),
+    });
   }
   if (code === 0 && want('newsession')) {
     // The new-session screen, projects, the directory browser and Agent settings (newsession.cjs).
