@@ -186,6 +186,11 @@ struct BenchResult: Encodable {
         var auditMs: Double
         /// Rows whose measured height the table had wrong at the settle check (exact vs cached).
         var cacheMismatchRows: Int
+        /// Intervals over 1.5 periods while the main thread used less than half of
+        /// the interval (waiting on the clock or the window server) ...
+        var longIntervalsIdle: Int
+        /// ... and while it used at least half (the app's own work).
+        var longIntervalsBusy: Int
         /// toggle: targets scrolled into view before their click.
         var toggleScrolledIntoView: Int?
     }

@@ -14,6 +14,8 @@ import SwiftUI
 ///   BENCH_DISPLAY=main|internal|<n>    the screen for the window: the menu bar's (default), the
 ///                                      built-in panel, or the n-th of NSScreen.screens
 ///   BINARY_BENCH_FIXTURE_SHA256=<hex>  the run doesn't count unless the fixture has this hash
+///   BENCH_CLOCK=cvdisplaylink|cadisplaylink  what clocks the frames (default cvdisplaylink, see DisplayClock)
+///   BINARY_BENCH_FRAMES=<file.csv>     write one line per frame: timing, main-thread CPU, check cost
 /// Bench mode connects to no server and leaves the user's settings alone; it
 /// exits 0 when the run counts and 1 when it doesn't (the reason is in the result).
 struct BenchConfig {
@@ -34,6 +36,57 @@ struct BenchConfig {
                            rev: env["BINARY_BENCH_REV"] ?? "unknown",
                            display: env["BENCH_DISPLAY"] ?? "main",
                            fixtureSHA: env["BINARY_BENCH_FIXTURE_SHA256"])
+    }
+}
+
+/// The refreshes of the bench window's display, delivered on the main thread.
+///
+/// AppKit delivers CADisplayLink callbacks (NSView's and NSScreen's alike) on
+/// the process's update cycle, which in a run follows the main display: on a
+/// 100 Hz main display, the link of a window on the 120 Hz built-in panel
+/// fired every 10 ms while reporting 120 Hz timestamps, so every fifth
+/// interval read two periods though the main thread was idle. A CVDisplayLink
+/// runs on the display's own vsync; each refresh is handed to the main thread,
+/// at most one at a time, so a main thread still busy at the next refresh
+/// still shows as a long interval.
+final class DisplayClock: @unchecked Sendable {
+    typealias Tick = @MainActor (_ now: Double, _ target: Double, _ period: Double) -> Void
+    private var link: CVDisplayLink?
+    private let lock = NSLock()
+    private var pending = false
+    private var latest = (now: 0.0, target: 0.0, period: 0.0)
+
+    init?(display: CGDirectDisplayID, tick: @escaping Tick) {
+        guard CVDisplayLinkCreateWithCGDisplay(display, &link) == kCVReturnSuccess, let link else { return nil }
+        var tb = mach_timebase_info_data_t()
+        mach_timebase_info(&tb)
+        let unit = Double(tb.numer) / Double(tb.denom) / 1e9
+        CVDisplayLinkSetOutputHandler(link) { [weak self] _, now, out, _, _ in
+            guard let self else { return kCVReturnSuccess }
+            let period = Double(now.pointee.videoRefreshPeriod) / Double(max(now.pointee.videoTimeScale, 1))
+            self.lock.lock()
+            // The refresh being shown and the next one, on the display's grid
+            // (the callback's own "now" wanders by a millisecond or two).
+            let target = Double(out.pointee.hostTime) * unit
+            self.latest = (target - period, target, period)
+            let post = !self.pending
+            self.pending = true
+            self.lock.unlock()
+            guard post else { return kCVReturnSuccess }
+            DispatchQueue.main.async {
+                self.lock.lock()
+                let v = self.latest
+                self.pending = false
+                self.lock.unlock()
+                MainActor.assumeIsolated { tick(v.now, v.target, v.period) }
+            }
+            return kCVReturnSuccess
+        }
+        CVDisplayLinkStart(link)
+    }
+
+    func stop() {
+        if let link { CVDisplayLinkStop(link) }
     }
 }
 
@@ -93,6 +146,7 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
     private var source: BenchSource!
     private var window: NSWindow!
     private var link: CADisplayLink?
+    private var clock: DisplayClock?
     private var observer: CFRunLoopObserver?
     private var activity: NSObjectProtocol?
     private var fixtureInfo = BenchResult.Fixture(name: "", sha256: "")
@@ -201,11 +255,19 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
         if window.frame.height > visible.height { problems.append("viewport does not fit on the screen") }
         window.orderFrontRegardless()
 
-        let link = host.displayLink(target: self, selector: #selector(tick(_:)))
-        let hz = Float(refreshHz)
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: hz, maximum: hz, preferred: hz)
-        link.add(to: .main, forMode: .common)
-        self.link = link
+        let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+        if ProcessInfo.processInfo.environment["BENCH_CLOCK"] != "cadisplaylink", let id,
+           let clock = DisplayClock(display: id, tick: { [weak self] in self?.frame(now: $0, target: $1, duration: $2) }) {
+            self.clock = clock
+            notes["clock"] = "CVDisplayLink of the window's display"
+        } else {
+            let link = host.displayLink(target: self, selector: #selector(tick(_:)))
+            let hz = Float(refreshHz)
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: hz, maximum: hz, preferred: hz)
+            link.add(to: .main, forMode: .common)
+            self.link = link
+            notes["clock"] = "NSView.displayLink"
+        }
         openDeadline = CACurrentMediaTime() + 20
         addObserver()
         if ProcessInfo.processInfo.environment["BINARY_BENCH_DUMP_RUNLOOP"] == "1" {
@@ -235,8 +297,14 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
     }
 
     private var commits = 0
+    /// BINARY_BENCH_FRAMES=<file.csv>: one line per display callback.
+    private let traceFile = ProcessInfo.processInfo.environment["BINARY_BENCH_FRAMES"]
+    private var traceLines = ["t,target,duration_ms,late_ms,cpu_ms,audit_ms,commits,segment"]
+    private var traceCPU = 0.0, traceAudit = 0.0, traceCommits = 0
     private let trace = ProcessInfo.processInfo.environment["BINARY_BENCH_TRACE"] == "1"
     private var frameCount = 0
+    private var lastFrameCPU = 0.0
+    private var lastFrameAudit = 0.0
 
     // MARK: Frames
 
@@ -283,33 +351,54 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
     }
 
     @objc private func tick(_ link: CADisplayLink) {
-        let now = link.timestamp
+        frame(now: link.timestamp, target: link.targetTimestamp, duration: link.duration)
+    }
+
+    private func frame(now: Double, target: Double, duration: Double) {
         frameCount += 1
+        if let out = traceFile {
+            let wall = CACurrentMediaTime(), c = cpu()
+            traceLines.append(String(format: "%.6f,%.6f,%.6f,%.6f,%.3f,%.3f,%d,%d", now - loadStart, target - loadStart,
+                                     duration * 1000, (wall - now) * 1000, (c - traceCPU) * 1000, (auditCPU - traceAudit) * 1000,
+                                     commits - traceCommits, step?.segment ?? -1))
+            traceCPU = c; traceAudit = auditCPU; traceCommits = commits
+            _ = out
+        }
         // The rows as the previous frame showed them.
         if let frame = current {
             check(frame)
         }
         let interval = lastTimestamp.map { (now - $0) * 1000 }
         lastTimestamp = now
+        // Main-thread CPU since the last frame, the harness's checks left out.
+        let cpuNow = cpu()
+        let busy = (cpuNow - lastFrameCPU - (auditCPU - lastFrameAudit)) * 1000
+        lastFrameCPU = cpuNow
+        lastFrameAudit = auditCPU
         if let interval, let segment = step?.segment {
             segments[segment].intervals.append(interval)
+            // A long interval with the main thread mostly idle is the display
+            // clock's or the window server's doing; mostly busy, the app's.
+            if interval > 1.5 * period * 1000 {
+                if busy >= interval / 2 { segments[segment].longBusy += 1 } else { segments[segment].longIdle += 1 }
+            }
         }
         if let interval, let start = idleStart, now - start <= 1.0 + period / 2 { idleIntervals.append(interval) }
         watchWindow(now)
 
         if openMs == nil {
             if CACurrentMediaTime() > openDeadline { return fail("the transcript did not open within 20 s") }
-            current = FrameInfo(timestamp: now, target: link.targetTimestamp, segment: nil, expect: .none)
+            current = FrameInfo(timestamp: now, target: target, segment: nil, expect: .none)
             return
         }
         runSettleChecks(now)
         if let end = finishing {
             if now >= end { finish() }
-            current = FrameInfo(timestamp: now, target: link.targetTimestamp, segment: nil, expect: .none)
+            current = FrameInfo(timestamp: now, target: target, segment: nil, expect: .none)
             return
         }
-        advance(now: now, target: link.targetTimestamp)
-        current = FrameInfo(timestamp: now, target: link.targetTimestamp, segment: step?.segment, expect: step?.expect ?? .none)
+        advance(now: now, target: target)
+        current = FrameInfo(timestamp: now, target: target, segment: step?.segment, expect: step?.expect ?? .none)
     }
 
     /// Takes the last layout as what frame `frame` showed and checks it.
@@ -423,6 +512,8 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
         var settledBad: Int?
         var cacheMismatch = 0
         var scrolledIntoView = 0
+        var longIdle = 0
+        var longBusy = 0
         var clicks: [Click] = []
     }
 
@@ -746,6 +837,8 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
     private func finish() {
         link?.invalidate()
         link = nil
+        clock?.stop()
+        clock = nil
         if NSApp.isActive { problems.append("the app became active") }
         let idleOK = BenchMath.pacingOK(idleIntervals, period: period * 1000)
         if !idleOK {
@@ -781,6 +874,7 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
                                  openMs: openMs.map(BenchMath.round1), memoryMb: Self.footprintMb().map(BenchMath.round1),
                                  segments: out, extra: notes)
         if NativeTranscript.enabled { result.stack = "binary-native" }
+        if let file = traceFile { try? traceLines.joined(separator: "\n").write(toFile: file, atomically: true, encoding: .utf8) }
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         do {
@@ -826,6 +920,7 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
             jumpFrames: s.jumpFrames, worstJumpPt: r(Double(s.worstJump)),
             settledBad: s.settledBad ?? -1, clickToSettledMs: clicks,
             extra: .init(auditMs: r(audit), cacheMismatchRows: s.cacheMismatch,
+                         longIntervalsIdle: s.longIdle, longIntervalsBusy: s.longBusy,
                          toggleScrolledIntoView: s.op == "toggle" ? s.scrolledIntoView : nil))
     }
 
