@@ -152,6 +152,77 @@ function rowKinds() {
   ];
 }
 
+/**
+ * One call of every tool the cards draw, with results, and a Markdown answer
+ * with a code block and file links (in a paragraph, a quote and a table) to
+ * files written into `dir` (an HTML page with relative assets, Markdown, a
+ * Word file), for tools.cjs.
+ */
+function toolKinds(dir, port) {
+  mkdirSync(join(dir, 'site/img'), { recursive: true });
+  // The page reports what it could reach: its own assets yes; the app, its bridge and the network no.
+  writeFileSync(join(dir, 'site/index.html'), '<!doctype html><html><head><meta charset="utf-8"><title>Preview page</title><link rel="stylesheet" href="style.css"></head>' +
+    '<body><h1 id="t">Preview page</h1><img id="logo" src="img/logo.svg" width="20" height="20"><script src="app.js"></script></body></html>');
+  writeFileSync(join(dir, 'site/style.css'), '#t { color: rgb(1, 2, 3); }');
+  writeFileSync(join(dir, 'site/img/logo.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" fill="red"/></svg>');
+  writeFileSync(join(dir, 'site/app.js'), `
+    const r = { origin: window.origin, ownBridge: typeof window.binary };
+    try { r.parent = typeof window.parent.document; } catch { r.parent = 'blocked'; }
+    try { r.parentBridge = typeof window.parent.binary; } catch { r.parentBridge = 'blocked'; }
+    r.css = getComputedStyle(document.getElementById('t')).color;
+    const img = document.getElementById('logo');
+    const done = () => { r.img = img.complete && img.naturalWidth > 0; window.__probe = r; };
+    fetch('http://127.0.0.1:${port}/healthz').then(() => (r.net = 'reached'), () => (r.net = 'blocked')).finally(() => (img.complete ? done() : (img.onload = img.onerror = done)));
+  `);
+  writeFileSync(join(dir, 'notes.md'), '# Notes\n\nSome **markdown** source.\n');
+  writeFileSync(join(dir, 'report.docx'), 'PK not really a docx');
+  const md = [
+    '## Results',
+    'The page is at [the site](site/index.html) and the notes at [notes](notes.md:3).',
+    '',
+    '- [x] built',
+    '- [ ] shipped',
+    '',
+    '```ts',
+    'const answer = 42; // copy me',
+    '```',
+    '> Quoted: see [the notes](notes.md#top)',
+    '',
+    '| File | Kind |',
+    '|---|---|',
+    '| [missing](missing.txt) | text |',
+    '| [report](report.docx) | Word |',
+    '',
+    'And [the web](https://example.com/web).',
+  ].join('\n');
+  const calls = [
+    ['Bash', { command: 'npm test', description: 'Run the tests' }, 'ok 12 tests', false],
+    ['Read', { file_path: join(dir, 'notes.md') }, '# Notes', false],
+    ['Write', { file_path: join(dir, 'out.txt'), content: 'written content' }, 'File created', false],
+    ['Edit', { file_path: join(dir, 'notes.md'), old_string: 'old line', new_string: 'new line' }, 'Edited', false],
+    ['MultiEdit', { file_path: join(dir, 'notes.md'), edits: [{ old_string: 'a', new_string: 'b' }, { old_string: 'c', new_string: 'd' }] }, 'Edited', false],
+    ['NotebookEdit', { notebook_path: join(dir, 'n.ipynb'), new_source: 'print(1)' }, 'Edited', false],
+    ['Grep', { pattern: 'TODO', path: dir }, 'notes.md', false],
+    ['Glob', { pattern: '**/*.md' }, 'notes.md', false],
+    ['WebFetch', { url: 'https://example.com/page', prompt: 'Summarize' }, 'A page', false],
+    ['WebSearch', { query: 'binary electron' }, 'Results', false],
+    ['Task', { description: 'Explore the code', prompt: 'Look at **the parser** and report.', subagent_type: 'Explore' }, 'Done exploring', false],
+    ['Skill', { skill: 'pdf' }, 'Loaded', false],
+    ['AskUserQuestion', { questions: [{ header: 'Lib', question: 'Which library?', multiSelect: false, options: [{ label: 'Preact', description: 'small' }, { label: 'React' }] }], answers: { 'Which library?': 'Preact' } }, 'Answered', false],
+    ['ExitPlanMode', { plan: '### Plan\n1. Port the cards\n2. Test them' }, 'Approved', false],
+    ['mcp__github__get_issue', { owner: 'o', repo: 'r', issue_number: 1 }, '{}', false],
+    ['SomethingElse', { zeta: 1, alpha: 'first' }, 'Failed badly', true],
+  ];
+  const out = [user('Show me every tool'), asst([{ type: 'text', text: md }])];
+  calls.forEach(([name, input, result, isError], i) => {
+    const id = 'toolu_tools' + i;
+    out.push(asst([{ type: 'tool_use', id, name, input }]));
+    out.push(user([{ type: 'tool_result', tool_use_id: id, content: result, is_error: isError }]));
+  });
+  out.push(asst([{ type: 'text', text: 'All tools shown.' }]));
+  return out;
+}
+
 export async function startSandbox({ port = 7399, sessions = 1500, log = () => {} } = {}) {
   if (!existsSync(join(SERVER, 'dist/src/main.js'))) throw new Error('build the server first: cd server && npm ci && npm run build');
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'binary-electron-sandbox-')));
@@ -178,7 +249,7 @@ export async function startSandbox({ port = 7399, sessions = 1500, log = () => {
   const now = Date.now();
   const titles = ['Fix the login redirect', 'Speed up the sidebar', '[waiting on review] PR 1271', 'Refactor the cache', '[done] Update docs',
     'Investigate flaky test', '修复滚动时的跳动', 'Add dark mode', 'Write the migration', 'Profile startup'];
-  const ids = { long: randomUUID(), chat: randomUUID(), image: randomUUID(), rows: randomUUID(), agents: randomUUID() };
+  const ids = { long: randomUUID(), chat: randomUUID(), image: randomUUID(), rows: randomUUID(), agents: randomUUID(), tools: randomUUID() };
   const files = {};
   if (existsSync(FIXTURE)) {
     const rows = JSON.parse(readFileSync(FIXTURE, 'utf8')).rows;
@@ -212,6 +283,7 @@ export async function startSandbox({ port = 7399, sessions = 1500, log = () => {
   const taskDir = join(tmp, dashed(projects[4]), ids.agents, 'tasks');
   mkdirSync(taskDir, { recursive: true });
   writeFileSync(join(taskDir, 'b7.output'), Array.from({ length: 80 }, (_, i) => `build step ${i + 1}`).join('\n') + '\nBUILD OK\n');
+  writeTranscript(configDir, projects[4], ids.tools, toolKinds(projects[4], port), now - 10_000);
   for (let i = 0; i < sessions; i++) {
     const cwd = projects[Math.floor(rand() * projects.length)];
     const title = titles[i % titles.length] + (i >= titles.length ? ` #${i}` : '');

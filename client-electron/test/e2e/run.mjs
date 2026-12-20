@@ -23,6 +23,10 @@
 // E2E_APP=<path to Binary Electron.app> runs the same drivers against the
 // packaged app (scripts/package-mac.mjs) instead of `electron .`:
 //   OUT=$PWD/out node scripts/package-mac.mjs && E2E_APP="$PWD/out/Binary Electron.app" E2E_PORT=7430 node test/e2e/run.mjs
+//
+// tools.cjs opens every kind of tool card, copies a code block and opens
+// file links in the preview (an HTML page with relative assets, isolated
+// from the app).
 
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -57,6 +61,7 @@ function runApp(driver, onSignal, extra = {}) {
         E2E_CHAT: sb.ids.chat,
         E2E_IMAGE: sb.ids.image,
         E2E_ROWS: sb.ids.rows,
+        E2E_TOOLS: sb.ids.tools,
         E2E_CLIENT_DIR: clientDir,
         E2E_SIGNALS: signals,
         E2E_SHOTS: process.env.E2E_SHOTS ?? '',
@@ -173,6 +178,10 @@ try {
     } finally {
       await sb2.stop();
     }
+  }
+  if (code === 0 && want('tools')) {
+    // Every tool card, Markdown (Copy, links in text, quotes and tables), the file preview and its isolation (tools.cjs).
+    code = await runApp('tools.cjs');
   }
   if (code === 0 && want('newsession')) {
     // The new-session screen, projects, the directory browser and Agent settings (newsession.cjs).

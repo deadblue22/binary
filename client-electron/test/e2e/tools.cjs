@@ -1,0 +1,196 @@
+// Tool cards, Markdown and the file preview, for test/e2e/run.mjs (loaded by
+// the main process through BINARY_ELECTRON_E2E). The sandbox's "tools"
+// session (sandbox.mjs toolKinds) has one call of every tool and a Markdown
+// answer linking to files in its folder. Nothing here reaches the system:
+// Copy and external links are caught in this process (the real clipboard
+// and browser are never used).
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { ipcMain } = require('electron');
+
+exports.run = async ({ win, evaluate }) => {
+  const wc = win.webContents;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const log = (...a) => console.log('[e2e]', ...a);
+  const shots = process.env.E2E_SHOTS;
+  const shot = async (name) => {
+    if (!shots) return;
+    fs.mkdirSync(shots, { recursive: true });
+    fs.writeFileSync(path.join(shots, name + '.png'), (await wc.capturePage()).toPNG());
+  };
+  const js = (code) => evaluate(`(() => { const B = window.__binary; ${code} })()`);
+  async function until(what, code, ms = 15000) {
+    const t0 = Date.now();
+    for (;;) {
+      const v = await js(code);
+      if (v) return v;
+      if (Date.now() - t0 > ms) {
+        await shot('tools-failed');
+        throw new Error('timed out waiting for ' + what);
+      }
+      await sleep(50);
+    }
+  }
+  async function click(selectorCode) {
+    const r = await js(`const el = ${selectorCode}; if (!el) return null; const b = el.getBoundingClientRect(); return { x: Math.round(b.left + Math.min(b.width / 2, 40)), y: Math.round(b.top + b.height / 2) };`);
+    if (!r) throw new Error('nothing to click: ' + selectorCode);
+    wc.sendInputEvent({ type: 'mouseMove', x: r.x, y: r.y });
+    wc.sendInputEvent({ type: 'mouseDown', x: r.x, y: r.y, button: 'left', clickCount: 1 });
+    wc.sendInputEvent({ type: 'mouseUp', x: r.x, y: r.y, button: 'left', clickCount: 1 });
+  }
+  const key = (keyCode) => {
+    wc.sendInputEvent({ type: 'keyDown', keyCode });
+    wc.sendInputEvent({ type: 'keyUp', keyCode });
+  };
+
+  // Copy and external links stay in this process.
+  let copied = null;
+  const external = [];
+  ipcMain.removeHandler('composer:copy');
+  ipcMain.handle('composer:copy', (_e, text) => {
+    copied = text;
+  });
+  ipcMain.removeHandler('links:open-external');
+  ipcMain.handle('links:open-external', (_e, url) => {
+    external.push(url);
+  });
+
+  await until('server online', `return B.servers.value[0]?.status.kind === 'online'`);
+  const id = process.env.E2E_TOOLS;
+  await js(`B.select({ server: B.servers.value[0].view.id, session: ${JSON.stringify(id)} }); return 1`);
+  await until('tools session open', `return B.selection.value?.session === ${JSON.stringify(id)} && B.session()?.loaded.value && B.transcript().count >= 18`);
+  await sleep(300);
+
+  // 1. Every tool card: open each row, bring it into view, read its card.
+  const want = {
+    Bash: (c) => c.box[0] === '$ npm test' && c.title === 'Bash' && c.summary === 'Run the tests',
+    Read: (c) => c.path === 'notes.md' && c.box.length === 0,
+    Write: (c) => c.path === 'out.txt' && c.tints.includes('success') && c.box[0] === 'written content',
+    Edit: (c) => c.box[0] === '- old line' && c.box[1] === '+ new line' && c.tints.join() === 'danger,success',
+    MultiEdit: (c) => c.diffs === 2,
+    NotebookEdit: (c) => c.box[0].includes('"new_source" : "print(1)"'),
+    Grep: (c) => c.box[0].includes('"pattern" : "TODO"') && c.mono,
+    Glob: (c) => c.box[0].includes('"pattern" : "**/*.md"'),
+    WebFetch: (c) => c.box[0].includes('"url" : "https://example.com/page"'),
+    WebSearch: (c) => c.box[0].includes('"query" : "binary electron"'),
+    Task: (c) => c.label === 'SUBAGENT: EXPLORE' && c.md.includes('<strong>the parser</strong>'),
+    Skill: (c) => c.box[0].includes('"skill" : "pdf"'),
+    AskUserQuestion: (c) => c.chip === 'Lib' && c.answer === 'Preact' && c.options === 2,
+    ExitPlanMode: (c) => c.md.includes('<h3 class="h3">Plan</h3>'),
+    get_issue: (c) => c.box[0].includes('"issue_number" : 1') && c.icon.includes('puzzlepiece'),
+    SomethingElse: (c) => c.error && c.result === 'Failed badly' && c.stroke && c.icon.includes('wrench'),
+  };
+  const ids = await js(`return B.transcript().items().filter((r) => r.meta.k === 3 && !r.meta.card).map((r) => r.meta.id)`);
+  if (ids.length !== Object.keys(want).length) throw new Error(`tool rows: ${ids.length}`);
+  const seen = [];
+  for (const rid of ids) {
+    await js(`const t = B.transcript(); const r = t.rowById(${JSON.stringify(rid)}); t.center(r); return 1`);
+    await until('row in view', `const r = B.transcript().rowById(${JSON.stringify(rid)}); return !!r.el && r.el.getBoundingClientRect().top >= 0`);
+    await sleep(150);
+    await click(`B.transcript().rowById(${JSON.stringify(rid)}).el.querySelector('.hdr')`);
+    await sleep(300);
+    // A click that landed while the view still moved: open it through the transcript.
+    await js(`const t = B.transcript(); const r = t.rowById(${JSON.stringify(rid)}); if (!r.expanded) t.toggle(r, true); return 1`);
+    await until('card opened', `const r = B.transcript().rowById(${JSON.stringify(rid)}); return r.expanded && r.el && !!r.el.querySelector('.cbody') && Math.abs(r.el.getBoundingClientRect().height - r.h) < 0.5`);
+    const c = await js(`const el = B.transcript().rowById(${JSON.stringify(rid)}).el;
+      const q = (s) => el.querySelector(s);
+      return {
+        title: q('.ttl')?.textContent, summary: q('.csum')?.textContent, mono: !!q('.csum.mono'), icon: q('.tile .sym')?.className ?? '',
+        box: [...el.querySelectorAll('.detail pre.box')].filter((b) => !b.closest('.dresult')).map((b) => b.textContent),
+        tints: [...el.querySelectorAll('.detail pre.box')].filter((b) => !b.closest('.dresult')).map((b) => b.classList.contains('danger') ? 'danger' : b.classList.contains('success') ? 'success' : 'plain'),
+        path: q('.dpath')?.textContent, diffs: el.querySelectorAll('.diff').length, label: (() => { const l = [...el.querySelectorAll('.detail .dlabel')].find((x) => !x.closest('.dresult')); return l ? getComputedStyle(l).textTransform === 'uppercase' && l.textContent.toUpperCase() : null; })(),
+        md: q('.detail .md')?.innerHTML ?? '', chip: q('.qhead .k-chip-text')?.textContent, answer: q('.qanswer')?.textContent, options: el.querySelectorAll('.qopt').length,
+        error: !!q('.dresult .dlabel.err'), result: q('.dresult pre')?.textContent, stroke: el.classList.contains('err'),
+      };`);
+    const name = c.title;
+    const ok = want[name];
+    if (!ok || !ok(c)) throw new Error(`card ${name}: ${JSON.stringify(c)}`);
+    seen.push(name);
+  }
+  log(`tool cards: ${seen.join(', ')}`);
+  await shot('tools-cards');
+
+  // 2. The subagent link: once the session's subagent list knows it, the open Task card gains its button, which opens it.
+  const taskId = ids[seen.indexOf('Task')];
+  await js(`const t = B.transcript(); t.center(t.rowById(${JSON.stringify(taskId)})); return 1`);
+  await until('task card in view', `const r = B.transcript().rowById(${JSON.stringify(taskId)}); return !!r.el`);
+  if (await js(`return !!B.transcript().rowById(${JSON.stringify(taskId)}).el.querySelector('[data-act=subagent]')`)) throw new Error('subagent button before the list');
+  // The inspector's store (state/subagents.ts) gets the session's list; a load from the server may replace it, so set it until the button shows.
+  const setList = `B.list.setSubagents(B.servers.value[0].view.id, ${JSON.stringify(id)}, [{ id: 'agent-x', title: 'Explore the code', entries: 3 }], new Date().toISOString()); B.scheduleList(); return 1`;
+  for (let i = 0; i < 40; i++) {
+    await js(setList);
+    await sleep(100);
+    if (await js(`return !!B.transcript().rowById(${JSON.stringify(taskId)}).el?.querySelector('[data-act=subagent]')`)) break;
+  }
+  await until('subagent button', `const r = B.transcript().rowById(${JSON.stringify(taskId)}); return !!r.el?.querySelector('[data-act=subagent]') && Math.abs(r.el.getBoundingClientRect().height - r.h) < 0.5`);
+  await click(`B.transcript().rowById(${JSON.stringify(taskId)}).el.querySelector('[data-act=subagent]')`);
+  await until('subagent opened', `return B.selection.value?.agent === 'agent-x' && B.selection.value.session === ${JSON.stringify(id)}`);
+  await js(`B.select({ server: B.servers.value[0].view.id, session: ${JSON.stringify(id)} }); return 1`);
+  await until('session shown again', `return !B.selection.value?.agent && B.session()?.loaded.value && B.transcript().count >= 18`);
+  await sleep(300);
+  log('subagent link: the button appears with the list and opens agent-x');
+
+  // 3. Markdown: the code block's Copy.
+  const mdRow = `B.transcript().items().find((r) => r.meta.k === 1 && /Results/.test(B.transcript().body(r)))`;
+  await js(`const t = B.transcript(); t.center(${mdRow}); return 1`);
+  await until('markdown row', `const r = ${mdRow}; return !!r.el && !!r.el.querySelector('.code .md-copy')`);
+  const blocks = await js(`const el = (${mdRow}).el; return { h2: !!el.querySelector('h2.h2'), tasks: el.querySelectorAll('.li.wide').length, done: el.querySelectorAll('.li.done').length, quote: !!el.querySelector('blockquote a'), table: el.querySelectorAll('.tbl tr').length, lang: el.querySelector('.code .lang')?.textContent }`);
+  if (!blocks.h2 || blocks.tasks !== 2 || blocks.done !== 1 || !blocks.quote || blocks.table !== 3 || blocks.lang !== 'ts') throw new Error('markdown blocks ' + JSON.stringify(blocks));
+  await shot('tools-markdown');
+  await click(`(${mdRow}).el.querySelector('.md-copy')`);
+  await until('copied label', `return (${mdRow}).el.querySelector('.md-copy .cl').textContent === 'Copied'`);
+  if (copied !== 'const answer = 42; // copy me') throw new Error('copied ' + JSON.stringify(copied));
+  await until('Copy again after 1.2 s', `return (${mdRow}).el.querySelector('.md-copy .cl').textContent === 'Copy'`, 3000);
+  log('code block: Copy put the raw code on the clipboard, "Copied" for 1.2 s');
+
+  // 4. A file link: the preview sheet with the HTML page and its relative assets, isolated from the app.
+  const link = (href) => `[...(${mdRow}).el.querySelectorAll('a')].find((a) => a.getAttribute('href') === ${JSON.stringify(href)})`;
+  await click(link('site/index.html'));
+  await until('preview sheet', `return document.querySelector('.file-preview .fp-name')?.textContent === 'index.html' && !!document.querySelector('.file-preview iframe')`);
+  const head = await js(`const s = document.querySelector('.file-preview'); return { path: s.querySelector('.fp-path').textContent, buttons: [...s.querySelectorAll('.fp-head button')].map((b) => b.textContent), sandbox: s.querySelector('iframe').getAttribute('sandbox'), src: s.querySelector('iframe').src }`);
+  if (head.path !== 'site/index.html' || head.buttons.join('|') !== 'Open in Default App|Show in Finder|Close' || head.sandbox !== 'allow-scripts' || !/^binary-file:\/\/[a-f0-9]+-c\/site\/index\.html$/.test(head.src)) throw new Error('preview header ' + JSON.stringify(head));
+  let probe = null;
+  for (let i = 0; i < 200 && !probe; i++) {
+    const frame = wc.mainFrame.framesInSubtree.find((f) => f.url.startsWith('binary-file:'));
+    if (frame) probe = await frame.executeJavaScript('window.__probe ? JSON.stringify(window.__probe) : null').catch(() => null);
+    if (!probe) await sleep(50);
+  }
+  if (!probe) throw new Error('the previewed page did not run');
+  const p = JSON.parse(probe);
+  if (p.css !== 'rgb(1, 2, 3)' || p.img !== true) throw new Error('relative assets not loaded: ' + probe);
+  if (p.origin !== 'null' || p.parent !== 'blocked' || p.parentBridge !== 'blocked' || p.ownBridge !== 'undefined') throw new Error('preview not isolated: ' + probe);
+  if (p.net !== 'blocked') throw new Error('preview reached the network: ' + probe);
+  // The page has no network access either (its CSP), and the token never reached it.
+  await sleep(600);
+  await shot('tools-preview');
+  await click(`[...document.querySelectorAll('.file-preview .fp-head button')].find((b) => b.textContent === 'Close')`);
+  await until('preview closed', `return !document.querySelector('.file-preview')`);
+  log('file preview: index.html with its stylesheet and image; sandboxed (opaque origin, no parent, no bridge), no network');
+
+  // 5. A link in a quote (Markdown as plain text), one in a table (a missing file), a Word file, a web link.
+  await click(`(${mdRow}).el.querySelector('blockquote a')`);
+  await until('notes preview', `return document.querySelector('.file-preview .fp-name')?.textContent === 'notes.md' && !!document.querySelector('.file-preview iframe')`);
+  let text = null;
+  for (let i = 0; i < 200 && !text; i++) {
+    const frame = wc.mainFrame.framesInSubtree.find((f) => f.url.startsWith('binary-file:'));
+    if (frame) text = await frame.executeJavaScript(`document.contentType === 'text/plain' && document.body?.innerText.includes('Some **markdown** source.') ? 'ok' : null`).catch(() => null);
+    if (!text) await sleep(50);
+  }
+  if (!text) throw new Error('Markdown file not shown as text');
+  key('Escape');
+  await until('preview closed by Esc', `return !document.querySelector('.file-preview')`);
+  await click(link('missing.txt'));
+  await until('missing file', `const s = document.querySelector('.file-preview'); return s && s.querySelector('.fp-fail-title')?.textContent === "Couldn't open the file" && /no such file|not found/i.test(s.querySelector('.fp-fail-text').textContent)`);
+  key('Escape');
+  await until('closed', `return !document.querySelector('.file-preview')`);
+  await click(link('report.docx'));
+  await until('docx not shown', `const s = document.querySelector('.file-preview'); return s && s.querySelector('.fp-fail-text')?.textContent === "This kind of file can't be shown here."`);
+  key('Escape');
+  await until('closed', `return !document.querySelector('.file-preview')`);
+  await click(link('https://example.com/web'));
+  const t0 = Date.now();
+  while (!external.length && Date.now() - t0 < 5000) await sleep(50);
+  if (external[0] !== 'https://example.com/web') throw new Error('external link ' + JSON.stringify(external));
+  log('links: quote (Markdown as text), table (missing file), Word file (not shown), web link (to the system)');
+};
