@@ -11,6 +11,11 @@
 // added to a transcript meanwhile: the saved list and transcripts show
 // offline, then binaryd comes back (when the driver writes the `offline-ok`
 // signal file) and the app catches up.
+//
+// A third run (shell.cjs) drives the app shell: menus, shortcuts,
+// notifications through the test hook, the window closed and reopened, and
+// a second launch (started here when the driver writes `second`).
+// E2E_ONLY=shell runs that one alone; E2E_PORT picks the sandbox's port.
 
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -62,10 +67,14 @@ function runApp(driver, onSignal) {
   });
 }
 
-let code = 1;
+// E2E_ONLY=shell runs only the app shell driver (cache.cjs needs drive.cjs first).
+const only = process.env.E2E_ONLY ? new Set(process.env.E2E_ONLY.split(',')) : null;
+const want = (d) => !only || only.has(d);
+
+let code = 0;
 try {
-  code = await runApp('drive.cjs');
-  if (code === 0 && process.env.E2E_CACHE !== '0') {
+  if (want('drive')) code = await runApp('drive.cjs');
+  if (code === 0 && want('drive') && process.env.E2E_CACHE !== '0') {
     // Offline: binaryd stops, and the chat gets a message the app has not seen.
     await sb.pause();
     appendTranscript(sb.files.chat, [
@@ -80,6 +89,24 @@ try {
       void sb.resume().then(() => {
         console.log(`[e2e] binaryd running again (pid ${sb.pid})`);
         writeFileSync(join(signals, 'resumed'), '');
+      });
+    });
+  }
+  if (code === 0 && want('shell')) {
+    // The app shell (shell.cjs); it asks for a second launch with the same settings folder, which must end at once.
+    let second = false;
+    code = await runApp('shell.cjs', () => {
+      if (second || !existsSync(join(signals, 'second'))) return;
+      second = true;
+      const child = spawn(join(APP, 'node_modules/.bin/electron'), [APP], {
+        env: { ...process.env, BINARY_HOME: sb.home, BINARY_ELECTRON_DIR: clientDir, BINARY_ELECTRON_BACKGROUND: '1' },
+        stdio: 'ignore',
+      });
+      const t = setTimeout(() => child.kill('SIGKILL'), 20_000);
+      child.on('exit', (c) => {
+        clearTimeout(t);
+        console.log(`[e2e] second launch exited (${c})`);
+        writeFileSync(join(signals, 'second-done'), String(c ?? 1));
       });
     });
   }
