@@ -289,6 +289,16 @@ class NativeBoxView: NSView, NativeTileClient, NSViewToolTipOwner {
         super.mouseDown(with: event)
     }
 
+    // A text's context menu (Copy, Look Up, …) is its text view's, as in a text view.
+    override func rightMouseDown(with event: NSEvent) {
+        let local = local(event)
+        guard hitIndex(at: local) == nil, let i = texts.firstIndex(where: { $0.frame.contains(local) }) else {
+            return super.rightMouseDown(with: event)
+        }
+        let tv = live[i] ?? makeLive(i)
+        tv.rightMouseDown(with: event)
+    }
+
     override func mouseUp(with event: NSEvent) {
         defer {
             pressed = nil
