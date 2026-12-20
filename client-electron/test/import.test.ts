@@ -18,9 +18,9 @@ function folder(content: unknown): string {
   return dir;
 }
 
-test('nativeDir: the native app folder under Application Support, or BINARY_ELECTRON_IMPORT_DIR', () => {
-  assert.equal(nativeDir('/Users/x/Library/Application Support', {}), '/Users/x/Library/Application Support/Binary');
-  assert.equal(nativeDir('/ignored', { BINARY_ELECTRON_IMPORT_DIR: '/tmp/native' }), '/tmp/native');
+test('nativeDir: the native app folder under Application Support, or another (BINARY_ELECTRON_IMPORT_DIR, test builds only)', () => {
+  assert.equal(nativeDir('/Users/x/Library/Application Support'), '/Users/x/Library/Application Support/Binary');
+  assert.equal(nativeDir('/ignored', '/tmp/native'), '/tmp/native');
 });
 
 test('readNativeServers: entries need an id, an address and a token; a repeated id counts once; errors say which file', () => {

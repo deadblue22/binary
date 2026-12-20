@@ -5,6 +5,15 @@
 //
 //   make electron                       (from the repository root) or
 //   node scripts/package-mac.mjs        OUT=<folder> (default <repo>/dist), UNIVERSAL=1 for arm64 + x86_64
+//   PACKAGE_TEST=1 OUT=<folder> node scripts/package-mac.mjs
+//                                       the test bundle for the end-to-end runs: "Binary Electron Test.app",
+//                                       bundle id dev.binary.electron.test, its own default settings folder,
+//                                       with the test hooks and the BINARY_ELECTRON_E2E driver loader; OUT is
+//                                       required and may not be the repository's dist/
+//
+// The production bundle has no test code at all (build-time constants,
+// src/build-flags.d.ts); its archive is checked before it is signed
+// (app-archive.mjs productionProblems) and the build fails if anything is found.
 //
 // 1. A production build of the app (build.mjs --production) and a
 //    package.json without devDependencies go into Contents/Resources/app.asar,
@@ -33,20 +42,24 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { writeAsar } from './asar.mjs';
+import { readAsar } from './asar.mjs';
+import { buildAppArchive, productionProblems } from './app-archive.mjs';
 import { setFuses } from './fuses.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..');
 const REPO = resolve(ROOT, '..');
-const NAME = 'Binary Electron';
-const BUNDLE_ID = 'dev.binary.electron';
+const TEST = process.env.PACKAGE_TEST === '1';
+const NAME = TEST ? 'Binary Electron Test' : 'Binary Electron';
+const BUNDLE_ID = TEST ? 'dev.binary.electron.test' : 'dev.binary.electron';
 const ELECTRON = join(ROOT, 'node_modules/electron');
 const HELPERS = [['', 'helper'], [' (GPU)', 'helper.GPU'], [' (Plugin)', 'helper.Plugin'], [' (Renderer)', 'helper.Renderer']];
 // Chromium's UI strings (context menus, dialogs) in the app's two languages; the rest fall back to English.
 const KEEP_LOCALES = /^(en|en_GB|zh_CN|zh_TW)(_[A-Z]+)?\.lproj$/;
 
+if (TEST && !process.env.OUT) throw new Error('PACKAGE_TEST=1 needs OUT=<folder> (never the repository\'s dist/)');
 const OUT = resolve(process.env.OUT || join(REPO, 'dist'));
+if (TEST && (OUT === join(REPO, 'dist') || OUT.startsWith(join(REPO, 'dist') + '/'))) throw new Error('the test bundle is never built into the repository\'s dist/');
 const APP = join(OUT, `${NAME}.app`);
 const universal = process.env.UNIVERSAL === '1';
 const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
@@ -61,11 +74,11 @@ const stage = mkdtempSync(join(tmpdir(), 'binary-electron-package-'));
 try {
   // 1. The app code.
   step('production build');
-  const appDir = join(stage, 'app');
-  run(process.execPath, [join(ROOT, 'build.mjs'), '--production', '--out', appDir], { stdio: 'inherit' });
-  writeFileSync(join(appDir, 'package.json'), JSON.stringify({
-    name: pkg.name, productName: NAME, version: pkg.version, description: pkg.description, license: pkg.license, main: 'dist/main/main.cjs',
-  }, null, 2) + '\n');
+  const archive = buildAppArchive(stage, { test: TEST });
+  if (!TEST) {
+    const problems = productionProblems(readAsar(archive.asar));
+    if (problems.length) throw new Error('the production archive holds test code:\n  ' + problems.join('\n  '));
+  }
 
   // 2. Electron, for one or both architectures.
   const bundle = join(stage, `${NAME}.app`);
@@ -96,7 +109,8 @@ try {
 
   // Resources: the app archive, the icon, licenses; no default app, fewer locales.
   step('app.asar');
-  const asar = writeAsar(appDir, join(resources, 'app.asar'));
+  copyFileSync(archive.asar, join(resources, 'app.asar'));
+  const asar = archive;
   rmSync(join(resources, 'default_app.asar'), { force: true });
   rmSync(join(resources, 'electron.icns'), { force: true });
   copyFileSync(join(REPO, 'client/Resources/AppIcon.icns'), join(resources, 'AppIcon.icns'));

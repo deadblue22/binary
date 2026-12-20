@@ -6,7 +6,14 @@
 // `node build.mjs --watch` rebuilds on change.
 // `node build.mjs --production --out <dir>` builds what the packaged app
 // ships (scripts/package-mac.mjs): no benchmark, no source maps, the page
-// and its workers minified, into <dir>/dist.
+// and its workers minified, into <dir>/dist. Add `--test-build` for the test
+// bundle (PACKAGE_TEST=1).
+//
+// Build-time constants (src/build-flags.d.ts): __BINARY_TEST_BUILD__ is true
+// for development (`node build.mjs`) and the test bundle, false for the
+// production bundle, whose code then has no devtools, test hooks or
+// end-to-end loader at all (removed as dead code); __BINARY_APP_NAME__ is
+// "Binary Electron Test" for the test bundle, else "Binary Electron".
 
 import { build, context } from 'esbuild';
 import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -22,13 +29,19 @@ const arg = (name) => {
 };
 const watch = process.argv.includes('--watch');
 const production = process.argv.includes('--production');
+const testBuild = !production || process.argv.includes('--test-build');
+const define = {
+  __BINARY_TEST_BUILD__: String(testBuild),
+  __BINARY_APP_NAME__: JSON.stringify(production && testBuild ? 'Binary Electron Test' : 'Binary Electron'),
+};
 const out = arg('--out') ? join(resolve(arg('--out')), 'dist') : join(root, 'dist');
 const sourcemap = production ? false : 'linked';
 
-const node = { absWorkingDir: root, bundle: true, platform: 'node', format: 'cjs', target: 'node22', external: ['electron'], sourcemap, logLevel: 'warning' };
+// Packaged builds drop dead branches (minifySyntax), so code behind a false constant is not shipped.
+const node = { absWorkingDir: root, bundle: true, platform: 'node', format: 'cjs', target: 'node22', external: ['electron'], sourcemap, logLevel: 'warning', define, minifySyntax: production };
 const web = {
   absWorkingDir: root, bundle: true, platform: 'browser', target: 'chrome140', sourcemap, logLevel: 'warning', minify: !watch, jsx: 'automatic', jsxImportSource: 'preact',
-  ...(production ? { define: { 'process.env.NODE_ENV': '"production"' } } : {}),
+  define: { ...define, ...(production ? { 'process.env.NODE_ENV': '"production"' } : {}) },
 };
 const bench = (entries) => (production ? {} : entries);
 

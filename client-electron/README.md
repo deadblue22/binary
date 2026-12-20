@@ -183,10 +183,19 @@ OUT=/tmp/be UNIVERSAL=1 node scripts/package-mac.mjs   # elsewhere, arm64 + x86_
   `app.asar`; `file://` has no extra privileges.
 - Signed ad hoc with the hardened runtime (`scripts/entitlements.plist`: JIT
   and Electron's own frameworks only; no debugger attachment, no `DYLD_*`).
-- At run time (`src/main/hardening.ts`): no devtools and no `window.__binary…`
-  test hooks unless `BINARY_ELECTRON_E2E` or `BINARY_ELECTRON_DEBUG=1` is set;
-  `--remote-debugging-port` / `-pipe` end the app unless `BINARY_ELECTRON_DEBUG=1`.
-  No auto-update, telemetry or crash reporting.
+- No test code (`src/build-flags.d.ts`, `src/main/hardening.ts`): the
+  production build sets `__BINARY_TEST_BUILD__` to false, so the end-to-end
+  driver loader (`BINARY_ELECTRON_E2E`), the `window.__binary…` hooks and
+  devtools are removed as dead code, and nothing at run time can turn them
+  on; `--remote-debugging-port` / `-pipe` end the app. The archive is checked
+  before signing (`scripts/app-archive.mjs`, also `test/production-bundle.test.ts`)
+  and the build fails if any of it is there. No auto-update, telemetry or
+  crash reporting.
+- The test bundle, for the end-to-end runs against a packaged app:
+  `PACKAGE_TEST=1 OUT=<folder> npm run package` builds "Binary Electron
+  Test.app" (bundle id `dev.binary.electron.test`, default settings folder
+  "Binary Electron Test") with the hooks and the loader. It needs `OUT` and
+  refuses the repository's `dist/`.
 
 Next to Binary.app: open `dist/Binary Electron.app`. It finds "This Mac" from
 `~/.binary/server.json` on first run, and Settings → Servers → "Import Servers
@@ -239,7 +248,7 @@ npm run e2e                            # sandbox binaryd + the app (test/e2e/dri
                                        # the inspector, subagents, task output and plan usage (inspector.cjs),
                                        # every tool card, Markdown Copy, file links and the isolated file preview (tools.cjs)
 E2E_PORT=7402 E2E_ONLY=shell node test/e2e/run.mjs                                 # the shell run alone, on another port
-OUT=$PWD/out npm run package && E2E_APP="$PWD/out/Binary Electron.app" E2E_PORT=7430 node test/e2e/run.mjs   # every run against the packaged app
+PACKAGE_TEST=1 OUT=$PWD/out npm run package && E2E_APP="$PWD/out/Binary Electron Test.app" E2E_PORT=7430 node test/e2e/run.mjs   # every run against the packaged test bundle
                                        # (import.cjs: Import Servers from Binary… with a made-up native folder and a second sandbox)
 BINARY_HOME=$(mktemp -d) BINARY_ELECTRON_DIR=$(mktemp -d) BINARY_ELECTRON_BACKGROUND=1 \
   BINARY_ELECTRON_E2E=$PWD/test/e2e/sidebar-perf.cjs node_modules/.bin/electron .   # list under load (usage footer shown): grouped, by project, status filter, changing search
@@ -483,9 +492,8 @@ script's map and regenerate. Agent marks (`agentIcon('claude'|'codex'|'agy')`,
 | `BINARY_ELECTRON_DIR` | settings folder (default `~/Library/Application Support/Binary Electron`); also the single-instance lock's scope. The Swift client's `BINARY_CLIENT_DIR` is not read, so the two clients never share files. |
 | `BINARY_HOME` | where the local binaryd's `server.json` is (default `~/.binary`), as for binaryd and the Swift client |
 | `BINARY_ELECTRON_BACKGROUND=1` | windows open and come forward without taking focus (tests) |
-| `BINARY_ELECTRON_E2E=<driver.cjs>` | runs an end-to-end driver; notifications and the badge go to a test hook instead of the system; in the packaged app also allows devtools and the test hooks |
-| `BINARY_ELECTRON_DEBUG=1` | the packaged app with devtools, the page's test hooks and Chromium's remote debugging switches |
-| `BINARY_ELECTRON_IMPORT_DIR` | the native app's settings folder that "Import Servers from Binary…" reads (default `~/Library/Application Support/Binary`; tests) |
+| `BINARY_ELECTRON_E2E=<driver.cjs>` | development and test builds only: runs an end-to-end driver; notifications and the badge go to a test hook instead of the system. The production bundle has no such code. |
+| `BINARY_ELECTRON_IMPORT_DIR` | development and test builds only: the native app's settings folder that "Import Servers from Binary…" reads (always `~/Library/Application Support/Binary` in the production bundle) |
 
 The Swift client's `BINARY_BENCH_SCENARIO` has no counterpart: the benchmark
 is a separate entry (`node ../bench/run.mjs --stack electron-app`).

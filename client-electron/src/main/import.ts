@@ -8,8 +8,9 @@
 // - A server already here (the same id, or the same address) is listed and
 //   left as it is; the others are added at the end of the list, each with its
 //   id from the native app, so anything keyed by server id lines up.
-// - Where the native app's folder is: BINARY_ELECTRON_IMPORT_DIR (tests),
-//   else ~/Library/Application Support/Binary.
+// - Where the native app's folder is: ~/Library/Application Support/Binary;
+//   in a development or test build BINARY_ELECTRON_IMPORT_DIR can point
+//   elsewhere (main.ts passes no environment in the production bundle).
 
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -25,8 +26,8 @@ export interface NativeServer {
 }
 
 /** The native app's settings folder. */
-export function nativeDir(appData: string, env: NodeJS.ProcessEnv = process.env): string {
-  return env.BINARY_ELECTRON_IMPORT_DIR ? resolve(env.BINARY_ELECTRON_IMPORT_DIR) : join(appData, 'Binary');
+export function nativeDir(appData: string, override?: string): string {
+  return override ? resolve(override) : join(appData, 'Binary');
 }
 
 /** The servers in <dir>/servers.json that have an id, an address and a token (the first of a repeated id). */

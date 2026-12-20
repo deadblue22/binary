@@ -8,8 +8,9 @@ import { localServer, ServerList } from '../src/main/servers.ts';
 import { binaryHome, settingsDir } from '../src/main/paths.ts';
 
 test('paths: overridable, and never the Swift client folder', () => {
-  assert.equal(settingsDir('/AS', {}), '/AS/Binary Electron');
-  assert.equal(settingsDir('/AS', { BINARY_ELECTRON_DIR: '/x/y' }), '/x/y');
+  assert.equal(settingsDir('/AS', 'Binary Electron', {}), '/AS/Binary Electron');
+  assert.equal(settingsDir('/AS', 'Binary Electron Test', {}), '/AS/Binary Electron Test');
+  assert.equal(settingsDir('/AS', 'Binary Electron', { BINARY_ELECTRON_DIR: '/x/y' }), '/x/y');
   assert.equal(binaryHome({ BINARY_HOME: '/sb' }), '/sb');
 });
 

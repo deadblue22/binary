@@ -26,7 +26,7 @@ import { AppMenu } from './menu.ts';
 import { Notifier, type NotifierSink } from './notifier.ts';
 import { flushWindow, runQuitHooks } from './lifecycle.ts';
 import { MIN_HEIGHT, minWidth, readFrame, usableFrame, writeFrame, type WindowFrame } from './window-state.ts';
-import { refusedSwitch, TEST_HOOKS_ARG, testHooksAllowed } from './hardening.ts';
+import { refusedSwitch } from './hardening.ts';
 import { AppLog, firstLine } from './log.ts';
 import { nativeDir, preview as previewImport, toImport } from './import.ts';
 import { format } from 'node:util';
@@ -37,20 +37,19 @@ const DIST = join(__dirname, '..');
 const background = process.env.BINARY_ELECTRON_BACKGROUND === '1';
 
 // Settings (and Chromium's own data) live in the port's folder only.
-const dir = settingsDir(app.getPath('appData'));
+const dir = settingsDir(app.getPath('appData'), __BINARY_APP_NAME__);
 app.setPath('userData', dir);
-app.setName('Binary Electron');
+app.setName(__BINARY_APP_NAME__);
 const log = new AppLog(join(dir, 'logs'));
 installLog();
-// The packaged app runs with no remote debugging port unless asked for on purpose (hardening.ts).
-const refused = refusedSwitch({ packaged: app.isPackaged, env: process.env, hasSwitch: (s) => app.commandLine.hasSwitch(s) });
+// The production bundle runs with no remote debugging port (hardening.ts).
+const refused = refusedSwitch(__BINARY_TEST_BUILD__, (s) => app.commandLine.hasSwitch(s));
 if (refused) {
-  console.error(`--${refused} needs BINARY_ELECTRON_DEBUG=1`);
+  console.error(`--${refused} is not available in this build`);
   app.exit(1);
 }
-/** Devtools and the page's test hooks (window.__binary…): from source, or with BINARY_ELECTRON_E2E / BINARY_ELECTRON_DEBUG=1. */
-const testHooks = testHooksAllowed({ packaged: app.isPackaged, env: process.env });
-const hookPrefs = { devTools: testHooks, additionalArguments: testHooks ? [TEST_HOOKS_ARG] : [] };
+/** Devtools: development and test builds only (the preload's `testHooks` is the same build-time constant). */
+const hookPrefs = { devTools: __BINARY_TEST_BUILD__ };
 // One instance per settings folder: a second launch brings the first forward and ends.
 const primary = app.requestSingleInstanceLock();
 if (!primary) app.quit();
@@ -68,7 +67,8 @@ const appearance = new AppearanceStore(files, join(DIST, 'renderer', 'zh-Hans.js
 const shortcuts = new ShortcutStore(files);
 let net: UtilityProcess | undefined;
 let win: BrowserWindow | undefined;
-const e2e = !!process.env.BINARY_ELECTRON_E2E;
+/** An end-to-end driver (test/e2e/), in development and test builds only: the production bundle has no such code. */
+const e2e = __BINARY_TEST_BUILD__ && !!process.env.BINARY_ELECTRON_E2E;
 /** Tests: notifications and the badge are recorded here, never shown. */
 const sink: NotifierSink | undefined = e2e ? { notes: [], badge: 0 } : undefined;
 /** The selection the main window last had, or one a notification asked for: a new main window starts on it. */
@@ -437,10 +437,10 @@ app.whenReady().then(async () => {
   });
 
   // Import Servers from Binary… (import.ts): the native app's file is read only here, on the user's action.
-  ipcMain.handle('servers:native-preview', () => previewImport(servers.servers, nativeDir(app.getPath('appData'))));
+  ipcMain.handle('servers:native-preview', () => previewImport(servers.servers, nativeDir(app.getPath('appData'), __BINARY_TEST_BUILD__ ? process.env.BINARY_ELECTRON_IMPORT_DIR : undefined)));
   ipcMain.handle('servers:native-import', (_e, ids: unknown) => {
     if (!Array.isArray(ids) || !ids.every((x) => typeof x === 'string')) return { ok: false, error: 'Invalid request' };
-    const r = toImport(servers.servers, nativeDir(app.getPath('appData')), ids);
+    const r = toImport(servers.servers, nativeDir(app.getPath('appData'), __BINARY_TEST_BUILD__ ? process.env.BINARY_ELECTRON_IMPORT_DIR : undefined), ids);
     if (!r.ok) return r;
     const added = r.add.map((s) => servers.addWithId(s)?.id).filter((id): id is string => !!id);
     if (added.length) {
@@ -451,7 +451,7 @@ app.whenReady().then(async () => {
   });
 
   win = createWindow();
-  if (e2e) {
+  if (__BINARY_TEST_BUILD__ && e2e) {
     // End-to-end tests: a script driving the window (test/e2e/).
     const { run } = require(process.env.BINARY_ELECTRON_E2E!) as { run: (ctx: unknown) => Promise<void> };
     const w = win;

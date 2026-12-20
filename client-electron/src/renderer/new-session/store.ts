@@ -34,4 +34,4 @@ export function startProjects(opts: { sync: boolean }): Promise<void> {
 }
 
 // For end-to-end tests (no secrets here).
-if (typeof window !== 'undefined') exposeForTests({ __binaryProjects: projects, __binaryNet: net });
+if (__BINARY_TEST_BUILD__ && typeof window !== 'undefined') exposeForTests({ __binaryProjects: projects, __binaryNet: net });

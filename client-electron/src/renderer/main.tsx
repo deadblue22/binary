@@ -63,7 +63,7 @@ async function main() {
   // The main window starts on the last selection and follows notification clicks.
   if (!settings) void followShell();
   // For end-to-end tests and debugging from the devtools console (no secrets here).
-  exposeForTests({
+  if (__BINARY_TEST_BUILD__) exposeForTests({
     __binary: { list, servers, selection, select, runAction, registerAction, dispatched, kit: { prompt }, session: () => sessionView.current, transcript: () => sessionView.transcript, pane: () => sessionView.pane, listView: () => sidebar.listView, sidebar: { ...sidebarCtl, menuFor, organizer: list.org, jump }, newSession: () => currentNewSession, startNewSession: newSession, inspector: inspectorDebug, scheduleList },
   });
 }

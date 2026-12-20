@@ -20,15 +20,15 @@
 // The inspector run (inspector.cjs) drives the inspector column, subagents,
 // task output and plan usage against the same sandbox.
 //
-// E2E_APP=<path to Binary Electron.app> runs the same drivers against the
-// packaged app (scripts/package-mac.mjs) instead of `electron .`:
-//   OUT=$PWD/out node scripts/package-mac.mjs && E2E_APP="$PWD/out/Binary Electron.app" E2E_PORT=7430 node test/e2e/run.mjs
+// E2E_APP=<path to Binary Electron Test.app> runs the same drivers against
+// the packaged test bundle (the production bundle has no driver loader):
+//   PACKAGE_TEST=1 OUT=$PWD/out node scripts/package-mac.mjs && E2E_APP="$PWD/out/Binary Electron Test.app" E2E_PORT=7430 node test/e2e/run.mjs
 //
 // tools.cjs opens every kind of tool card, copies a code block and opens
 // file links in the preview (an HTML page with relative assets, isolated
 // from the app).
 
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,7 +39,9 @@ const APP = resolve(HERE, '../..');
 const port = Number(process.env.E2E_PORT ?? 7398);
 // The app to start: the packaged one, or this folder with the electron in node_modules.
 const PACKAGED = process.env.E2E_APP ? resolve(process.env.E2E_APP) : '';
-const appCommand = PACKAGED ? [join(PACKAGED, 'Contents/MacOS/Binary Electron'), []] : [join(APP, 'node_modules/.bin/electron'), [APP]];
+// The executable is named after the bundle ("Binary Electron Test").
+const packagedExe = () => join(PACKAGED, 'Contents/MacOS', execFileSync('plutil', ['-extract', 'CFBundleExecutable', 'raw', join(PACKAGED, 'Contents/Info.plist')]).toString().trim());
+const appCommand = PACKAGED ? [packagedExe(), []] : [join(APP, 'node_modules/.bin/electron'), [APP]];
 if (PACKAGED && !existsSync(appCommand[0])) throw new Error(`no packaged app at ${PACKAGED}`);
 const sb = await startSandbox({ port, sessions: Number(process.env.E2E_SESSIONS ?? 1500), log: process.env.E2E_VERBOSE ? (s) => console.log('[binaryd]', s) : () => {} });
 console.log(`sandbox binaryd pid ${sb.pid} on ${sb.url}`);

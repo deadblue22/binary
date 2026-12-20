@@ -22,7 +22,7 @@ export interface SettingsDeps {
   /** Show without taking focus (tests). */
   background: boolean;
   /** Devtools and test hooks, as the main window has them (hardening.ts). */
-  webPreferences?: { devTools: boolean; additionalArguments: string[] };
+  webPreferences?: { devTools: boolean };
 }
 
 let deps: SettingsDeps | undefined;

@@ -71,3 +71,22 @@ export function writeAsar(src, dest) {
   }
   return { headerHash: sha256(header), files: files.length, bytes: offset };
 }
+
+/** Reads an asar archive written by writeAsar (or @electron/asar): path -> bytes, for every file in it. */
+export function readAsar(file) {
+  const buf = readFileSync(file);
+  const headerSize = buf.readUInt32LE(4);
+  const strLen = buf.readUInt32LE(12);
+  const header = JSON.parse(buf.subarray(16, 16 + strLen).toString('utf8'));
+  const base = 8 + headerSize;
+  const out = new Map();
+  const walk = (node, prefix) => {
+    for (const [name, v] of Object.entries(node.files)) {
+      const p = prefix ? `${prefix}/${name}` : name;
+      if (v.files) walk(v, p);
+      else out.set(p, buf.subarray(base + Number(v.offset), base + Number(v.offset) + v.size));
+    }
+  };
+  walk(header, '');
+  return out;
+}

@@ -34,7 +34,7 @@ export type SettingsTab = 'appearance' | 'servers' | 'agents' | 'shortcuts';
 
 export interface Bridge {
   platform: string;
-  /** Test and debugging hooks may be put on `window` (run from source, or BINARY_ELECTRON_E2E / BINARY_ELECTRON_DEBUG set). */
+  /** Test and debugging hooks may be put on `window`: development and test builds only (a build-time constant). */
   testHooks: boolean;
 
   // Servers (main process; tokens go in, never out).

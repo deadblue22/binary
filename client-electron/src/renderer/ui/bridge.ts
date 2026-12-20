@@ -8,13 +8,13 @@ export function hasBridge(): boolean {
 }
 
 /**
- * Puts objects on `window` for end-to-end drivers and the devtools console,
- * only where the main process allows it (never in the packaged app without
- * BINARY_ELECTRON_E2E or BINARY_ELECTRON_DEBUG).
+ * Puts objects on `window` for end-to-end drivers and the devtools console:
+ * development and test builds only. Call it inside `if (__BINARY_TEST_BUILD__)`
+ * so the production bundle holds neither the call nor the hooks' names
+ * (src/build-flags.d.ts; test/production-bundle.test.ts checks).
  */
 export function exposeForTests(hooks: Record<string, unknown>): void {
-  if (!hasBridge() || !bridge().testHooks) return;
-  Object.assign(window, hooks);
+  if (__BINARY_TEST_BUILD__ && hasBridge() && bridge().testHooks) Object.assign(window, hooks);
 }
 
 export function bridge(): Bridge {
