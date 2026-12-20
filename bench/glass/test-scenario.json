@@ -1,0 +1,15 @@
+{
+  "spec": 1,
+  "name": "glass-test",
+  "fixture": "none",
+  "viewport": {"width": 1100, "height": 900},
+  "history": {"all": true},
+  "steps": [
+    {"op": "wait", "ms": 1000},
+    {"op": "scroll", "label": "scroll up", "direction": "up", "velocity": 3000, "durationMs": 3000},
+    {"op": "wait", "ms": 500},
+    {"op": "scroll", "label": "fling down", "direction": "down", "velocity": 12000, "durationMs": 3000},
+    {"op": "wait", "ms": 300},
+    {"op": "wait", "label": "still", "ms": 1000}
+  ]
+}
