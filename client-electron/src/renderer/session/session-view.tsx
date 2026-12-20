@@ -7,10 +7,11 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { effect, untracked } from '@preact/signals';
 import { tr } from '../../shared/i18n.ts';
-import { draft, selection } from '../state/navigation.ts';
+import { draft, jump, selection } from '../state/navigation.ts';
 import { isViewOnly, servers } from '../state/servers.ts';
 import { SessionController } from '../state/session.ts';
-import { Transcript } from '../transcript/transcript.ts';
+import { TranscriptPane } from '../transcript/pane.ts';
+import type { Transcript } from '../transcript/transcript.ts';
 import { Button, Icon, IconTile, NoticeBar, Spinner } from '../ui/kit.ts';
 import { runAction, actionEnabled, shortcutLabel } from '../state/actions.ts';
 import { bridge, hasBridge } from '../ui/bridge.ts';
@@ -26,25 +27,17 @@ import { SidebarProjectEditor } from '../new-session/sidebar-provider.tsx';
 /** The open session (tests and other views read it). */
 export let current: SessionController | null = null;
 export let transcript: Transcript | null = null;
+export let pane: TranscriptPane | null = null;
 
 export function SessionView() {
   const host = useRef<HTMLDivElement>(null);
   const [ctl, setCtl] = useState<SessionController | null>(null);
 
   useEffect(() => {
-    const tr0 = new Transcript(host.current!);
+    const p = new TranscriptPane(host.current!);
+    pane = p;
+    const tr0 = p.transcript;
     transcript = tr0;
-    tr0.autoFrames();
-    const onResize = () => tr0.markResized();
-    window.addEventListener('resize', onResize);
-    new ResizeObserver(onResize).observe(host.current!);
-    let live = true;
-    const idle = (d: IdleDeadline) => {
-      if (!live) return;
-      tr0.premeasure(d);
-      requestIdleCallback(idle, { timeout: 1000 });
-    };
-    requestIdleCallback(idle);
     // A new controller per selection.
     let prev: SessionController | null = null;
     const stop = effect(() => {
@@ -54,6 +47,7 @@ export function SessionView() {
       prev?.close();
       prev = null;
       if (!ref) {
+        p.setSource(null);
         tr0.clear();
         current = null;
         setCtl(null);
@@ -61,18 +55,37 @@ export function SessionView() {
       }
       const home = servers.peek().find((s) => s.view.id === ref.server)?.info?.home;
       const c = new SessionController(ref.server, ref.session, tr0, { home });
+      p.setSource(c.source);
       prev = c;
       current = c;
       setCtl(c);
       void c.open();
       });
     });
+    // Jump to a message (nav.jump: a search snippet): once its session is shown and
+    // loaded, find the row (loading older pages), center it, flash it; then clear the request.
+    let jumping = 0;
+    const stopJump = effect(() => {
+      const j = jump.value;
+      const ref = selection.value;
+      if (!j || !ref || j.serial === jumping || ref.server !== j.ref.server || ref.session !== j.ref.session) return;
+      jumping = j.serial;
+      untracked(() => {
+        const c = current;
+        const alive = () => current === c && jump.peek() === j;
+        void (async () => {
+          for (let i = 0; i < 300 && alive() && !c?.loaded.peek(); i++) await new Promise((r) => setTimeout(r, 50));
+          if (alive()) await tr0.jump(j.uuid, { isCurrent: alive });
+        })().finally(() => {
+          if (jump.peek() === j) jump.value = null;
+        });
+      });
+    });
     return () => {
-      // The view is rebuilt on a language switch: this transcript stops for good.
-      live = false;
       stop();
+      stopJump();
       prev?.close();
-      window.removeEventListener('resize', onResize);
+      p.destroy();
     };
   }, []);
 
@@ -82,9 +95,7 @@ export function SessionView() {
   return (
     <main class="detail" {...drop.handlers}>
       {ctl ? <SessionHeader ctl={ctl} /> : <div class="toolbar drag" />}
-      <div class={'transcript' + (ctl ? '' : ' invisible')} ref={host}>
-        <div class="column" />
-      </div>
+      <div class={'transcript-pane' + (ctl ? '' : ' invisible')} ref={host} />
       {ctl && !ctl.loaded.value && <LoadingView />}
       {ctl && <SavedCopyHint ctl={ctl} />}
       {/* A new session being set up (a fresh screen for each draft). */}

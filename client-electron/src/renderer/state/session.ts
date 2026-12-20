@@ -13,10 +13,12 @@
 import { computed, signal, type ReadonlySignal } from '@preact/signals';
 import { imageUrl, type StreamEvent } from '../../shared/protocol.ts';
 import type { Decision, McpResponse, PartialBlock, PermissionRequest, SettingsUpdate, SlashCommand, Summary, WireImage } from '../../shared/wire.ts';
-import { onLanguage, tr, translations } from '../../shared/i18n.ts';
+import { tr } from '../../shared/i18n.ts';
+import type { FindOptions } from '../transcript/items.ts';
+import { closeWorkerView, findInWorker, openWorkerView, postToWorker, type TranscriptSource } from '../transcript/source.ts';
 import type { Transcript } from '../transcript/transcript.ts';
 import type { FromWorker, ToWorker } from '../transcript/worker-protocol.ts';
-import { isBusy, isUnseen, status } from '../ui/status.ts';
+import { isBusy, isUnseen, stateLabel, status } from '../ui/status.ts';
 import { NetError } from './net-client.ts';
 import { checkFolder, isViewOnly, markFolderMissing, markSeen, net, servers, summaryOf, upsertSummary, watchSummary } from './servers.ts';
 import { canForkSession, levelsFor, modelSetting, provider, scoped, settingText, type ScopedInfo } from '../composer/format.ts';
@@ -28,23 +30,7 @@ export const PAGE = 300;
 /** A session shown with the app in front is marked seen after this pause (a running turn changes it every few seconds). */
 export const SEEN_DELAY = 1500;
 
-let worker: Worker | null = null;
-const views = new Map<number, SessionController>();
-let nextView = 1;
 let nextOutgoing = 1;
-
-function transcriptWorker(): Worker {
-  if (!worker) {
-    const w = new Worker('./worker.js');
-    worker = w;
-    w.onmessage = (e: MessageEvent<FromWorker>) => views.get(e.data.view)?.fromWorker(e.data);
-    // The worker words rows (tool titles, labels) in the UI language too.
-    const lang = () => w.postMessage({ type: 'lang', table: translations() } satisfies ToWorker);
-    if (translations()) lang();
-    onLanguage(lang);
-  }
-  return worker;
-}
 
 /** The app is in front (its window has focus): what marking seen waits for. */
 export const appActive = signal(typeof document !== 'undefined' && document.hasFocus());
@@ -93,10 +79,12 @@ export class SessionController {
   /** Pending effort and model steps (⌘[ / ⌘], ⌘↑ / ⌘↓, the slider). */
   readonly steps: SettingSteps;
 
-  private readonly view = nextView++;
+  private readonly view: number;
   private sub = 0;
   private gen = '';
   private inflight = 0;
+  /** Resolved when the worker has answered every batch posted so far. */
+  private drained: (() => void)[] = [];
   private endStreamWhenIdle = false;
   private closed = false;
   private folderChecked = false;
@@ -128,10 +116,13 @@ export class SessionController {
       defaultModelName: () => settingText(modelSetting(undefined, this.summary.peek()?.lastModel, this.info.peek())),
       apply: (u) => this.update(u),
     });
-    views.set(this.view, this);
+    this.view = openWorkerView((m) => this.fromWorker(m));
     this.post({ type: 'open', view: this.view, colWidth: transcript.colWidth, cwd: this.summary.value?.cwd, home: ctx.home });
     transcript.clear();
     transcript.imageUrl = (key) => imageUrl(server, id, key);
+    transcript.cwd = this.summary.value?.cwd;
+    transcript.home = ctx.home;
+    transcript.pager = this.source;
     transcript.onNearTop = () => void this.loadOlder();
     // The sidebar's copy changes too (global events, marking seen).
     this.unwatch = watchSummary(server, id, (s) => {
@@ -144,6 +135,25 @@ export class SessionController {
     this.updateBusy();
     this.checkFolderOnce();
   }
+
+  /** What the transcript's find bar and jumps use: older pages, and find in the loaded rows (worker). */
+  readonly source: TranscriptSource = (() => {
+    const self = this;
+    return {
+      get hasMore() {
+        return self.hasMore.peek();
+      },
+      get loadingOlder() {
+        return self.loadingOlder.peek();
+      },
+      // Resolves once the page's rows are prepared (find and jumps look for them next).
+      loadOlder: async () => {
+        await self.loadOlder();
+        await self.whenDrained();
+      },
+      find: (query: string, options: FindOptions) => findInWorker(self.view, query, options),
+    };
+  })();
 
   async open(): Promise<void> {
     try {
@@ -165,18 +175,25 @@ export class SessionController {
       net.offStream(this.sub);
       void net.call.closeSession(this.sub);
     }
-    this.post({ type: 'close', view: this.view });
-    views.delete(this.view);
+    closeWorkerView(this.view);
     this.unwatch();
     this.stopSeen();
     clearTimeout(this.seenTimer);
     if (this.tr.onNearTop) this.tr.onNearTop = null;
     this.tr.imageUrl = null;
+    if (this.tr.pager === this.source) this.tr.pager = null;
+    for (const f of this.drained.splice(0)) f();
   }
 
   private post(m: ToWorker): void {
     if (m.type === 'snapshot' || m.type === 'entries' || m.type === 'page') this.inflight++;
-    transcriptWorker().postMessage(m);
+    postToWorker(m);
+  }
+
+  /** Waits until the worker has turned every posted batch into rows. */
+  private whenDrained(): Promise<void> {
+    if (!this.inflight || this.closed) return Promise.resolve();
+    return new Promise((res) => this.drained.push(res));
   }
 
   /** Rows from the worker. */
@@ -190,7 +207,9 @@ export class SessionController {
         this.endStreamWhenIdle = false;
         if (!this.partial.value) this.tr.endStream();
       }
+      if (!this.inflight) for (const f of this.drained.splice(0)) f();
       this.loaded.value = true;
+      this.tr.setLoaded(true);
     } else if (m.type === 'settled') {
       this.settled(m.ids);
     } else if (m.type === 'error') {
@@ -216,9 +235,12 @@ export class SessionController {
     this.checkFolderOnce();
   }
 
+  /** Tool calls without a result spin while busy; the activity row says what runs (SessionController.activityText). */
   private updateBusy(): void {
     const s = this.summary.value;
-    this.tr.setBusy(!!s && isBusy(status(s)));
+    const busy = !!s && isBusy(status(s));
+    this.tr.setBusy(busy, busy ? s!.activity || stateLabel(status(s!)) : null, !!s && status(s) === 'waiting');
+    if (s) this.tr.cwd = s.cwd;
   }
 
   /** While shown with the app in front, tells the server the user has seen it: on opening and after each change. */
@@ -246,7 +268,7 @@ export class SessionController {
     this.partial.value = p;
     if (p) {
       this.endStreamWhenIdle = false;
-      this.tr.stream(p.type, p.text ?? '', p.name, p.messageId);
+      this.tr.stream(p.type, p.text ?? '', p.name, p.messageId, p.size);
     } else if (this.inflight) {
       // The block's final entry is still in the worker: keep showing the
       // stream until its row arrives, so the text never blinks out.
@@ -325,7 +347,10 @@ export class SessionController {
     }
   }
 
-  /** The next page of history (called when the view nears the top). */
+  /**
+   * The next page of history (called when the view nears the top, and by
+   * find and jumps, through `source`).
+   */
   async loadOlder(): Promise<void> {
     if (!this.hasMore.peek() || this.loadingOlder.peek() || this.closed || !this.sub) return;
     this.loadingOlder.value = true;

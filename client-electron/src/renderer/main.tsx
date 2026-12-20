@@ -54,7 +54,7 @@ async function main() {
   if (!settings) void followShell();
   // For end-to-end tests and debugging from the devtools console (no secrets here).
   Object.assign(window, {
-    __binary: { list, servers, selection, select, runAction, registerAction, dispatched, kit: { prompt }, session: () => sessionView.current, transcript: () => sessionView.transcript, listView: () => sidebar.listView, sidebar: { ...sidebarCtl, menuFor, organizer: list.org, jump }, newSession: () => currentNewSession, startNewSession: newSession },
+    __binary: { list, servers, selection, select, runAction, registerAction, dispatched, kit: { prompt }, session: () => sessionView.current, transcript: () => sessionView.transcript, pane: () => sessionView.pane, listView: () => sidebar.listView, sidebar: { ...sidebarCtl, menuFor, organizer: list.org, jump }, newSession: () => currentNewSession, startNewSession: newSession },
   });
 }
 
