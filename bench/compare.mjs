@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Compares two result files of bench/run.mjs: a baseline and a candidate.
 // Exits 1 when the candidate shows rows wrongly (overlap, blank, jump, not
-// settled) more often than the baseline, or is slower beyond the noise.
+// settled; on the glass, blank pictures) more often than the baseline, or is
+// slower beyond the noise (also on the glass: refreshes without a new picture).
 //
 //   node bench/compare.mjs <baseline.json> <candidate.json> [--all] [--report]
 //
@@ -29,13 +30,21 @@ const SPEED = {
   droppedFrames: { rel: 0.1, abs: 2 },
   hitchMsPerS: { rel: 0.1, abs: 1 },
   mainBusyMs: { rel: 0.05, abs: 20 },
+  appCpuMs: { rel: 0.05, abs: 30 },
+  "glass.droppedFrames": { rel: 0.1, abs: 3 },
   "clickToSettledMs.p50": { rel: 0.1, abs: 8 },
   "clickToSettledMs.max": { rel: 0.2, abs: 16 },
   openMs: { rel: 0.1, abs: 20 },
   memoryMb: { rel: 0.1, abs: 10 },
 };
-// Shown, never judged: too noisy, or only context.
-const INFO = ["frameIntervalMs.p50", "frameIntervalMs.max", "worstOverlapPt", "worstBlankPt", "worstJumpPt", "rowsEntered", "frames"];
+// Found on the glass by pixels (SPEC "Glass"), so a little noisy: worse by
+// more than `abs`, with every candidate run worse than every baseline run.
+const GLASS_WRONG = { "glass.blankFrames": { abs: 2 } };
+// Shown, never judged: too noisy, or only context. windowServerCpuMs
+// contains everything else on screen too.
+const INFO = ["frameIntervalMs.p50", "frameIntervalMs.max", "worstOverlapPt", "worstBlankPt", "worstJumpPt", "rowsEntered", "frames",
+  "windowServerCpuMs", "glass.frames", "glass.refreshes", "glass.frameIntervalMs.p50", "glass.frameIntervalMs.p95", "glass.frameIntervalMs.max",
+  "glass.uncapturedRefreshes", "glass.paceErrorFrames", "glass.worstPaceErrorPt", "glass.unmatchedFrames", "glass.worstBlankPt"];
 
 const rows = [];
 let fails = 0;
@@ -48,6 +57,10 @@ function judge(where, key, b, c) {
   if (WRONG.includes(key)) {
     if (c.median > b.median) verdict = "FAIL";
     else if (c.median < b.median) verdict = "better";
+  } else if (GLASS_WRONG[key]) {
+    const { abs } = GLASS_WRONG[key];
+    if (delta > abs && c.min > b.max) verdict = "FAIL";
+    else if (delta < -abs && c.max < b.min) verdict = "better";
   } else if (SPEED[key]) {
     const { rel, abs } = SPEED[key];
     const beyond = Math.abs(delta) > abs && Math.abs(delta) > Math.abs(b.median) * rel;
@@ -88,4 +101,15 @@ console.log(line(head));
 for (const r of rows) console.log(line(r));
 if (!rows.length) console.log("no differences beyond the noise");
 if (base.input !== cand.input) console.log(`note: input differs (${base.input} vs ${cand.input}); the two are not comparable`);
+if (!base.glass !== !cand.glass) console.log(`note: only ${base.glass ? "the baseline" : "the candidate"} was watched on the glass`);
+if (base.env?.refreshHz !== cand.env?.refreshHz) console.log(`note: refresh rates differ (${base.env?.refreshHz} vs ${cand.env?.refreshHz} Hz); frame numbers are not comparable`);
+// Refreshes the capture did not report on: whether they showed a new picture is unknown.
+for (const [side, r] of [["baseline", base], ["candidate", cand]]) {
+  for (const [name, sc] of Object.entries(r.scenarios ?? {})) {
+    for (const s of sc.segments ?? []) {
+      const u = s["glass.uncapturedRefreshes"]?.median, n = s["glass.refreshes"]?.median;
+      if (u != null && n && u > 0.05 * n) console.log(`note: ${side} ${name} / ${s.label}: the capture missed ${u} of ${n} refreshes; its glass numbers are a lower bound`);
+    }
+  }
+}
 process.exit(fails && !report ? 1 : 0);
