@@ -522,7 +522,8 @@ async function testServer(url: string, token: string): Promise<{ ok: true; name:
 let flushed = false;
 app.on('before-quit', (e) => {
   quitting = true;
-  if (flushed || !net) {
+  // Windows write their drafts even while the network process restarts (then there is no cache to flush: ask answers null at once).
+  if (flushed) {
     net?.kill();
     return;
   }
