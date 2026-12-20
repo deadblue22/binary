@@ -56,6 +56,17 @@ exports.run = async ({ win, evaluate }) => {
     external.push(url);
   });
 
+  // GitHub details from a fake reader (the server's own gh is a failing stub in the sandbox): never github.com, never gh.
+  const ghCalls = [];
+  ipcMain.removeHandler('github:issue');
+  ipcMain.handle('github:issue', (_e, repository, number, pull) => {
+    ghCalls.push(`${repository}#${number}${pull ? ' pull' : ''}`);
+    if (repository !== 'octo/repo') return null;
+    if (number === '34' && pull) return { title: 'Port the cards', kind: 'PR', status: 'merged', updatedAt: Date.now() - 60_000, author: 'octocat', head: 'wp-f', base: 'main', body: 'Cards, Markdown and the preview.' };
+    if (number === '12' && !pull) return { title: 'Links in tables', kind: 'Issue', status: 'open', updatedAt: Date.now() - 3_600_000, author: 'octocat' };
+    return null;
+  });
+
   await until('server online', `return B.servers.value[0]?.status.kind === 'online'`);
   const id = process.env.E2E_TOOLS;
   await js(`B.select({ server: B.servers.value[0].view.id, session: ${JSON.stringify(id)} }); return 1`);
@@ -109,6 +120,16 @@ exports.run = async ({ win, evaluate }) => {
     seen.push(name);
   }
   log(`tool cards: ${seen.join(', ')}`);
+
+  // The inspector's GitHub references card: both references, through the fake reader, and the hover card.
+  await until('GitHub card', `const rows = [...document.querySelectorAll('.gh-row')]; return rows.length === 2 && rows.every((r) => !/Loading/.test(r.textContent))`, 30000);
+  const gh = await js(`return { head: [...document.querySelectorAll('.icard-title')].map((e) => e.textContent), rows: [...document.querySelectorAll('.gh-row')].map((r) => r.querySelector('.gh-num').textContent + ' ' + r.querySelector('.gh-title').textContent), svg: !!document.querySelector('.gh-row .gh-icon svg') }`);
+  if (!gh.head.includes('Issues and PRs') || gh.rows.join('|') !== '#12 Links in tables|#34 Port the cards' || !gh.svg) throw new Error('GitHub card ' + JSON.stringify(gh) + ' calls ' + ghCalls.join(', '));
+  const rowPos = await js(`const b = [...document.querySelectorAll('.gh-row')][1].getBoundingClientRect(); return { x: Math.round(b.left + 20), y: Math.round(b.top + b.height / 2) }`);
+  wc.sendInputEvent({ type: 'mouseMove', x: rowPos.x, y: rowPos.y });
+  await until('hover card', `const c = document.querySelector('.gh-card'); return c && /Merged/.test(c.textContent) && /wp-f → main/.test(c.textContent)`);
+  wc.sendInputEvent({ type: 'mouseMove', x: 5, y: 300 });
+  log(`GitHub references: ${gh.rows.join(', ')} (fake reader: ${ghCalls.join(', ')}), hover card`);
   await shot('tools-cards');
 
   // 2. The subagent link: once the session's subagent list knows it, the open Task card gains its button, which opens it.
@@ -138,7 +159,12 @@ exports.run = async ({ win, evaluate }) => {
   const blocks = await js(`const el = (${mdRow}).el; return { h2: !!el.querySelector('h2.h2'), tasks: el.querySelectorAll('.li.wide').length, done: el.querySelectorAll('.li.done').length, quote: !!el.querySelector('blockquote a'), table: el.querySelectorAll('.tbl tr').length, lang: el.querySelector('.code .lang')?.textContent }`);
   if (!blocks.h2 || blocks.tasks !== 2 || blocks.done !== 1 || !blocks.quote || blocks.table !== 3 || blocks.lang !== 'ts') throw new Error('markdown blocks ' + JSON.stringify(blocks));
   await shot('tools-markdown');
-  await click(`(${mdRow}).el.querySelector('.md-copy')`);
+  // The row may still settle after centering: click again until the copy lands.
+  for (let i = 0; i < 10 && copied === null; i++) {
+    await sleep(200);
+    await click(`(${mdRow}).el.querySelector('.md-copy')`);
+    await sleep(300);
+  }
   await until('copied label', `return (${mdRow}).el.querySelector('.md-copy .cl').textContent === 'Copied'`);
   if (copied !== 'const answer = 42; // copy me') throw new Error('copied ' + JSON.stringify(copied));
   await until('Copy again after 1.2 s', `return (${mdRow}).el.querySelector('.md-copy .cl').textContent === 'Copy'`, 3000);

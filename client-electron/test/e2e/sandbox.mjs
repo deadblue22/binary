@@ -178,6 +178,7 @@ function toolKinds(dir, port) {
   writeFileSync(join(dir, 'report.docx'), 'PK not really a docx');
   const md = [
     '## Results',
+    'Tracking octo/repo#12 and [the PR](https://github.com/octo/repo/pull/34).',
     'The page is at [the site](site/index.html) and the notes at [notes](notes.md:3).',
     '',
     '- [x] built',
@@ -291,7 +292,11 @@ export async function startSandbox({ port = 7399, sessions = 1500, log = () => {
     writeTranscript(configDir, cwd, randomUUID(), [user(title + '\n\nDetails for this synthetic session.'), asst([{ type: 'text', text: `Working on it (${i}).` }])], now - age);
   }
 
-  const env = { PATH: process.env.PATH, HOME: userHome, CLAUDE_CONFIG_DIR: configDir, BINARY_HOME: home, LANG: 'en_US.UTF-8', CLAUDE_CODE_TMPDIR: join(root, 'tmp') };
+  // A gh that always fails comes first on binaryd's PATH: GET /github/issue never reaches GitHub from a test.
+  const fakeBin = join(root, 'bin');
+  mkdirSync(fakeBin, { recursive: true });
+  writeFileSync(join(fakeBin, 'gh'), '#!/bin/sh\necho "gh is disabled in the sandbox" >&2\nexit 1\n', { mode: 0o755 });
+  const env = { PATH: fakeBin + ':' + process.env.PATH, HOME: userHome, CLAUDE_CONFIG_DIR: configDir, BINARY_HOME: home, LANG: 'en_US.UTF-8', CLAUDE_CODE_TMPDIR: join(root, 'tmp') };
   const url = `http://127.0.0.1:${port}`;
   let child;
   async function up() {
