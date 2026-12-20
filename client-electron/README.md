@@ -64,6 +64,31 @@ main process (src/main)          network utility process (src/net)        render
   (menus package: call `openSettings(tab?)`) brings the same one forward. It
   loads the same page with `?view=settings` and has its own network port.
   Windows hear each other's client-file writes (`bridge.onFileChanged`).
+- **App shell** (`src/main/`): one instance per settings folder (a second
+  launch brings the first forward); on macOS closing the last window keeps
+  the app running and the Dock icon reopens it on the same session
+  (Windows and Linux quit, having no Dock to come back from). The main
+  window's frame is saved in `window.json`; its minimum size is 1040×560
+  with the inspector setting on, 760×560 off. Quitting asks every window to
+  write what it holds (`onFlush`, `renderer/app/lifecycle.ts`), runs main
+  process hooks (`onQuit`, `src/main/lifecycle.ts`), then flushes the cache.
+- **Notifications and the badge** (`session-watch.ts`, `notifier.ts`): the
+  main process holds its own port to the network process, so they work with
+  no window open. A session update costs one comparison and moves that
+  server's pending count; a full list recounts that server only. Badge:
+  the Dock label on macOS, `app.setBadgeCount` on Linux, a taskbar overlay
+  dot ("N pending") on Windows.
+- **Menus and shortcuts** (`menu-template.ts`, `menu.ts`, `shortcuts.ts`,
+  `renderer/app/shortcuts.ts`): the main process owns `shortcuts.json`
+  (changes only, the Swift format) and builds the application menu,
+  rebuilt on a shortcut or language change, its items enabled in place as
+  the main window's actions register. The page reads the configurable keys
+  itself (Latin layout via `KeyboardEvent.code` when the typed character
+  isn't Latin, nothing while an input method composes, a key whose action
+  can't run is left to the field); menu accelerators are display-only on
+  Windows and Linux, and on macOS a press the menu also sees runs once
+  (`RunDeduper`). Other windows forward keys to the main window. On Windows
+  and Linux, ⌘ in `shortcuts.json` is Ctrl and ⌃ is the Windows / Super key.
 
 ## Run against a sandbox (never the real servers)
 
@@ -88,7 +113,8 @@ Add `BINARY_ELECTRON_BACKGROUND=1` to open the window without taking focus.
 ```bash
 npm run typecheck && npm test          # unit tests (node:test, TypeScript run directly)
 npm run check:wire                     # wire types against the server's
-npm run e2e                            # sandbox binaryd + the app (test/e2e/drive.cjs), then offline and back (cache.cjs)
+npm run e2e                            # sandbox binaryd + the app (test/e2e/drive.cjs), offline and back (cache.cjs), the app shell (shell.cjs)
+E2E_PORT=7402 E2E_ONLY=shell node test/e2e/run.mjs                                 # the shell run alone, on another port
 BINARY_HOME=$(mktemp -d) BINARY_ELECTRON_DIR=$(mktemp -d) BINARY_ELECTRON_BACKGROUND=1 \
   BINARY_ELECTRON_E2E=$PWD/test/e2e/sidebar-perf.cjs node_modules/.bin/electron .   # list under load
 node ../bench/run.mjs --stack electron-app                                         # transcript benchmark
@@ -136,8 +162,15 @@ node ../bench/run.mjs --stack electron-app                                      
     `setLanguage`, `cacheSize` / `clearCache` in `state/servers.ts`.
 - Theme: both styles (Binary, Primary), light and dark, the four text sizes;
   Settings → Appearance; View-menu text size actions in the actions registry.
-- Settings window: Appearance and Servers tabs (Agents and Shortcuts are
-  mount points), server add / edit / Test Connection / reorder / hide / remove.
+- Settings window: Appearance, Servers and Shortcuts tabs (Agents is a
+  mount point), server add / edit / Test Connection / reorder / hide / remove;
+  shortcuts recorded on the Latin layout, taken from their owner on Replace,
+  the ⌘+arrow switch, Restore Defaults.
+- Menus (File, Edit, View, Session, Window, Help) with the configurable
+  keys; Toggle Sidebar, Previous / Next session, New Session (the draft in
+  `state/navigation.ts`) and Session Info (the inspector setting) registered
+  by the window; notifications (Needs approval, Finished, Error) and the
+  pending badge.
 - English and Chinese at run time through `tr()`, keyed by the same text as
   `client/Resources/zh-Hans.json` (copied into the build).
 
@@ -146,7 +179,7 @@ node ../bench/run.mjs --stack electron-app                                      
 | Area | Files | Shared modules (extend, never fork) |
 |---|---|---|
 | Theme, components, i18n, settings | `renderer/theme/`, `renderer/ui/`, `styles/kit.css`, `renderer/settings/`, `shared/i18n.ts`, `src/main/appearance.ts`, `src/main/ui.ts`, `src/main/settings-window.ts` | theme tokens, the UI kit, `tr()`, `state/actions.ts`, `state/appearance.ts` |
-| Menus, shortcuts, notifications, lifecycle | `src/main/` (menus, dock, single instance), `renderer/app/` | `state/navigation.ts` |
+| Menus, shortcuts, notifications, lifecycle | `src/main/` (menus, dock, single instance), `renderer/app/` | `state/navigation.ts`, `shared/shortcuts.ts`, `state/shortcuts.ts`, `app/lifecycle.ts` |
 | Sidebar | `renderer/sidebar/`, `state/session-list.ts`, `styles/sidebar.css` | `ui/status.ts`, `ui/format.ts`, `ui/title-status.ts` |
 | Cache, resume, offline | `src/net/` (cache next to `session-stream.ts`), `state/session.ts` | `shared/protocol.ts` |
 | Transcript engine and rows | `renderer/transcript/` (`transcript.ts`, `items.ts`, `prep.ts`) | `prep.ts` layout constants, `ui/format.ts` |
@@ -173,10 +206,13 @@ private buttons, fields or icons; extend them here when something is missing.
 ### State and helpers
 
 - `appearance`, `setAppearance({style|mode|fontSize|language|inspector})`, `lang` signal, `biggerText() / smallerText() / defaultTextSize()` — `state/appearance.ts`.
+- Navigation — `state/navigation.ts`: `selection`, `select(ref)`, `draft` and `newSession({parent?, group?, template?, folder?})` (the new-session screen shows `draft`; selecting a session clears it).
+- Shortcuts — `state/shortcuts.ts`: `shortcuts` signal (a `ShortcutSet`, `shared/shortcuts.ts`: `keys(id)`, `owner(chord)`), `chordLabel(chord, platform)`. A view never listens for its own configurable key: it registers the action and the shell's dispatch runs it (and leaves the key to text fields while the action is disabled). The Swift `interrupt` "only while busy" is the action's `enabled`.
+- Lifecycle — `app/lifecycle.ts`: `onFlush(fn)` for state a page must write before its window closes or the app quits (drafts); main process modules use `onQuit(fn)` (`src/main/lifecycle.ts`).
 - Actions — `state/actions.ts`: `registerAction(id, { run, enabled? })` returns an unregister function; `runAction(id)` (false when unregistered or disabled); `actionEnabled(id)` signal; ids are the shortcuts table's (`ACTION_IDS`). Registered here: `biggerText`, `smallerText`, `defaultTextSize`. `shortcutLabel(...ids)` ("⌘+ / ⌘- / ⌘0") and `withShortcut(text, id)` ("New Session (⌘N)"); the shortcuts package installs the real keys with `setShortcutLabeler(fn)`.
 - `tr(english, ...values)`, `language()`, `onLanguage(fn)`, `locale()`, `acceptLanguage(lang)` — `shared/i18n.ts`. Workers get the table as a message (see `transcript/worker.ts` `lang`).
 - Hidden servers ("Show in Sidebar") — `state/server-visibility.ts`: `hiddenServers` signal, `canHideServer`, `setServerHidden(id, hide, allIds)`; stored as `hiddenServers` in `sidebar.json` via `bridge().patchFile` (whoever rewrites `sidebar.json` must keep that key or patch only its own keys).
-- `bridge()` (`ui/bridge.ts`): the preload API (`shared/bridge.ts`): servers, client files (`readFile`, `writeFile`, `patchFile`, `onFileChanged`), appearance, `showMenu`, `messageBox`, `openSettings(tab?, addServer?)`.
+- `bridge()` (`ui/bridge.ts`): the preload API (`shared/bridge.ts`): servers, client files (`readFile`, `writeFile`, `patchFile`, `onFileChanged`), appearance, `showMenu`, `messageBox`, `openSettings(tab?, addServer?)`, shortcuts (`getShortcuts` / `setShortcuts` / `onShortcuts`), the menu link (`reportActions`, `onMenuAction`, `forwardAction`) and the shell (`reportSelection`, `initialSelection`, `onSelect`, `onFlush`).
 
 ### Components (`import { … } from '../ui/kit.ts'`)
 
@@ -228,6 +264,18 @@ script's map and regenerate. Agent marks (`agentIcon('claude'|'codex'|'agy')`,
 
 ### Settings window mount points
 
-- `registerSettingsTab({ id, title: () => tr('Agents'), icon: 'cpu', order: 30, render })` (`settings/settings.tsx`); import the registering module from `settings/slots.ts`. Ids `agents` (30) and `shortcuts` (40) show a placeholder until registered.
+- `registerSettingsTab({ id, title: () => tr('Agents'), icon: 'cpu', order: 30, render })` (`settings/settings.tsx`); import the registering module from `settings/slots.ts`. Id `agents` (30) shows a placeholder until registered; `shortcuts` (40) is `settings/shortcuts-tab.tsx`.
 - Cache row: `provideLocalCache({ size, clear })` (`settings/local-cache.ts`), installed in `main.tsx` with `cacheSize` / `clearCache` from `state/servers.ts`.
 - Open Settings from a renderer with `bridge().openSettings('servers', addServer?)`, from the main process with `openSettings(tab)`.
+
+## Environment
+
+| Variable | Use |
+|---|---|
+| `BINARY_ELECTRON_DIR` | settings folder (default `~/Library/Application Support/Binary Electron`); also the single-instance lock's scope. The Swift client's `BINARY_CLIENT_DIR` is not read, so the two clients never share files. |
+| `BINARY_HOME` | where the local binaryd's `server.json` is (default `~/.binary`), as for binaryd and the Swift client |
+| `BINARY_ELECTRON_BACKGROUND=1` | windows open and come forward without taking focus (tests) |
+| `BINARY_ELECTRON_E2E=<driver.cjs>` | runs an end-to-end driver; notifications and the badge go to a test hook instead of the system |
+
+The Swift client's `BINARY_BENCH_SCENARIO` has no counterpart: the benchmark
+is a separate entry (`node ../bench/run.mjs --stack electron-app`).
