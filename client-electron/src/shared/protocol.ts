@@ -9,7 +9,7 @@
 
 import type {
   Decision, ForkRequest, GlobalEvent, Layout, LayoutUpdate, McpResponse, PartialBlock, PermissionRequest, SearchResult, SendResult, ServerInfo, SettingsUpdate, SlashCommand,
-  SubagentInfo, Summary, TakeoverResult, UpdateResult, WireImage,
+  SubagentInfo, Summary, TakeoverResult, TaskOutput, UpdateResult, WireImage,
   AgentId, AgentInfo, CreateSessionRequest, DirListing, GitInfo,
 } from './wire.ts';
 
@@ -66,6 +66,22 @@ export interface OlderPage {
   gen?: string;
   /** Of another generation than the rows shown: nothing to add. */
   ignored?: true;
+}
+
+/**
+ * A subagent's conversation (NetCalls.subagentEntries): the entries as JSON
+ * text for the transcript worker, and what the page reads without parsing
+ * them (the row count and last uuid decide whether rows are replaced; the
+ * inspector shows the model and the first and last times).
+ */
+export interface SubagentEntries {
+  entriesJson: string;
+  count: number;
+  lastUuid: string | null;
+  /** The last model that isn't `<synthetic>`. */
+  model?: string;
+  firstTime?: string;
+  lastTime?: string;
 }
 
 /** How a folder probe went (NetCalls.checkFolder). */
@@ -131,6 +147,12 @@ export interface NetCalls {
   search(server: string, query: string, limit: number): SearchResult[];
   /** GET /sessions/{id}/subagents (fails with status 404 or 405 on servers without it). */
   subagents(server: string, session: string): SubagentInfo[];
+  /** GET /sessions/{id}/subagents/{agent}/entries: a subagent's whole conversation, as JSON text with what the page shows about it. */
+  subagentEntries(server: string, session: string, agent: string): SubagentEntries;
+  /** POST /sessions/{id}/tasks/{task}/stop: stops one background task of a live session (404 when it is gone). */
+  stopTask(server: string, session: string, task: string): void;
+  /** GET /sessions/{id}/tasks/{task}/output: the task's output so far (the last 64 KiB). */
+  taskOutput(server: string, session: string, task: string): TaskOutput;
 
   // ---- new session, projects, directories, agents (renderer/new-session/) ----
   /** POST /sessions: 201 with the new session's summary (400 / 409 with the server's message). */

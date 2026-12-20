@@ -8,7 +8,8 @@ import { ApiError } from './api.ts';
 import { LocalCache } from './cache.ts';
 import { ServerConnection } from './connection.ts';
 import { SessionStream } from './session-stream.ts';
-import type { ConnStatus, FolderCheck, NetCalls, NetToRenderer, RendererToNet, ServerConfig, ServerView } from '../shared/protocol.ts';
+import type { ConnStatus, FolderCheck, NetCalls, NetToRenderer, RendererToNet, ServerConfig, ServerView, SubagentEntries } from '../shared/protocol.ts';
+import type { Entry, TaskOutput } from '../shared/wire.ts';
 import type { Decision, EntriesPage, ForkRequest, GlobalEvent, Layout, McpResponse, SearchResult, SendResult, ServerInfo, SettingsUpdate, SlashCommand, SubagentInfo, Summary, TakeoverResult, UpdateResult, WireImage } from '../shared/wire.ts';
 import type { AgentInfo, CreateSessionRequest, DirListing, GitInfo } from '../shared/wire.ts';
 
@@ -383,6 +384,17 @@ export class NetCore {
       subagents: async (server, session): Promise<SubagentInfo[]> => {
         return (await this.api(server).get<{ subagents: SubagentInfo[] }>(`/sessions/${sid(session)}/subagents`)).subagents ?? [];
       },
+      subagentEntries: async (server, session, agent) => {
+        const r = await this.api(server).get<{ entries?: Entry[] }>(`/sessions/${sid(session)}/subagents/${sid(agent)}/entries`);
+        return subagentEntries(r.entries ?? []);
+      },
+      stopTask: async (server, session, task) => {
+        await this.api(server).post(`/sessions/${sid(session)}/tasks/${sid(task)}/stop`);
+      },
+      taskOutput: async (server, session, task) => {
+        const r = await this.api(server).get<Partial<TaskOutput>>(`/sessions/${sid(session)}/tasks/${sid(task)}/output`);
+        return { text: typeof r.text === 'string' ? r.text : '', truncated: r.truncated === true };
+      },
       createSession: async (server, req: CreateSessionRequest) => {
         const s = await this.api(server).post<Summary>('/sessions', req);
         this.onStreamSummary(server, s);
@@ -423,6 +435,23 @@ export class NetCore {
         (err: unknown) => st.client.post({ t: 'reply', id: msg.id, ok: false, error: (err as Error).message ?? String(err), status: err instanceof ApiError ? err.status : undefined }),
       );
   }
+}
+
+/** A subagent's entries for the page: JSON text, plus the few facts it reads without parsing them. */
+export function subagentEntries(entries: Entry[]): SubagentEntries {
+  const out: SubagentEntries = { entriesJson: JSON.stringify(entries), count: entries.length, lastUuid: entries.length ? entries[entries.length - 1].uuid : null };
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const m = entries[i].model;
+    if (m && m !== '<synthetic>') {
+      out.model = m;
+      break;
+    }
+  }
+  const first = entries.find((e) => e.time)?.time;
+  const last = entries.findLast((e) => e.time)?.time;
+  if (first) out.firstTime = first;
+  if (last) out.lastTime = last;
+  return out;
 }
 
 /** The media type of image bytes from the disk cache (which keeps no headers). */

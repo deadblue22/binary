@@ -11,6 +11,8 @@ import type { SearchResult as SR, SearchSnippet as SS } from '../../server/src/s
 import type { Entry as E, Block as B } from '../../server/src/normalize.js';
 import type { PermissionRequest as P, PartialBlock as PB, Decision as D, BackgroundTask as BT, ImageInput as II, SettingsUpdate as SU } from '../../server/src/session.js';
 import type { Layout as L } from '../../server/src/store.js';
+import type { PlanUsage as PU } from '../../server/src/session.js';
+import type { readTaskOutput } from '../../server/src/bgtasks.js';
 import type { Text } from '../../server/src/i18n.js';
 import type * as W from '../src/shared/wire.ts';
 
@@ -58,3 +60,6 @@ ok<Fits<GI, W.GitInfo>>();
 ok<Fits<AU, W.AgentUpgrade>>();
 ok<Fits<Omit<CR, 'images'>, Omit<W.CreateSessionRequest, 'images'>>>();
 ok<[W.CreateSessionRequest] extends [CR] ? true : false>();
+// Plan usage and task output (renderer/inspector/).
+ok<Fits<PU, W.PlanUsage>>();
+ok<Fits<NonNullable<Awaited<ReturnType<typeof readTaskOutput>>>, W.TaskOutput>>();

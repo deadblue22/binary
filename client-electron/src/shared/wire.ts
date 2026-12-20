@@ -233,9 +233,28 @@ export interface SubagentInfo {
   running?: boolean;
 }
 
+/** An agent account's plan usage (server session.ts PlanUsage): 5-hour, weekly and per-model windows. */
+export interface PlanUsage {
+  available: boolean;
+  windows: { kind: string; percent: number; resetsAt?: string }[];
+  at: string;
+  /** The subscription (pro, max, ...); absent when signed in with an API key. */
+  plan?: string;
+}
+
+/** GET /sessions/{id}/tasks/{task}/output: the last 64 KiB of a background task's output, starting on a UTF-8 boundary. */
+export interface TaskOutput {
+  text: string;
+  truncated: boolean;
+}
+
 /** GET /info (fields this client reads; the server sends more). */
 export interface ServerInfo {
   agents?: AgentInfo[];
+  /** Claude's plan usage as the server last read it. */
+  usage?: PlanUsage;
+  /** Other agents' plan usage, by agent id. */
+  agentUsage?: Record<string, PlanUsage>;
   name: string;
   hostname: string;
   os: string;
