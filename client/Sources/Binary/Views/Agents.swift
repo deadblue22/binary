@@ -200,7 +200,8 @@ struct AgentFilterBar: View {
 }
 
 struct AgentSettings: View {
-    let initial: UUID?
+    var initial: UUID? = nil
+    var embedded = false
     @Environment(ServerStore.self) private var store
     @Environment(ProjectStore.self) private var projects
     @Environment(\.dismiss) private var dismiss
@@ -220,55 +221,66 @@ struct AgentSettings: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                if let conn {
-                    Picker(tr("Server"), selection: Binding(get: { conn.id }, set: { selection = $0; projectID = nil; notice = nil })) {
-                        ForEach(store.orderedConnections) { Text($0.displayName).tag($0.id) }
+        if embedded {
+            form
+        } else {
+            NavigationStack {
+                form
+                    .navigationTitle(tr("Agent settings"))
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button(tr("Done")) { dismiss() } } }
+            }
+            #if os(macOS)
+            .frame(width: 540, height: 550)
+            #endif
+        }
+    }
+
+    private var form: some View {
+        Form {
+            if let conn {
+                Picker(tr("Server"), selection: Binding(get: { conn.id }, set: { selection = $0; projectID = nil; notice = nil })) {
+                    ForEach(store.orderedConnections) { Text($0.displayName).tag($0.id) }
+                }
+                Section {
+                    ForEach(AgentKind.allCases) { kind in
+                        if let agent = conn.info?.agent(kind) {
+                            row(conn, agent, kind)
+                        }
                     }
-                    Section {
-                        ForEach(AgentKind.allCases) { kind in
-                            if let agent = conn.info?.agent(kind) {
-                                row(conn, agent, kind)
-                            }
+                } header: {
+                    HStack {
+                        Text(tr("Agents"))
+                        Spacer()
+                        if anyChecking(conn) {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Button(tr("Check for updates")) { checkUpdates(conn) }
+                                .buttonStyle(.borderless)
+                                .font(.caption)
+                                .disabled(working)
                         }
-                    } header: {
-                        HStack {
-                            Text(tr("Agents"))
-                            Spacer()
-                            if anyChecking(conn) {
-                                ProgressView().controlSize(.small)
-                            } else {
-                                Button(tr("Check for updates")) { checkUpdates(conn) }
-                                    .buttonStyle(.borderless)
-                                    .font(.caption)
-                                    .disabled(working)
-                            }
-                        }
-                    } footer: {
-                        Text(tr("These settings apply to everyone connected to this server.") + " " + AgentKind.agy.hint)
                     }
-                    if let notice { Text(notice).foregroundStyle(.red) }
-                    let list = projects.projects(on: conn.id)
-                    if let p = list.first(where: { $0.id == projectID }) ?? list.first {
-                        Section(tr("Project defaults")) {
-                            Picker(tr("Project"), selection: Binding(get: { p.id }, set: { projectID = $0 })) {
-                                ForEach(list) { Text($0.name).tag($0.id) }
-                            }
-                            AgentDefaults(conn: conn, project: Binding(get: {
-                                projects.project(p.id) ?? p
-                            }, set: { projects.save($0) }))
+                } footer: {
+                    Text(tr("These settings apply to everyone connected to this server.") + " " + AgentKind.agy.hint)
+                }
+                if let notice { Text(notice).foregroundStyle(.red) }
+                let list = projects.projects(on: conn.id)
+                if let p = list.first(where: { $0.id == projectID }) ?? list.first {
+                    Section(tr("Project defaults")) {
+                        Picker(tr("Project"), selection: Binding(get: { p.id }, set: { projectID = $0 })) {
+                            ForEach(list) { Text($0.name).tag($0.id) }
                         }
+                        AgentDefaults(conn: conn, project: Binding(get: {
+                            projects.project(p.id) ?? p
+                        }, set: { projects.save($0) }))
                     }
                 }
+            } else {
+                Text(tr("Select or add a server"))
+                    .foregroundStyle(.secondary)
             }
-            .formStyle(.grouped)
-            .navigationTitle(tr("Agent settings"))
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(tr("Done")) { dismiss() } } }
         }
-        #if os(macOS)
-        .frame(width: 540, height: 550)
-        #endif
+        .formStyle(.grouped)
     }
 
     private func row(_ conn: ServerConnection, _ agent: AgentInfo, _ kind: AgentKind) -> some View {

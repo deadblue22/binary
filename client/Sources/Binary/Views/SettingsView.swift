@@ -10,6 +10,8 @@ struct SettingsView: View {
                 .tabItem { Label(tr("Appearance"), systemImage: "paintpalette") }
             ServersSettings()
                 .tabItem { Label(tr("Servers"), systemImage: "server.rack") }
+            AgentSettings(embedded: true)
+                .tabItem { Label(tr("Agents"), systemImage: "cpu") }
             ShortcutsSettings()
                 .tabItem { Label(tr("Shortcuts"), systemImage: "keyboard") }
         }

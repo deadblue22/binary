@@ -36,6 +36,7 @@ struct BinaryApp: App {
             SettingsView()
                 .environment(store)
                 .environment(organizer)
+                .environment(projects)
                 .themed(appearance)
         }
     }
