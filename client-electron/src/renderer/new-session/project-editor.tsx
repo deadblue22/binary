@@ -76,7 +76,7 @@ export function ProjectEditor({ draft: initial, isNew, onSave, onDelete, onClose
   const note = gitNote({ git, folder: draft.folder, branch: draft.branch, worktree: draft.worktree, agent: providerOf(startConfigOf(draft)) });
 
   return (
-    <Sheet open onCancel={onClose} onDefault={save} width={580} class="pe">
+    <Sheet open onCancel={onClose} onDefault={save} commandEnterOnly width={580} class="pe">
       <div class="pe-head">
         <div class="pe-title">{isNew ? tr('New Project') : tr('Edit Project')}</div>
         <IconButton icon="xmark" size={26} help={tr('Cancel')} onClick={onClose} />

@@ -10,6 +10,8 @@ export interface Layer {
   onEscape?: () => void;
   /** ↩ (and ⌘↩) outside a multi-line field and outside input-method composition: the default action. */
   onDefault?: () => void;
+  /** Only ⌘↩ runs `onDefault` (a form whose Save is ⌘↩, as SwiftUI `.keyboardShortcut(.return, modifiers: .command)`); plain ↩ stays with the field. */
+  commandEnterOnly?: boolean;
   /** Keep Tab inside `root` (sheets); popovers let focus leave. */
   trap?: boolean;
 }
@@ -54,7 +56,7 @@ function onKey(e: KeyboardEvent): void {
     top.onEscape();
     return;
   }
-  if (e.key === 'Enter' && top.onDefault && (isPlainEnter(e) || isCommandEnter(e))) {
+  if (e.key === 'Enter' && top.onDefault && ((isPlainEnter(e) && !top.commandEnterOnly) || isCommandEnter(e))) {
     const t = e.target as HTMLElement | null;
     // A focused button acts on ↩ itself; a multi-line field takes plain ↩ as a new line.
     if (t && t.tagName === 'BUTTON' && !isCommandEnter(e)) return;

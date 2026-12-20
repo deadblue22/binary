@@ -21,6 +21,8 @@ export interface SheetProps {
   onCancel: () => void;
   /** ↩ / ⌘↩: the default button's action. */
   onDefault?: () => void;
+  /** Only ⌘↩ runs `onDefault`, not plain ↩. */
+  commandEnterOnly?: boolean;
   title?: ComponentChildren;
   /** px (default 420). */
   width?: number;
@@ -34,7 +36,7 @@ export function Sheet(p: SheetProps) {
   return createPortal(<SheetBody {...p} />, document.body);
 }
 
-function SheetBody({ onCancel, onDefault, title, width = 420, children, class: c, dismissOnBackdrop }: SheetProps) {
+function SheetBody({ onCancel, onDefault, commandEnterOnly, title, width = 420, children, class: c, dismissOnBackdrop }: SheetProps) {
   const ref = useRef<HTMLDivElement>(null);
   const handlers = useRef({ onCancel, onDefault });
   handlers.current = { onCancel, onDefault };
@@ -45,6 +47,7 @@ function SheetBody({ onCancel, onDefault, title, width = 420, children, class: c
       trap: true,
       onEscape: () => handlers.current.onCancel(),
       onDefault: () => handlers.current.onDefault?.(),
+      commandEnterOnly,
     });
     focusFirst(el);
     return pop;
