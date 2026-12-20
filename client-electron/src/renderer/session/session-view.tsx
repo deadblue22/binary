@@ -23,6 +23,10 @@ import { SessionHeader } from './header.tsx';
 import { BottomBar, bottomKind } from './bars.tsx';
 import { NewSessionView } from '../new-session/new-session.tsx';
 import { SidebarProjectEditor } from '../new-session/sidebar-provider.tsx';
+import { SubagentController } from '../inspector/subagent-controller.ts';
+import { shownSubagent, SubagentFooter, SubagentHeader, SubagentNotice } from '../inspector/subagent-view.tsx';
+import { installTranscriptHooks } from '../inspector/install.ts';
+import { openSession } from '../state/open-session.ts';
 
 /** The open session (tests and other views read it). */
 export let current: SessionController | null = null;
@@ -32,32 +36,55 @@ export let pane: TranscriptPane | null = null;
 export function SessionView() {
   const host = useRef<HTMLDivElement>(null);
   const [ctl, setCtl] = useState<SessionController | null>(null);
+  const [sub, setSub] = useState<SubagentController | null>(null);
 
   useEffect(() => {
     const p = new TranscriptPane(host.current!);
     pane = p;
     const tr0 = p.transcript;
     transcript = tr0;
-    // A new controller per selection.
+    installTranscriptHooks(tr0);
+    // A new controller per selection: a subagent's (read-only, polled) or a session's.
     let prev: SessionController | null = null;
+    let prevSub: SubagentController | null = null;
     const stop = effect(() => {
       const ref = selection.value;
       // Only the selection drives this effect, not what the controller reads.
       untracked(() => {
       prev?.close();
       prev = null;
+      prevSub?.close();
+      prevSub = null;
       if (!ref) {
         p.setSource(null);
         tr0.clear();
         current = null;
+        openSession.value = null;
+        shownSubagent.value = null;
         setCtl(null);
+        setSub(null);
         return;
       }
       const home = servers.peek().find((s) => s.view.id === ref.server)?.info?.home;
+      if (ref.agent) {
+        const a = new SubagentController({ server: ref.server, session: ref.session, agent: ref.agent }, tr0, { home });
+        p.setSource(a.source);
+        prevSub = a;
+        current = null;
+        openSession.value = null;
+        shownSubagent.value = a;
+        setCtl(null);
+        setSub(a);
+        a.start();
+        return;
+      }
       const c = new SessionController(ref.server, ref.session, tr0, { home });
       p.setSource(c.source);
       prev = c;
       current = c;
+      openSession.value = c;
+      shownSubagent.value = null;
+      setSub(null);
       setCtl(c);
       void c.open();
       });
@@ -85,6 +112,7 @@ export function SessionView() {
       stop();
       stopJump();
       prev?.close();
+      prevSub?.close();
       p.destroy();
     };
   }, []);
@@ -94,14 +122,17 @@ export function SessionView() {
 
   return (
     <main class="detail" {...drop.handlers}>
-      {ctl ? <SessionHeader ctl={ctl} /> : <div class="toolbar drag" />}
-      <div class={'transcript-pane' + (ctl ? '' : ' invisible')} ref={host} />
+      {ctl ? <SessionHeader ctl={ctl} /> : sub ? <SubagentHeader ctl={sub} /> : <div class="toolbar drag" />}
+      <div class={'transcript-pane' + (ctl || sub ? '' : ' invisible')} ref={host} />
       {ctl && !ctl.loaded.value && <LoadingView />}
+      {sub && !sub.loaded.value && <LoadingView />}
       {ctl && <SavedCopyHint ctl={ctl} />}
-      {/* A new session being set up (a fresh screen for each draft). */}
-      {!ctl && draft.value && <NewSessionView key={draft.value.serial} draft={draft.value} />}
-      {!ctl && !draft.value && <EmptyDetail />}
+      {/* What the column shows, first match: a new session being set up (a fresh screen for each draft), a subagent, a session, Welcome, nothing selected. */}
+      {!ctl && !sub && draft.value && <NewSessionView key={draft.value.serial} draft={draft.value} />}
+      {!ctl && !sub && !draft.value && <EmptyDetail />}
       <SidebarProjectEditor />
+      {sub && <SubagentNotice ctl={sub} />}
+      {sub && <SubagentFooter ctl={sub} />}
       {ctl && <Notice ctl={ctl} />}
       {ctl && <PermissionCards ctl={ctl} />}
       {ctl && attachments && <BottomBar ctl={ctl} attachments={attachments} />}

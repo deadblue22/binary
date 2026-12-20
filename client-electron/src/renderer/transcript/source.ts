@@ -104,6 +104,11 @@ export class EntriesSource implements TranscriptSource {
     postToWorker({ type: 'entries', view: this.view, json: entriesJson });
   }
 
+  /** Every row anew (a subagent's conversation read again). */
+  replace(entriesJson: string): void {
+    postToWorker({ type: 'snapshot', view: this.view, json: entriesJson, hasMore: false });
+  }
+
   async loadOlder(): Promise<void> {}
 
   find(query: string, options: FindOptions): Promise<string[]> {

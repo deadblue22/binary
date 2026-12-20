@@ -32,7 +32,7 @@ function copyStatic() {
   copyFileSync(join(root, 'src/renderer/index.html'), join(out, 'renderer/index.html'));
   // One stylesheet: the theme (generated from src/renderer/theme), the UI kit, then the views.
   const css = [themeCss()]
-    .concat(['app.css', 'kit.css', 'status.css', 'sidebar.css', 'transcript.css', 'composer.css', 'settings.css', 'new-session.css']
+    .concat(['app.css', 'kit.css', 'status.css', 'sidebar.css', 'transcript.css', 'composer.css', 'settings.css', 'new-session.css', 'inspector.css']
       .map((f) => `/* ${f} */\n` + readFileSync(join(root, 'src/renderer/styles', f), 'utf8')))
     .join('\n');
   writeFileSync(join(out, 'renderer/app.css'), css);

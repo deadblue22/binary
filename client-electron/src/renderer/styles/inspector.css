@@ -1,0 +1,133 @@
+/* The inspector column, the subagent view's footer, the task output sheet and plan usage
+   (renderer/inspector/; Views/SessionInspector.swift, SubagentDetailView.swift, TaskOutputView.swift, UsageViews.swift). */
+
+/* ---- the column: sidebar | divider | detail | divider | inspector ---- */
+.app:has(> .inspector) { grid-template-columns: var(--sidebar-w, 300px) 1px minmax(420px, 1fr) 1px auto; }
+.app.no-sidebar:has(> .inspector) { grid-template-columns: 0 0 minmax(420px, 1fr) 1px auto; }
+.app.no-sidebar > .inspector-divider { visibility: visible; overflow: visible; }
+.inspector { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--background); }
+.inspector-bar { flex: none; height: 52px; box-sizing: border-box; border-bottom: 1px solid var(--border); }
+.inspector-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 12px; display: flex; flex-direction: column; gap: 12px; contain: content; scrollbar-width: thin; }
+.inspector-gone { font-size: var(--callout); color: var(--text-muted); }
+
+/* ---- cards ---- */
+.icard { padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--card-corner); flex: none; }
+.icard-head { display: flex; align-items: center; gap: 6px; width: 100%; padding: 0; border: 0; background: none; text-align: left; cursor: default; }
+.icard-title { font-size: var(--callout); font-weight: 600; color: var(--heading); }
+.icard-count { font-size: var(--caption); font-variant-numeric: tabular-nums; color: var(--text-muted); padding: 0 5px; border-radius: 999px; background: var(--surface-alt); }
+.icard-chev { color: var(--text-faint); font-size: 9px; }
+.icard-spacer, .irow-spacer, .uf-spacer { flex: 1 1 auto; min-width: 0; }
+.icard-trailing { font-size: var(--caption); font-variant-numeric: tabular-nums; color: var(--text-faint); white-space: nowrap; }
+.icard-body { padding-top: 11px; display: flex; flex-direction: column; gap: 9px; align-items: stretch; }
+.icard-body > .k-btn { align-self: flex-start; }
+
+/* ---- rows ---- */
+.irow { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.irow-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.irow-icon { flex: none; width: 16px; display: inline-flex; justify-content: center; font-size: var(--caption); color: var(--text-faint); align-self: center; }
+.irow-label { flex: none; font-size: var(--callout); color: var(--text-muted); white-space: nowrap; }
+/* The value is cut at its start to fit (Text.truncationMode(.head)); the whole value is the tooltip. */
+.irow-value { flex: 1 1 auto; min-width: 0; text-align: right; font-size: var(--callout); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; user-select: text; }
+.irow-value > bdi { direction: ltr; unicode-bidi: isolate; }
+.irow-value.mono, .irow-field.mono { font-family: var(--font-mono); font-size: calc(var(--callout) - 1px); }
+.irow-trailing { flex: none; display: inline-flex; align-items: center; gap: 8px; align-self: center; }
+/* A long value on its own line: selectable, scrolls sideways without bars, starts at its end (SelectablePath). */
+.irow-field { font-size: var(--callout); color: var(--text); white-space: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; user-select: text; cursor: text; }
+.irow-field::-webkit-scrollbar { display: none; }
+.ipill { display: flex; align-items: center; gap: 8px; }
+.ipid { font-family: var(--font-mono); font-size: var(--small); color: var(--text-faint); }
+.ioffline { color: var(--warning); display: inline-flex; }
+.ierror { font-size: var(--caption); color: var(--danger); user-select: text; overflow-wrap: anywhere; }
+.inote { font-size: var(--caption); color: var(--text-muted); }
+.ifaint { font-size: var(--caption); color: var(--text-faint); }
+.isubtitle { font-size: var(--callout); color: var(--text); user-select: text; overflow-wrap: anywhere; }
+.iprompt { font-size: var(--caption); color: var(--text-muted); user-select: text; white-space: pre-wrap; overflow-wrap: anywhere; }
+.iback { max-width: 100%; }
+.iback > span:not(.icon-box) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Toggles and the group menu (Organize). */
+.itoggle, .igroup { display: flex; align-items: center; gap: 8px; font-size: var(--callout); }
+.itoggle { justify-content: space-between; }
+.itoggle-label { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); }
+.itoggle .k-switch { transform: scale(0.8); transform-origin: right center; }
+.igroup-btn { color: var(--text-faint); max-width: 60%; }
+.igroup-btn.tagged { color: var(--tag); }
+
+/* Subtasks: child sessions and subagents. */
+.itask { display: flex; align-items: center; gap: 8px; margin: 0 -6px; padding: 4px 6px; border: 0; border-radius: var(--row-corner); background: transparent; text-align: left; cursor: default; min-width: 0; }
+.itask:hover { background: var(--hover); }
+.itask.sel { background: var(--selection); color: var(--selection-text); }
+.itask-dot { flex: none; width: 18px; display: inline-flex; justify-content: center; }
+.itask-title { flex: 1 1 auto; min-width: 0; font-size: var(--callout); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.itask.sel .itask-title { color: var(--selection-text); }
+.itask-detail { flex: none; margin-left: 4px; font-size: var(--caption); color: var(--text-faint); white-space: nowrap; }
+.itask.sel .itask-detail { color: color-mix(in srgb, var(--selection-text) 75%, transparent); }
+.ishow-all { padding: 2px 0; border: 0; background: none; text-align: left; font-size: var(--caption); font-weight: 500; color: var(--text-muted); cursor: default; }
+
+/* Background tasks (Process). */
+.ibg { display: flex; align-items: flex-start; gap: 8px; padding: 3px 0; }
+.ibg-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.ibg-title { font-size: var(--callout); color: var(--text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.ibg.ambient .ibg-title { color: var(--text-muted); }
+.ibg-detail { font-size: var(--small); color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ibg-stop { opacity: 0.35; }
+.ibg:hover .ibg-stop, .ibg-stop.stopping { opacity: 1; }
+
+/* Actions. */
+.iaction { display: flex; align-items: center; gap: 6px; margin: 0 -6px; padding: 4px 6px; border: 0; border-radius: var(--row-corner); background: transparent; text-align: left; font-size: var(--callout); color: var(--text); cursor: default; }
+.iaction:not(:disabled):hover { background: var(--hover); }
+.iaction.danger { color: var(--danger); }
+.iaction:disabled { opacity: 0.4; }
+
+/* Context and usage bars. */
+.icontext { gap: 5px; }
+.icontext-pct { font-size: var(--callout); font-variant-numeric: tabular-nums; color: var(--text); }
+.icontext-pct.warn { color: var(--warning); }
+.icontext > .ubar { margin-left: 24px; }
+.icontext-tokens { font-size: var(--small); font-variant-numeric: tabular-nums; color: var(--text-faint); text-align: right; }
+.ubar { flex: 1 1 auto; display: block; position: relative; height: 5px; min-width: 20px; border-radius: 999px; background: var(--border); overflow: hidden; }
+.ubar-fill { position: absolute; inset: 0 auto 0 0; border-radius: 999px; background: var(--focus); }
+.ubar.warn .ubar-fill { background: var(--warning); }
+
+/* ---- plan usage: window rows, the sidebar footer, the popover ---- */
+.pw { display: flex; flex-direction: column; gap: 3px; }
+.pw-line { display: flex; align-items: center; gap: 8px; }
+.pw-agent { flex: none; width: 14px; display: inline-flex; justify-content: center; }
+.pw-label { flex: none; width: 48px; font-size: var(--caption); color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Room for "100%" at any size, so the bars line up. */
+.pw-pct { flex: none; min-width: 4ch; text-align: right; font-size: var(--caption); font-variant-numeric: tabular-nums; color: var(--text); white-space: nowrap; }
+.pw-pct.warn { color: var(--warning); }
+.pw-reset { padding-left: 56px; font-size: var(--small); color: var(--text-faint); }
+.pw.with-agent .pw-reset { padding-left: 78px; }
+.usage-footer { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 9px 12px; background: var(--sidebar); border-top: 1px solid var(--border); }
+.uf-head { display: flex; align-items: center; gap: 4px; }
+.uf-server { font-size: var(--caption); font-weight: 600; color: var(--text-muted); padding-left: 0; }
+.uf-server.single .k-menu-chevron { display: none; }
+.uf-head .k-icon-btn { color: var(--text-faint); }
+.usage-footer.empty { padding: 0; gap: 0; }
+.uf-empty { display: flex; align-items: center; gap: 6px; width: 100%; padding: 9px 12px; border-radius: 0; font-size: var(--caption); font-weight: 500; color: var(--text-muted); text-align: left; }
+.usage-detail { padding: 16px; display: flex; flex-direction: column; gap: 14px; box-sizing: border-box; }
+.ud-server { display: flex; flex-direction: column; gap: 7px; }
+.ud-head { display: flex; align-items: center; gap: 6px; }
+.ud-name { font-size: var(--callout); font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ud-at { font-size: var(--small); color: var(--text-faint); white-space: nowrap; }
+.ud-agent { display: flex; flex-direction: column; gap: 7px; }
+.ud-agent-head { display: flex; align-items: center; gap: 5px; padding-top: 2px; font-size: var(--caption); font-weight: 500; color: var(--text-muted); }
+.ud-plan { color: var(--text-faint); }
+.ud-empty { font-size: var(--caption); color: var(--text-faint); }
+
+/* ---- the subagent view's footer ---- */
+.subagent-footer { flex: none; background: color-mix(in srgb, var(--surface-alt) 60%, transparent); border-top: 1px solid var(--border); }
+.subagent-footer-in { box-sizing: border-box; max-width: var(--reading-width); margin: 0 auto; padding: 12px 28px; display: flex; align-items: center; gap: 8px; font-size: var(--caption); color: var(--text-muted); }
+.subagent-footer-text { flex: 1 1 auto; min-width: 0; margin-right: 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* ---- task output sheet (minimum 600 × 360) ---- */
+.k-sheet.task-output { min-width: min(600px, calc(100vw - 40px)); max-width: calc(100vw - 40px); padding: 16px; gap: 12px; display: flex; flex-direction: column; }
+.to-head { display: flex; align-items: center; gap: 8px; }
+.to-title { flex: 1 1 auto; display: inline-flex; align-items: center; gap: 6px; font-size: var(--headline); font-weight: 600; color: var(--heading); }
+.to-sub { font-size: var(--callout); color: var(--text-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.to-note { font-size: var(--caption); color: var(--text-muted); }
+.to-error { font-size: var(--caption); color: var(--danger); }
+.to-body { min-height: 360px; max-height: calc(100vh - 220px); overflow: auto; background: var(--code); border-radius: var(--control-corner); }
+.to-text { margin: 0; padding: 12px; font: var(--callout)/1.4 var(--font-mono); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.to-wait { padding: 12px; }

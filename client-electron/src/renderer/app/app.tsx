@@ -10,6 +10,7 @@ import { tr } from '../../shared/i18n.ts';
 import { Sidebar } from '../sidebar/sidebar.tsx';
 import * as sidebar from '../sidebar/sidebar.tsx';
 import { SessionView } from '../session/session-view.tsx';
+import { InspectorColumn } from '../inspector/inspector.tsx';
 import { registerAction, withShortcut } from '../state/actions.ts';
 import { appearance, setAppearance } from '../state/appearance.ts';
 import { draft, newSession, selection } from '../state/navigation.ts';
@@ -78,6 +79,7 @@ export function App() {
       <Sidebar />
       <div class="divider" onPointerDown={drag} />
       <SessionView />
+      <InspectorColumn />
     </div>
   );
 }

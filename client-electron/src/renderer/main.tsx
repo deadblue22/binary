@@ -28,6 +28,8 @@ import { followShell } from './app/shell.ts';
 import { startProjects } from './new-session/store.ts';
 import { installSidebarProjects } from './new-session/sidebar-provider.tsx';
 import { currentNewSession } from './new-session/new-session.tsx';
+import { installInspector } from './inspector/install.ts';
+import { inspectorDebug } from './inspector/debug.ts';
 
 function Root({ settings }: { settings: boolean }) {
   // Reading lang here re-renders (and the key rebuilds) everything on a language switch.
@@ -48,13 +50,15 @@ async function main() {
   // Projects (and, in the main window, their sync through the servers' layouts) before the port brings the layouts.
   void startProjects({ sync: !settings });
   if (!settings) installSidebarProjects();
+  // The usage footer, plan usage from the servers, and the inspector's stores.
+  if (!settings) installInspector();
   net.listen(window);
   render(<Root settings={settings} />, document.getElementById('root')!);
   // The main window starts on the last selection and follows notification clicks.
   if (!settings) void followShell();
   // For end-to-end tests and debugging from the devtools console (no secrets here).
   Object.assign(window, {
-    __binary: { list, servers, selection, select, runAction, registerAction, dispatched, kit: { prompt }, session: () => sessionView.current, transcript: () => sessionView.transcript, pane: () => sessionView.pane, listView: () => sidebar.listView, sidebar: { ...sidebarCtl, menuFor, organizer: list.org, jump }, newSession: () => currentNewSession, startNewSession: newSession },
+    __binary: { list, servers, selection, select, runAction, registerAction, dispatched, kit: { prompt }, session: () => sessionView.current, transcript: () => sessionView.transcript, pane: () => sessionView.pane, listView: () => sidebar.listView, sidebar: { ...sidebarCtl, menuFor, organizer: list.org, jump }, newSession: () => currentNewSession, startNewSession: newSession, inspector: inspectorDebug },
   });
 }
 
