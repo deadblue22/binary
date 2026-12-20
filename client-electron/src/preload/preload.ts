@@ -67,6 +67,7 @@ const bridge: Bridge = {
   openPreview: (server, session, path, cwd) => ipcRenderer.invoke('preview:open', server, session, path, cwd),
   closePreview: (grant) => ipcRenderer.invoke('preview:close', grant),
   previewExternal: (grant, how) => ipcRenderer.invoke('preview:external', grant, how),
+  githubIssue: (repository, number, pull) => ipcRenderer.invoke('github:issue', repository, number, pull),
 };
 
 contextBridge.exposeInMainWorld('binary', bridge);

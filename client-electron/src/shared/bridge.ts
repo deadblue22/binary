@@ -4,6 +4,7 @@
 import type { Appearance } from './appearance.ts';
 import type { MenuItemSpec, MessageBoxResult, MessageBoxSpec } from './menu.ts';
 import type { ShortcutOverrides } from './shortcuts.ts';
+import type { GitHubIssueDetails } from './github-issue.ts';
 
 /** How an action run reached the page: its own key press, another window's (forward), the menu's accelerator (key), or a menu click. */
 export type ActionSource = 'page' | 'forward' | 'key' | 'menu';
@@ -135,6 +136,8 @@ export interface Bridge {
   closePreview(grant: string): Promise<void>;
   /** Local servers only: the previewed file in its default app, or shown in the Finder. */
   previewExternal(grant: string, how: 'open' | 'reveal'): Promise<void>;
+  /** An issue or pull request from api.github.com with the Mac's `gh` login (src/main/github.ts); null when unavailable. */
+  githubIssue(repository: string, number: string, pull: boolean): Promise<GitHubIssueDetails | null>;
 }
 
 export type PreviewOpen =

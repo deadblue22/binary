@@ -19,6 +19,7 @@ import { installUiIpc } from './ui.ts';
 import { configureSettings, openSettings, settingsWindow, type SettingsTab } from './settings-window.ts';
 import type { MainToNet, NetToMain, NetToRenderer } from '../shared/protocol.ts';
 import { installComposerIpc } from './composer.ts';
+import { installGitHubIpc } from './github.ts';
 import { acceptLanguage, tr } from '../shared/i18n.ts';
 import { ShortcutStore } from './shortcuts.ts';
 import { AppMenu } from './menu.ts';
@@ -376,6 +377,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('shell:initial-selection', () => lastSelection);
   installUiIpc(files);
   installComposerIpc();
+  installGitHubIpc(ipcMain);
   configureSettings({ dist: DIST, connect: connectRenderer, background, webPreferences: hookPrefs });
   ipcMain.handle('settings:open', (_e, tab?: SettingsTab, addServer?: boolean) => {
     openSettings(tab, { addServer });
