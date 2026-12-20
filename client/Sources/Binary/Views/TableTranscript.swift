@@ -221,6 +221,7 @@ struct TableTranscript: NSViewRepresentable {
             if DebugHooks.scrollTop { model.atBottom = false }
             table.dataSource = self
             table.delegate = self
+            (table as? TranscriptTableView)?.onWindow = { [weak self] in self?.settleRows() }
             guard let clip = table.enclosingScrollView?.contentView else { return }
             clip.postsBoundsChangedNotifications = true
             clip.postsFrameChangedNotifications = true
@@ -518,7 +519,10 @@ struct TableTranscript: NSViewRepresentable {
         /// Gives the rows in view and near it their heights before the table
         /// shows them, keeping the rows on screen in place.
         private func settleRows() {
-            guard !settling, let table, let clip = table.enclosingScrollView?.contentView, !rows.isEmpty else { return }
+            // Not before the table is in the window at its width: rows measured
+            // at another width are measured again.
+            guard !settling, let table, table.window != nil, let clip = table.enclosingScrollView?.contentView,
+                  clip.bounds.width > 0, !rows.isEmpty else { return }
             settling = true
             defer { settling = false }
             // Rows that shrink bring more rows into the area: measure until none change.
@@ -554,7 +558,7 @@ struct TableTranscript: NSViewRepresentable {
             guard let table, let clip = table.enclosingScrollView?.contentView else { return }
             let onScreen = table.rows(in: clip.bounds)
             drawn = Set(rows[min(onScreen.location, rows.count)..<min(NSMaxRange(onScreen), rows.count)].map(\.row.id))
-            guard idleWork, !settling, !rows.isEmpty else { return }
+            guard idleWork, !settling, !rows.isEmpty, table.window != nil else { return }
             idleWork = false
             let start = CACurrentMediaTime()
             let view = clip.bounds
@@ -582,7 +586,10 @@ struct TableTranscript: NSViewRepresentable {
                 keepingPlace(changing: changed) { noteHeights(changed) }
                 settling = false
             }
-            if idleWork { CFRunLoopWakeUp(CFRunLoopGetMain()) }
+            // The rest in a later turn, leaving room for frames between.
+            if idleWork {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.008) { CFRunLoopWakeUp(CFRunLoopGetMain()) }
+            }
         }
 
         /// Measures the SwiftUI rows in `range` that have no height for what
@@ -698,6 +705,7 @@ struct TableTranscript: NSViewRepresentable {
         func tableViewColumnDidResize(_ notification: Notification) {
             guard let table, abs(table.bounds.width - width) > 0.5 else { return }
             width = table.bounds.width
+            guard table.window != nil else { return }
             // Rows in view and near it are measured at the new width now; the
             // others keep their height until they come near.
             // (Noting every row would make the table guess heights again, see askHeights.)
@@ -955,8 +963,16 @@ final class TranscriptScrollView: NSScrollView {
 }
 
 final class TranscriptTableView: NSTableView {
+    /// Rows are measured once the table is in a window at its width.
+    var onWindow: () -> Void = {}
+
     // Keys go to the composer; rows aren't selected.
     override var acceptsFirstResponder: Bool { false }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { onWindow() }
+    }
 }
 
 /// A cell that knows which row it shows.
