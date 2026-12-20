@@ -811,12 +811,21 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
         }
         guard now >= nextCoverCheck else { return }
         nextCoverCheck = now + 0.25
-        if let other = coveredBy() { problems.append("window was covered by \(other)") }
+        // Off the main thread: listing windows takes milliseconds that would count as the transcript's work.
+        let id = CGWindowID(window.windowNumber)
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let other = Self.coveredBy(id) else { return }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, self.problems.allSatisfy({ !$0.hasPrefix("window") }) else { return }
+                    self.problems.append("window was covered by \(other)")
+                }
+            }
+        }
     }
 
     /// Another app's window over part of ours.
-    private func coveredBy() -> String? {
-        let id = CGWindowID(window.windowNumber)
+    nonisolated private static func coveredBy(_ id: CGWindowID) -> String? {
         guard let mine = (CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [[String: Any]])?.first,
               let mineBounds = (mine[kCGWindowBounds as String] as? NSDictionary).flatMap({ CGRect(dictionaryRepresentation: $0 as CFDictionary) }),
               let above = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow], id) as? [[String: Any]] else { return nil }
