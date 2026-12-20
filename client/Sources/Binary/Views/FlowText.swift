@@ -126,9 +126,41 @@ enum MarkdownAttributed {
         NSAttributedString(string: "\n", attributes: [.paragraphStyle: p])
     }
 
+    private struct InlineKey: Hashable {
+        var text: String
+        var style: ThemeStyle
+        var size: CGFloat
+        var weight: CGFloat
+        var color: PlatformColor
+        var paragraph: NSParagraphStyle
+    }
+
+    private static let inlineLock = NSLock()
+    nonisolated(unsafe) private static var inlineCache: [InlineKey: NSAttributedString] = [:]
+
     /// Inline Markdown (bold, italic, code, links, strikethrough) as text attributes.
+    /// Remembered: a streaming message builds all of its paragraphs again for
+    /// each chunk, and parsing them was most of the work.
     static func inline(_ s: String, theme: Theme, size: CGFloat, color: PlatformColor, paragraph: NSParagraphStyle,
                        weight: PlatformFont.Weight = .regular) -> NSAttributedString {
+        guard s.utf8.count < 20_000 else { return makeInline(s, theme: theme, size: size, color: color, paragraph: paragraph, weight: weight) }
+        let key = InlineKey(text: s, style: theme.style, size: size, weight: weight.rawValue, color: color, paragraph: paragraph)
+        inlineLock.lock()
+        let cached = inlineCache[key]
+        inlineLock.unlock()
+        if let cached { return cached }
+        let made = makeInline(s, theme: theme, size: size, color: color, paragraph: paragraph, weight: weight)
+        inlineLock.lock()
+        if inlineCache.count > 4000 { inlineCache.removeAll(keepingCapacity: true) }
+        // Its own copy of the style: the caller's may change after.
+        inlineCache[InlineKey(text: s, style: theme.style, size: size, weight: weight.rawValue, color: color,
+                              paragraph: paragraph.copy() as! NSParagraphStyle)] = made
+        inlineLock.unlock()
+        return made
+    }
+
+    private static func makeInline(_ s: String, theme: Theme, size: CGFloat, color: PlatformColor, paragraph: NSParagraphStyle,
+                                   weight: PlatformFont.Weight) -> NSAttributedString {
         let parsed = MarkdownParser.inline(s)
         let out = NSMutableAttributedString()
         let base = theme.nsText(size, weight: weight)
