@@ -20,6 +20,8 @@ function swiftSymbols(): Set<string> {
   const ONE_WORD = ['archivebox', 'bell', 'calendar', 'checklist', 'checkmark', 'circle', 'clock', 'cpu', 'doc', 'ellipsis', 'eye', 'flowchart', 'folder', 'globe', 'hourglass', 'house', 'keyboard', 'lock', 'macwindow', 'magnifyingglass', 'minus', 'moon', 'network', 'number', 'paintpalette', 'pencil', 'person', 'photo', 'pin', 'plus', 'shippingbox', 'sparkle', 'square', 'star', 'tag', 'terminal', 'tray', 'waveform', 'xmark'];
   const out = new Set<string>();
   for (const f of swiftFiles(SRC)) {
+    // The benchmark harness draws no icons; its dotted strings are file names.
+    if (f.includes('/Bench/')) continue;
     const text = readFileSync(f, 'utf8');
     for (const m of text.matchAll(/"([a-z][a-z0-9]*(?:\.[a-z0-9]+)+)"/g)) {
       const n = m[1];
