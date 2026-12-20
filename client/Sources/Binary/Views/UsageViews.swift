@@ -157,13 +157,32 @@ struct UsageDetail: View {
         VStack(alignment: .leading, spacing: 14) {
             ForEach(store.orderedConnections) { c in
                 VStack(alignment: .leading, spacing: 7) {
-                    HStack {
-                        Text(c.displayName).font(theme.font(.callout).weight(.semibold)).foregroundStyle(theme.c.text)
+                    HStack(spacing: 6) {
+                        Text(c.displayName)
+                            .font(theme.font(.callout).weight(.semibold))
+                            .foregroundStyle(theme.c.text)
+                            .lineLimit(1)
                         Spacer()
-                        if let at = c.usage?.at, let d = ISO8601DateFormatter.withFraction.date(from: at) {
+                        if let at = c.usage?.at ?? c.usages.first?.usage.at,
+                           let d = ISO8601DateFormatter.withFraction.date(from: at) {
                             Text(tr("as of \(Format.relative(d))"))
                                 .font(theme.font(.small)).foregroundStyle(theme.c.textFaint)
+                                .lineLimit(1)
                         }
+                        Button {
+                            Task { await c.refreshUsage(force: true) }
+                        } label: {
+                            if c.refreshingUsage {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 11, weight: .medium))
+                            }
+                        }
+                        .buttonStyle(.icon(size: 22))
+                        .disabled(c.refreshingUsage)
+                        .help(c.refreshingUsage ? tr("Refreshing…") : tr("Refresh"))
+                        .accessibilityLabel(c.refreshingUsage ? tr("Refreshing…") : tr("Refresh"))
                     }
                     let list = c.usages
                     if !list.isEmpty {
@@ -187,12 +206,6 @@ struct UsageDetail: View {
                     }
                 }
             }
-            let refreshing = store.orderedConnections.contains { $0.refreshingUsage }
-            Button(refreshing ? tr("Refreshing…") : tr("Refresh")) {
-                for c in store.orderedConnections { Task { await c.refreshUsage(force: true) } }
-            }
-            .disabled(refreshing)
-            .buttonStyle(.themed(.secondary, compact: true))
         }
         .padding(16)
         .frame(width: 340)
