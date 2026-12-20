@@ -13,7 +13,6 @@ import { AgentIcon, Button, cx, FormRow, FormSection, Icon, IconButton, Picker, 
 import { agentName, agentOf, agentStatusLabel, canStart, effortLabel, levelsFor, modeLabel, modelLabel, scoped } from '../composer/format.ts';
 import { AGENTS, providerOf, selectAgent, startConfigOf, withStartConfig, type Project, type StartConfig } from './model.ts';
 import { agentHint, agentRow, anyChecking, logTail } from './agent-status.ts';
-import { withModel } from './start.ts';
 import { projects } from './store.ts';
 import { displayName } from './names.ts';
 
@@ -68,7 +67,11 @@ export function AgentDefaults({ info, project, onChange }: { info: ServerInfo | 
           onChange={(k) => apply(selectAgent(startConfigOf(project), k))} />
       </FormRow>
       <FormRow label={tr('Model')}>
-        <Picker value={config.model} label={tr('Model')} compact options={modelOptions} onChange={(v) => apply(withModel(startConfigOf(project), v, si))} />
+        <Picker value={config.model} label={tr('Model')} compact options={modelOptions} onChange={(model) => {
+          // As the Swift AgentDefaults: an effort the new model doesn't list goes back to Default (the Effort menu couldn't show it).
+          const c = startConfigOf(project);
+          apply({ ...c, model, effort: levelsFor(si, model).includes(c.effort) ? c.effort : '' });
+        }} />
       </FormRow>
       <FormRow label={tr('Effort')}>
         <Picker value={config.effort} label={tr('Effort')} compact options={[{ value: '', label: tr('Default') }, ...levels.map((l) => ({ value: l, label: effortLabel(l) }))]}
