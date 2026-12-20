@@ -4,6 +4,7 @@
 
 import { AgentRegistry, asAgent, backend, type Agent, type AgentInfo } from './agents.js';
 import { AgentSession, checkFiles } from './agent-session.js';
+import { AgentUpgrader } from './agent-upgrade.js';
 import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -27,7 +28,7 @@ import { lastMessageAt } from './activity.js';
 import { findTranscript, transcriptPath } from './history.js';
 import { readTaskOutput, runningTasks } from './bgtasks.js';
 import { resumeNote, saveInterrupted, takeInterrupted, type Interrupted } from './restart.js';
-import { activeAgents, withClaudeProbe, type ActiveAgent } from './claude.js';
+import { activeAgents, claudeVersion, withClaudeProbe, type ActiveAgent } from './claude.js';
 import { CommandProbe, toCommands, type Command } from './commands.js';
 
 /** An MCP server of a session, as clients get it. */
@@ -182,6 +183,10 @@ export interface ManagerOptions {
   claudeVersion: string;
   /** Passed to the SDK when the user configured their own claude. */
   claudePath?: string;
+  /** True when using the Claude binary bundled with the Agent SDK. */
+  claudeBundled?: boolean;
+  /** Override upgrade subprocess timeout (ms) for tests. */
+  upgradeTimeoutMs?: number;
   env: Record<string, string>;
   /** Claude desktop app session records, for parent links (undefined: off). */
   desktopDir?: string;
@@ -387,6 +392,8 @@ export class Manager implements SessionHost, SessionToolHost {
   private global = new Set<Subscriber>();
   private multi = new Set<Subscriber>();
   readonly registry: AgentRegistry;
+  readonly upgrader: AgentUpgrader;
+  claudeVersion: string;
   private refreshAgentsList = false;
   private dirty = new Set<string>();
   private timers: NodeJS.Timeout[] = [];
@@ -409,32 +416,106 @@ export class Manager implements SessionHost, SessionToolHost {
     readonly opts: ManagerOptions,
   ) {
     this.logFn = opts.log ?? ((m) => console.log(`${new Date().toISOString()} ${m}`));
+    this.claudeVersion = opts.claudeVersion;
     this.registry = new AgentRegistry(cfg, opts.env, () => {
       this.refreshAgentsList = true;
       this.broadcastGlobal(event('agents', { agents: this.agentInfo() }), true);
     }, id => this.markDirty(id));
+    this.upgrader = new AgentUpgrader(opts.env, {
+      resolveContext: (a) => ({
+        cfg: this.cfg,
+        claudeBin: this.opts.claudeBin,
+        claudePath: this.opts.claudePath,
+        claudeBundled: this.opts.claudeBundled,
+        status: a === 'claude' ? (this.registry.enabled('claude') ? 'ready' : 'disabled') : this.registry.info[a].status,
+      }),
+      currentVersion: (a) => (a === 'claude' ? this.claudeVersion : this.registry.info[a].version),
+      probeVersion: async (a, bin) => {
+        if (a === 'claude') {
+          const v = await claudeVersion(bin, this.opts.env);
+          if (v) this.claudeVersion = v;
+          return this.claudeVersion;
+        }
+        await this.registry.refresh(a, true);
+        return this.registry.info[a].version;
+      },
+      onChange: () => {
+        this.broadcastGlobal(event('agents', { agents: this.agentInfo() }), true);
+      },
+      log: (m) => this.log(m),
+      timeoutMs: opts.upgradeTimeoutMs,
+    });
+    this.registry.setUpgradeGuard((a) => this.upgrader.isUpgrading(a));
     this.desktop = new DesktopLinks(opts.desktopDir);
     this.tempDirs = opts.tempDirs ?? tempRoots();
     this.probe = new CommandProbe((cwd) => this.probeOptions(cwd), this.logFn);
   }
 
-  agentInfo() {
+  agentInfo(): AgentInfo[] {
     return [
-      { id: 'claude', status: this.registry.enabled('claude') ? 'ready' : 'disabled', version: this.opts.claudeVersion,
-        models: this.models(), effortLevels: EFFORT_LEVELS, permissionModes: this.permissionModes(), canFork: true },
-      this.registry.info.codex, this.registry.info.agy,
+      {
+        id: 'claude',
+        status: this.registry.enabled('claude') ? 'ready' : 'disabled',
+        version: this.claudeVersion,
+        models: this.models() as AgentInfo['models'],
+        effortLevels: EFFORT_LEVELS,
+        permissionModes: this.permissionModes(),
+        canFork: true,
+        upgrade: this.upgrader.stateFor('claude', this.claudeVersion),
+      },
+      { ...this.registry.info.codex, upgrade: this.upgrader.stateFor('codex', this.registry.info.codex.version) },
+      { ...this.registry.info.agy, upgrade: this.upgrader.stateFor('agy', this.registry.info.agy.version) },
     ];
+  }
+
+  private agentSessions(a: Agent) {
+    return [...this.sessions.values()].filter(s => (backend(s.id) ?? 'claude') === a);
+  }
+
+  private busySessions(a: Agent) {
+    return this.agentSessions(a).filter(s => s.queued.length || s.busyTasks || s.pendingCount || ['running', 'starting', 'waiting'].includes(s.state));
   }
 
   async configureAgent(value: string, enabled: boolean) {
     const a = asAgent(value);
     if (typeof enabled !== 'boolean') throw new HttpError(400, T('unknownAgent'));
-    const sessions = [...this.sessions.values()].filter(s => (backend(s.id) ?? 'claude') === a);
-    if (!enabled && sessions.some(s => s.queued.length || s.busyTasks || s.pendingCount || ['running','starting','waiting'].includes(s.state))) {
+    if (this.upgrader.isUpgrading(a)) throw new HttpError(409, T('agentUpgrading', { agent: a }));
+    const sessions = this.agentSessions(a);
+    if (!enabled && this.busySessions(a).length) {
       throw new HttpError(409, T('agentBusy'));
     }
     this.registry.configure(a, enabled);
     if (!enabled) await Promise.all(sessions.map(s => s.stop()));
+    return this.agentInfo();
+  }
+
+  async checkAgentUpdate(value?: string, force = false): Promise<AgentInfo[]> {
+    if (value !== undefined) {
+      const a = asAgent(value);
+      await this.upgrader.checkUpdate(a, force);
+    } else {
+      const agents = (['claude', 'codex', 'agy'] as Agent[]).filter(a => this.registry.enabled(a));
+      await Promise.all(agents.map(a => this.upgrader.checkUpdate(a, force)));
+    }
+    return this.agentInfo();
+  }
+
+  async upgradeAgent(value: string): Promise<AgentInfo[]> {
+    const a = asAgent(value);
+    if (this.upgrader.isUpgrading(a)) throw new HttpError(409, T('upgradeInProgress'));
+    const resolved = this.upgrader.resolve(a);
+    if (!resolved.supported) throw new HttpError(400, resolved.reason ?? T('upgradeUnsupported'));
+    if (this.busySessions(a).length) throw new HttpError(409, T('agentBusy'));
+    const sessions = this.agentSessions(a);
+    await Promise.all(sessions.filter(s => s.live || s instanceof AgentSession).map(s => s.stop()));
+    if (a !== 'claude') this.registry.closeCatalog(a);
+    this.upgrader.startUpgrade(a);
+    return this.agentInfo();
+  }
+
+  cancelAgentUpgrade(value: string): AgentInfo[] {
+    const a = asAgent(value);
+    this.upgrader.cancel(a);
     return this.agentInfo();
   }
 
@@ -1069,6 +1150,7 @@ export class Manager implements SessionHost, SessionToolHost {
   async shutdown(graceMs = 0): Promise<void> {
     this.closing = true;
     for (const t of this.timers) clearInterval(t);
+    this.upgrader.shutdown();
     this.registry.close();
     this.lister.close();
     this.searcher.close();
@@ -1260,6 +1342,7 @@ export class Manager implements SessionHost, SessionToolHost {
   cannotRun(id: string, cwd = this.cwdFor(id) || this.sessions.get(id)?.cwd || ''): Text | undefined {
     const agent = backend(id) ?? 'claude';
     if (!this.registry.enabled(agent)) return T('agentUnavailable', { agent });
+    if (this.upgrader.isUpgrading(agent)) return T('agentUpgrading', { agent });
     const host = this.desktop.sshHostOf(id);
     if (host) return T('sshSession', { host });
     if (!cwd) return T('cwdUnknown');
@@ -1495,6 +1578,7 @@ export class Manager implements SessionHost, SessionToolHost {
     let cwd = realpathSync(given);
     const a = asAgent(req.agent);
     if (!this.registry.enabled(a)) throw new HttpError(409, T('agentUnavailable', { agent: a }));
+    if (this.upgrader.isUpgrading(a)) throw new HttpError(409, T('agentUpgrading', { agent: a }));
     if (a !== 'claude') await this.registry.ready(a);
     this.validate(req.effort, req.permissionMode, a, undefined, req.model);
     if (req.parentId && (backend(req.parentId) ?? 'claude') !== a) throw new HttpError(400, T('unknownAgent'));

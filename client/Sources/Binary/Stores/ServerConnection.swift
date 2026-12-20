@@ -35,6 +35,19 @@ final class ServerConnection: Identifiable {
         }
         info?.agents = result.agents
     }
+
+    func checkUpdates(_ agent: AgentKind? = nil) async throws {
+        let api = try requireAPI()
+        let path = agent.map { "/agents/\($0.rawValue)/check-update" } ?? "/agents/check-updates"
+        let result: AgentList = try await api.post(path)
+        info?.agents = result.agents
+    }
+
+    func upgrade(_ agent: AgentKind) async throws {
+        let api = try requireAPI()
+        let result: AgentList = try await api.post("/agents/\(agent.rawValue)/upgrade")
+        info?.agents = result.agents
+    }
     /// The account's plan usage on this server (5-hour and weekly windows).
     private(set) var usage: PlanUsage?
     /// Other agents' plan usage on this server (Codex), by agent id.

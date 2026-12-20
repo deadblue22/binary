@@ -37,6 +37,21 @@ struct AgentOptions: Codable, Hashable, Sendable {
     var permissionModes: [String]?
 }
 
+struct AgentUpgradeInfo: Decodable, Equatable, Sendable {
+    var supported: Bool
+    var reason: String?
+    var status: String
+    var latestVersion: String?
+    var updateAvailable: Bool?
+    var checkedAt: String?
+    var startedAt: String?
+    var finishedAt: String?
+    var fromVersion: String?
+    var toVersion: String?
+    var output: String?
+    var error: String?
+}
+
 struct AgentInfo: Decodable, Identifiable, Sendable {
     var id: String
     var status: String
@@ -45,6 +60,7 @@ struct AgentInfo: Decodable, Identifiable, Sendable {
     var effortLevels: [String]
     var permissionModes: [String]
     var canFork: Bool
+    var upgrade: AgentUpgradeInfo?
 
     var label: String {
         switch status {

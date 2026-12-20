@@ -2,10 +2,28 @@
 // Test peer for both stdio protocols. No account, network or model required.
 import { createInterface } from 'node:readline';
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const cwd = process.env.CLAUDE_CONFIG_DIR;
+const versionFile = cwd ? join(cwd, 'fake-agent-version.txt') : '';
+const readVersion = (fallback) => (versionFile && existsSync(versionFile) ? readFileSync(versionFile, 'utf8').trim() || fallback : fallback);
+
+if (process.argv[2] === 'update') {
+  const delayFile = cwd ? join(cwd, 'fake-upgrade-delay') : '';
+  const delay = delayFile && existsSync(delayFile) ? Number(readFileSync(delayFile, 'utf8').trim()) || 300 : 0;
+  process.stdout.write('\x1b[32mUpdating CLI...\x1b[0m\n');
+  if (delay > 0) await new Promise(r => setTimeout(r, delay));
+  if (cwd && existsSync(join(cwd, 'fake-upgrade-fail'))) {
+    process.stderr.write('Error: manual upgrade required\n');
+    process.exit(1);
+  }
+  const nextFile = cwd ? join(cwd, 'fake-upgrade-next-version') : '';
+  const next = nextFile && existsSync(nextFile) ? readFileSync(nextFile, 'utf8').trim() || '1.6.0' : '1.6.0';
+  if (versionFile) writeFileSync(versionFile, next);
+  process.stdout.write(`Updated to ${next}\n`);
+  process.exit(0);
+}
 if (process.argv[2] === 'models') {
   console.log('gemini-high\tGemini (High)\ngemini-low\tGemini (Low)');
   process.exit(0);
@@ -42,8 +60,8 @@ for await (const line of createInterface({ input: process.stdin })) {
   }
   switch (method) {
     case 'initialize':
-      reply(id, acp ? { agentInfo: { version: '1.5.30' }, agentCapabilities: { loadSession: true, sessionCapabilities: { list: {}, fork: {}, resume: {} } } }
-        : { userAgent: 'test/0.169.0' });
+      reply(id, acp ? { agentInfo: { version: readVersion('1.5.30') }, agentCapabilities: { loadSession: true, sessionCapabilities: { list: {}, fork: {}, resume: {} } } }
+        : { userAgent: `test/${readVersion('0.169.0')}` });
       break;
     case 'initialized': break;
     case 'account/read': reply(id, { requiresOpenaiAuth: existsSync(join(cwd, 'signed-out')) }); break;

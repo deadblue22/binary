@@ -642,5 +642,13 @@
  "Stop {0} Processes": "结束 {0} 个进程",
  "Show Status on Agent Icons": "在助手图标上显示状态",
  "Plan usage": "套餐用量",
- "Plan usage of this server's agent accounts": "这台服务器上各助手账号的套餐用量"
+ "Plan usage of this server's agent accounts": "这台服务器上各助手账号的套餐用量",
+ "Agents": "助手",
+ "Check for updates": "检查更新",
+ "Update": "更新",
+ "Update available": "有可用更新",
+ "Already up to date": "已是最新版本",
+ "Updated to {0}": "已更新至 {0}",
+ "Show log": "显示日志",
+ "Hide log": "隐藏日志"
 }

@@ -208,9 +208,15 @@ struct AgentSettings: View {
     @State private var projectID: UUID?
     @State private var notice: String?
     @State private var working = false
+    @State private var checkingUpdates = false
+    @State private var expandedLogs: Set<AgentKind> = []
 
     private var conn: ServerConnection? {
         (selection ?? initial).flatMap { store.connection($0) } ?? store.orderedConnections.first
+    }
+
+    private func anyChecking(_ conn: ServerConnection) -> Bool {
+        checkingUpdates || (conn.info?.agents?.contains { $0.upgrade?.status == "checking" } ?? false)
     }
 
     var body: some View {
@@ -224,6 +230,19 @@ struct AgentSettings: View {
                         ForEach(AgentKind.allCases) { kind in
                             if let agent = conn.info?.agent(kind) {
                                 row(conn, agent, kind)
+                            }
+                        }
+                    } header: {
+                        HStack {
+                            Text(tr("Agents"))
+                            Spacer()
+                            if anyChecking(conn) {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Button(tr("Check for updates")) { checkUpdates(conn) }
+                                    .buttonStyle(.borderless)
+                                    .font(.caption)
+                                    .disabled(working)
                             }
                         }
                     } footer: {
@@ -253,26 +272,89 @@ struct AgentSettings: View {
     }
 
     private func row(_ conn: ServerConnection, _ agent: AgentInfo, _ kind: AgentKind) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let u = agent.upgrade
+        let upgrading = u?.status == "upgrading"
+        let logText = u?.output?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let showLogControl = (upgrading || u?.status == "error") && !logText.isEmpty
+        let logExpanded = expandedLogs.contains(kind)
+        return VStack(alignment: .leading, spacing: 6) {
             HStack {
                 AgentIcon(kind: kind, size: 23)
-                VStack(alignment: .leading) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(kind.name)
-                    Text([agent.version, agent.label].compactMap { $0 }.joined(separator: " · "))
-                        .font(.caption).foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        Text([agent.version, agent.label].compactMap { $0 }.joined(separator: " · "))
+                            .font(.caption).foregroundStyle(.secondary)
+                        if u?.updateAvailable == true {
+                            Text(u?.latestVersion.map { "→ \($0)" } ?? tr("Update available"))
+                                .font(.caption2.weight(.medium))
+                                .padding(.horizontal, 6).padding(.vertical, 1)
+                                .background(Color.accentColor.opacity(0.15), in: Capsule())
+                                .foregroundStyle(Color.accentColor)
+                        }
+                    }
                 }
                 Spacer()
-                if kind != .claude && agent.status != "disabled" {
+                if upgrading {
+                    HStack(spacing: 5) {
+                        ProgressView().controlSize(.small)
+                        Text(tr("Updating…")).font(.caption).foregroundStyle(.secondary)
+                    }
+                } else if u?.supported == true && agent.status != "disabled" && agent.status != "missing" {
+                    if u?.updateAvailable == true {
+                        Button(tr("Update")) { startUpgrade(conn, kind) }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                    } else {
+                        Button(tr("Update")) { startUpgrade(conn, kind) }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                    }
+                }
+                if kind != .claude && agent.status != "disabled" && !upgrading {
                     Button { configure(conn, kind, nil) } label: { Image(systemName: "arrow.clockwise") }
                         .buttonStyle(.borderless).accessibilityLabel(tr("Refresh"))
                 }
                 Toggle(kind.name, isOn: Binding(get: { agent.status != "disabled" }, set: { configure(conn, kind, $0) }))
                     .labelsHidden().toggleStyle(.switch)
+                    .disabled(working || upgrading)
             }
             if agent.status == "login" || agent.status == "missing" {
                 let command = agent.status == "missing" ? kind.rawValue : (kind == .agy ? "agy login --no-browser" : "codex login")
                 Text(agent.status == "missing" ? tr("Install \(command) on this server and refresh.") : tr("Run \(command) on this server and refresh."))
                     .font(.caption).textSelection(.enabled)
+            }
+            if u?.supported == false, let reason = u?.reason, !reason.isEmpty {
+                Text(reason).font(.caption).foregroundStyle(.secondary)
+            }
+            if u?.status == "done" {
+                let text = (u?.toVersion).flatMap { to in
+                    (!to.isEmpty && to != u?.fromVersion) ? tr("Updated to \(to)") : nil
+                } ?? tr("Already up to date")
+                Text(text).font(.caption).foregroundStyle(.green)
+            }
+            if u?.status == "error", let err = u?.error, !err.isEmpty {
+                Text(err).font(.caption).foregroundStyle(.red)
+            }
+            if showLogControl {
+                VStack(alignment: .leading, spacing: 4) {
+                    Button(logExpanded ? tr("Hide log") : tr("Show log")) {
+                        if logExpanded { expandedLogs.remove(kind) } else { expandedLogs.insert(kind) }
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    if logExpanded {
+                        let tail = logText.split(separator: "\n", omittingEmptySubsequences: false).suffix(5).joined(separator: "\n")
+                        Text(tail)
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(6)
+                            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                    }
+                }
             }
         }.disabled(working)
     }
@@ -283,6 +365,25 @@ struct AgentSettings: View {
         Task {
             defer { working = false }
             do { try await conn.configure(kind, enabled: enabled) }
+            catch { notice = error.localizedDescription }
+        }
+    }
+
+    private func checkUpdates(_ conn: ServerConnection) {
+        notice = nil
+        checkingUpdates = true
+        Task {
+            defer { checkingUpdates = false }
+            do { try await conn.checkUpdates() }
+            catch { notice = error.localizedDescription }
+        }
+    }
+
+    private func startUpgrade(_ conn: ServerConnection, _ kind: AgentKind) {
+        notice = nil
+        expandedLogs.insert(kind)
+        Task {
+            do { try await conn.upgrade(kind) }
             catch { notice = error.localizedDescription }
         }
     }

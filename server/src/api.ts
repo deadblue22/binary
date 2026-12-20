@@ -129,6 +129,10 @@ export function createHandler(o: ApiOptions): (req: IncomingMessage, res: Server
     m.registry.start();
     return true;
   };
+  route('POST', '/api/v1/agents/check-updates', async ({ url }) => {
+    const force = url.searchParams.get('force') === '1';
+    return ok({ agents: await m.checkAgentUpdate(undefined, force) });
+  });
   route('PUT', '/api/v1/agents/{agent}', async ({ req, params }) => {
     const { enabled } = await readJSON<{ enabled: boolean }>(req);
     return ok({ agents: await m.configureAgent(params.agent, enabled) });
@@ -137,6 +141,22 @@ export function createHandler(o: ApiOptions): (req: IncomingMessage, res: Server
     const a = asAgent(params.agent);
     if (a !== 'claude') await m.registry.refresh(a, true);
     return ok({ agents: m.agentInfo() });
+  });
+  route('POST', '/api/v1/agents/{agent}/check-update', async ({ params, url }) => {
+    const a = asAgent(params.agent);
+    const force = url.searchParams.get('force') === '1';
+    const agents = await m.checkAgentUpdate(a, force);
+    return ok({ agents, agent: agents.find(x => x.id === a) });
+  });
+  route('POST', '/api/v1/agents/{agent}/upgrade', async ({ params }) => {
+    const a = asAgent(params.agent);
+    const agents = await m.upgradeAgent(a);
+    return ok({ agents, agent: agents.find(x => x.id === a) }, 202);
+  });
+  route('POST', '/api/v1/agents/{agent}/upgrade/cancel', ({ params }) => {
+    const a = asAgent(params.agent);
+    const agents = m.cancelAgentUpgrade(a);
+    return ok({ agents, agent: agents.find(x => x.id === a) });
   });
   route('GET', '/api/v1/info', ({ req }) =>
     ok({
@@ -148,7 +168,7 @@ export function createHandler(o: ApiOptions): (req: IncomingMessage, res: Server
       arch: NODE_ARCH[process.arch] ?? process.arch,
       version: o.version,
       claudePath: o.claudePath,
-      claudeVersion: o.claudeVersion,
+      claudeVersion: m.claudeVersion || o.claudeVersion,
       home: homedir(),
       models: m.models(),
       effortLevels: EFFORT_LEVELS,

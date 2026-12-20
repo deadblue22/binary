@@ -1,0 +1,384 @@
+// CLI upgrade management for Claude Code, Codex, and Antigravity CLI.
+
+import { spawn, type ChildProcess } from 'node:child_process';
+import type { Agent, AgentInfo } from './agents.js';
+import { bundledClaude, cleanEnv } from './claude.js';
+import type { Config } from './config.js';
+import { T, type Msg, type Text } from './i18n.js';
+
+export interface AgentUpgradeState {
+  supported: boolean;
+  reason?: Msg;
+  status: 'idle' | 'checking' | 'upgrading' | 'done' | 'error';
+  latestVersion?: string;
+  updateAvailable?: boolean;
+  checkedAt?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  fromVersion?: string;
+  toVersion?: string;
+  output?: string;
+  error?: Msg;
+}
+
+export interface UpgradeResolveContext {
+  cfg: Config;
+  claudeBin: string;
+  claudePath?: string;
+  claudeBundled?: boolean;
+  status?: AgentInfo['status'];
+}
+
+export interface ResolvedBinary {
+  bin: string;
+  supported: boolean;
+  reason?: Text;
+}
+
+export interface AgentUpgradeSpec {
+  resolveBin(ctx: UpgradeResolveContext): ResolvedBinary;
+  upgradeArgs: string[];
+  npmPackage?: string;
+}
+
+export const UPGRADE_SPECS: Record<Agent, AgentUpgradeSpec> = {
+  claude: {
+    resolveBin(ctx) {
+      const bundled = ctx.claudeBundled ?? (!ctx.cfg.data.claudePath && !ctx.claudePath && !!bundledClaude());
+      if (bundled) return { bin: ctx.claudeBin, supported: false, reason: T('upgradeBundledClaude') };
+      return { bin: ctx.cfg.data.claudePath || ctx.claudePath || ctx.claudeBin, supported: true };
+    },
+    upgradeArgs: ['update'],
+    npmPackage: '@anthropic-ai/claude-code',
+  },
+  codex: {
+    resolveBin(ctx) {
+      const bin = ctx.cfg.data.agentPaths?.codex || 'codex';
+      return { bin, supported: ctx.status !== 'missing' };
+    },
+    upgradeArgs: ['update'],
+    npmPackage: '@openai/codex',
+  },
+  agy: {
+    resolveBin(ctx) {
+      const bin = ctx.cfg.data.agentPaths?.agy || 'agy';
+      return { bin, supported: ctx.status !== 'missing' };
+    },
+    upgradeArgs: ['update'],
+  },
+};
+
+const OUTPUT_MAX_BYTES = 16 * 1024;
+const BROADCAST_THROTTLE_MS = 400;
+const CHECK_TTL_MS = 60 * 60_000;
+const DEFAULT_TIMEOUT_MS = 5 * 60_000;
+const KILL_GRACE_MS = 3_000;
+
+/** Strips ANSI escape codes and normalizes carriage returns for readable log tails. */
+export function stripAnsi(text: string): string {
+  return text
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n');
+}
+
+/** Appends text to a bounded UTF-8 tail buffer (at most maxBytes). */
+export function appendTail(current: string, chunk: string, maxBytes = OUTPUT_MAX_BYTES): string {
+  const combined = current + stripAnsi(chunk);
+  const buf = Buffer.from(combined, 'utf8');
+  if (buf.length <= maxBytes) return combined;
+  return buf.subarray(buf.length - maxBytes).toString('utf8').replace(/^\uFFFD+/, '');
+}
+
+/** Compares dotted numeric version strings (e.g. "1.6.0" vs "1.5.30"). Returns >0 if a > b. */
+export function compareSemver(a: string, b: string): number {
+  const parse = (v: string) =>
+    v.replace(/^v/i, '').split('-')[0].split('.').map(n => Number.parseInt(n, 10) || 0);
+  const pa = parse(a);
+  const pb = parse(b);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d !== 0) return d > 0 ? 1 : -1;
+  }
+  return 0;
+}
+
+async function fetchNpmLatest(pkg: string): Promise<string | undefined> {
+  try {
+    const res = await fetch(`https://registry.npmjs.org/${encodeURIComponent(pkg)}/latest`, {
+      signal: AbortSignal.timeout(4_000),
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) return undefined;
+    const data = (await res.json()) as { version?: unknown };
+    return typeof data.version === 'string' && data.version ? data.version : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+interface RuntimeState {
+  status: AgentUpgradeState['status'];
+  latestVersion?: string;
+  updateAvailable?: boolean;
+  checkedAt?: string;
+  checkedAtMs?: number;
+  startedAt?: string;
+  finishedAt?: string;
+  fromVersion?: string;
+  toVersion?: string;
+  output?: string;
+  error?: Msg;
+}
+
+interface ActiveUpgrade {
+  child: ChildProcess;
+  cancelled: boolean;
+  timedOut: boolean;
+  timeout: NodeJS.Timeout;
+  killTimer?: NodeJS.Timeout;
+  throttleTimer?: NodeJS.Timeout;
+}
+
+export interface UpgraderHooks {
+  resolveContext(a: Agent): UpgradeResolveContext;
+  currentVersion(a: Agent): string | undefined;
+  probeVersion(a: Agent, bin: string): Promise<string | undefined>;
+  onChange(): void;
+  log(msg: string): void;
+  timeoutMs?: number;
+}
+
+export class AgentUpgrader {
+  private states = new Map<Agent, RuntimeState>();
+  private active = new Map<Agent, ActiveUpgrade>();
+  private checking = new Map<Agent, Promise<void>>();
+  private closed = false;
+
+  constructor(
+    private env: Record<string, string>,
+    private hooks: UpgraderHooks,
+  ) {}
+
+  private runtime(a: Agent): RuntimeState {
+    let s = this.states.get(a);
+    if (!s) {
+      s = { status: 'idle' };
+      this.states.set(a, s);
+    }
+    return s;
+  }
+
+  resolve(a: Agent): ResolvedBinary {
+    return UPGRADE_SPECS[a].resolveBin(this.hooks.resolveContext(a));
+  }
+
+  isUpgrading(a: Agent): boolean {
+    return this.active.has(a) || this.states.get(a)?.status === 'upgrading';
+  }
+
+  stateFor(a: Agent, currentVersion?: string): AgentUpgradeState {
+    const resolved = this.resolve(a);
+    const s = this.states.get(a);
+    const status = s?.status ?? 'idle';
+    let updateAvailable = s?.updateAvailable;
+    if (status !== 'upgrading' && s?.latestVersion && currentVersion) {
+      updateAvailable = compareSemver(s.latestVersion, currentVersion) > 0;
+    }
+    return {
+      supported: resolved.supported,
+      ...(resolved.reason && { reason: resolved.reason }),
+      status,
+      ...(s?.latestVersion && { latestVersion: s.latestVersion }),
+      ...(updateAvailable !== undefined && { updateAvailable }),
+      ...(s?.checkedAt && { checkedAt: s.checkedAt }),
+      ...(s?.startedAt && { startedAt: s.startedAt }),
+      ...(s?.finishedAt && { finishedAt: s.finishedAt }),
+      ...(s?.fromVersion && { fromVersion: s.fromVersion }),
+      ...(s?.toVersion && { toVersion: s.toVersion }),
+      ...(s?.output && { output: s.output }),
+      ...(s?.error && { error: s.error }),
+    };
+  }
+
+  async checkUpdate(a: Agent, force = false): Promise<void> {
+    if (this.closed || this.isUpgrading(a)) return;
+    const inflight = this.checking.get(a);
+    if (inflight) {
+      await inflight;
+      if (!force) return;
+    }
+    const job = this.runCheck(a, force).finally(() => this.checking.delete(a));
+    this.checking.set(a, job);
+    await job;
+  }
+
+  private async runCheck(a: Agent, force: boolean): Promise<void> {
+    const s = this.runtime(a);
+    const resolved = this.resolve(a);
+    s.status = 'checking';
+    s.error = undefined;
+    this.hooks.onChange();
+    try {
+      const current = await this.hooks.probeVersion(a, resolved.bin);
+      const fresh = !force && s.checkedAtMs !== undefined && Date.now() - s.checkedAtMs < CHECK_TTL_MS;
+      if (!fresh) {
+        const spec = UPGRADE_SPECS[a];
+        let latest: string | undefined;
+        if (this.env.BINARY_FAKE_LATEST_VERSION) {
+          latest = this.env.BINARY_FAKE_LATEST_VERSION;
+        } else if (spec.npmPackage && !resolved.bin.endsWith('.mjs') && this.env.BINARY_DISABLE_REGISTRY_CHECK !== '1') {
+          latest = await fetchNpmLatest(spec.npmPackage);
+        }
+        if (latest) s.latestVersion = latest;
+        s.checkedAtMs = Date.now();
+        s.checkedAt = new Date(s.checkedAtMs).toISOString();
+      }
+      if (s.latestVersion && current) {
+        s.updateAvailable = compareSemver(s.latestVersion, current) > 0;
+      } else {
+        s.updateAvailable = undefined;
+      }
+    } finally {
+      if (s.status === 'checking') s.status = 'idle';
+      if (!this.closed) this.hooks.onChange();
+    }
+  }
+
+  startUpgrade(a: Agent): void {
+    const resolved = this.resolve(a);
+    const spec = UPGRADE_SPECS[a];
+    const s = this.runtime(a);
+    const fromVersion = this.hooks.currentVersion(a);
+
+    s.status = 'upgrading';
+    s.startedAt = new Date().toISOString();
+    s.finishedAt = undefined;
+    s.fromVersion = fromVersion;
+    s.toVersion = undefined;
+    s.output = '';
+    s.error = undefined;
+    this.hooks.onChange();
+
+    const env: Record<string, string> = { ...cleanEnv(this.env), CI: '1', NO_COLOR: '1' };
+    delete env.CODEX_THREAD_ID;
+    delete env.CLAUDE_AGENT_SDK_CLIENT_APP;
+
+    this.hooks.log(`upgrading ${a} (${resolved.bin} ${spec.upgradeArgs.join(' ')})`);
+    const child = spawn(resolved.bin, spec.upgradeArgs, {
+      shell: false,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env,
+    });
+
+    const timeoutMs = this.hooks.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const entry: ActiveUpgrade = {
+      child,
+      cancelled: false,
+      timedOut: false,
+      timeout: setTimeout(() => {
+        entry.timedOut = true;
+        this.terminate(entry);
+      }, timeoutMs).unref(),
+    };
+    this.active.set(a, entry);
+
+    const onData = (chunk: Buffer) => {
+      s.output = appendTail(s.output ?? '', chunk.toString('utf8'));
+      if (!entry.throttleTimer) {
+        entry.throttleTimer = setTimeout(() => {
+          entry.throttleTimer = undefined;
+          if (!this.closed) this.hooks.onChange();
+        }, BROADCAST_THROTTLE_MS).unref();
+      }
+    };
+    child.stdout?.on('data', onData);
+    child.stderr?.on('data', onData);
+
+    let settled = false;
+    const finish = async (code: number | null, signal: NodeJS.Signals | null, spawnErr?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(entry.timeout);
+      if (entry.killTimer) clearTimeout(entry.killTimer);
+      if (entry.throttleTimer) clearTimeout(entry.throttleTimer);
+      this.active.delete(a);
+
+      if (this.closed) {
+        s.status = 'error';
+        s.error = T('upgradeCancelled');
+        s.finishedAt = new Date().toISOString();
+        return;
+      }
+
+      if (!spawnErr && !entry.cancelled && !entry.timedOut && code === 0) {
+        let newVersion: string | undefined;
+        try {
+          newVersion = await this.hooks.probeVersion(a, resolved.bin);
+        } catch {
+          // keep previous version if re-probe fails
+        }
+        s.toVersion = newVersion || fromVersion;
+        s.status = 'done';
+        s.updateAvailable = false;
+        s.finishedAt = new Date().toISOString();
+        this.hooks.log(`upgraded ${a}: ${fromVersion || '?'} -> ${s.toVersion || '?'}`);
+      } else {
+        s.status = 'error';
+        s.finishedAt = new Date().toISOString();
+        if (entry.cancelled) s.error = T('upgradeCancelled');
+        else if (entry.timedOut) s.error = T('upgradeTimedOut');
+        else {
+          const detail = spawnErr?.message || (signal ? `signal ${signal}` : `exit ${code ?? 'unknown'}`);
+          s.error = T('upgradeFailed', { detail });
+        }
+        this.hooks.log(`upgrade ${a} failed: ${s.error.toString()}`);
+        try {
+          await this.hooks.probeVersion(a, resolved.bin);
+        } catch {
+          // best-effort recovery
+        }
+      }
+      if (!this.closed) this.hooks.onChange();
+    };
+
+    child.once('error', err => void finish(null, null, err));
+    child.once('close', (code, signal) => void finish(code, signal));
+  }
+
+  cancel(a: Agent): void {
+    const entry = this.active.get(a);
+    if (!entry) return;
+    entry.cancelled = true;
+    this.terminate(entry);
+  }
+
+  shutdown(): void {
+    this.closed = true;
+    for (const entry of this.active.values()) {
+      entry.cancelled = true;
+      clearTimeout(entry.timeout);
+      if (entry.throttleTimer) clearTimeout(entry.throttleTimer);
+      this.terminate(entry, 1_500);
+    }
+    this.active.clear();
+  }
+
+  private terminate(entry: ActiveUpgrade, graceMs = KILL_GRACE_MS): void {
+    try {
+      entry.child.kill('SIGTERM');
+    } catch {
+      return;
+    }
+    if (!entry.killTimer) {
+      entry.killTimer = setTimeout(() => {
+        try {
+          entry.child.kill('SIGKILL');
+        } catch {
+          // already exited
+        }
+      }, graceMs).unref();
+    }
+  }
+}

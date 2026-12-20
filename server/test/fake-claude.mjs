@@ -6,14 +6,32 @@
 //
 // Prompts containing "permission" trigger a Write approval request.
 
-import { appendFileSync, mkdirSync, existsSync } from 'node:fs';
+import { appendFileSync, mkdirSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 
 const args = process.argv.slice(2);
+const cfgDir = process.env.CLAUDE_CONFIG_DIR;
+const claudeVersionFile = cfgDir ? join(cfgDir, 'fake-claude-version.txt') : '';
 if (args[0] === '--version') {
-  process.stdout.write('9.9.9 (Fake Claude Code)\n');
+  const ver = claudeVersionFile && existsSync(claudeVersionFile) ? readFileSync(claudeVersionFile, 'utf8').trim() || '9.9.9' : '9.9.9';
+  process.stdout.write(`${ver} (Fake Claude Code)\n`);
+  process.exit(0);
+}
+if (args[0] === 'update') {
+  const delayFile = cfgDir ? join(cfgDir, 'fake-upgrade-delay') : '';
+  const delay = delayFile && existsSync(delayFile) ? Number(readFileSync(delayFile, 'utf8').trim()) || 300 : 0;
+  process.stdout.write('\x1b[36mChecking for Claude updates...\x1b[0m\n');
+  if (delay > 0) await new Promise((r) => setTimeout(r, delay));
+  if (cfgDir && existsSync(join(cfgDir, 'fake-upgrade-fail'))) {
+    process.stderr.write('Claude update failed\n');
+    process.exit(1);
+  }
+  const nextFile = cfgDir ? join(cfgDir, 'fake-upgrade-next-version') : '';
+  const next = nextFile && existsSync(nextFile) ? readFileSync(nextFile, 'utf8').trim() || '9.10.0' : '9.10.0';
+  if (claudeVersionFile) writeFileSync(claudeVersionFile, next);
+  process.stdout.write(`Updated Claude to ${next}\n`);
   process.exit(0);
 }
 

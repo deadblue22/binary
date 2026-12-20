@@ -16,6 +16,13 @@ const CATALOG = {
   agentUnavailable: '{agent} is disabled, unavailable or needs sign-in',
   handoffRequired: 'Confirm the original process has stopped, or fork this session',
   agentBusy: 'Wait for the current turn to finish or interrupt it first',
+  agentUpgrading: '{agent} is currently upgrading',
+  upgradeInProgress: 'An upgrade is already in progress for this agent',
+  upgradeUnsupported: 'This agent cannot be upgraded from Binary',
+  upgradeBundledClaude: 'Managed by Binary (bundled with the Agent SDK)',
+  upgradeFailed: 'Upgrade failed ({detail})',
+  upgradeTimedOut: 'Upgrade timed out',
+  upgradeCancelled: 'Upgrade cancelled',
   unsupportedAttachment: 'This agent does not support this attachment',
   // activity
   starting: 'Starting claude…',

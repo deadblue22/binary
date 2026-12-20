@@ -76,6 +76,7 @@ async function serve(cfg: Config): Promise<void> {
     claudeBin,
     claudeVersion: version,
     claudePath: cfg.data.claudePath,
+    claudeBundled: !cfg.data.claudePath && !!bundled,
     env,
     desktopDir: cfg.data.desktopLinks === false ? undefined : cfg.data.desktopSessionsDir || defaultDesktopDir(),
     log,
