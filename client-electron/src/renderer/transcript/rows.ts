@@ -77,6 +77,18 @@ function lineLabel(title: string, summary: string): string {
   return `<span class="a"><span class="nm">${esc(title)}</span>\u00a0\u00a0${esc(head)}</span>${tail ? `<span class="b">${esc(tail)}</span>` : ''}`;
 }
 
+/** An open card's summary, one line cut in the middle (truncationMode(.middle)) as the collapsed line's. */
+function cardSummary(summary: string, mono: boolean): string {
+  let head = summary;
+  let tail = '';
+  if (summary.length > 16) {
+    const at = Math.max(summary.length - Math.min(48, Math.floor(summary.length / 2)), 8);
+    head = summary.slice(0, at);
+    tail = summary.slice(at);
+  }
+  return `<span class="csum${mono ? ' mono' : ''}"><span class="a">${esc(head)}</span>${tail ? `<span class="b">${esc(tail)}</span>` : ''}</span>`;
+}
+
 /** A collapsed tool call (NativeLineCell / ToolCallView.compactLine); the chevron is drawn on hover by CSS. */
 export function toolLineHtml(m: RowMeta, streaming = false): string {
   return `<div class="hdr line" data-t="1">${sym(m.icon ?? 'wrench.and.screwdriver', 'ti t-' + (m.tint ?? 'muted'))}${lineLabel(m.name ?? '', m.line ?? '')}${toolStatus(m.status, streaming)}</div>`;
@@ -91,7 +103,7 @@ function toolCardHtml(m: RowMeta, ctx: BuildContext): string {
     tb = { result: null };
   }
   const hdr = `<div class="hdr ch" data-t="1"><span class="tile t-${m.tint ?? 'muted'}">${sym(m.icon ?? 'wrench.and.screwdriver')}</span>` +
-    `<span class="ttl">${esc(m.name ?? '')}</span><span class="csum${m.mono ? ' mono' : ''}">${esc(toolHeaderSummary(m.line ?? ''))}</span><span class="sp"></span>` +
+    `<span class="ttl">${esc(m.name ?? '')}</span>${cardSummary(toolHeaderSummary(m.line ?? ''), !!m.mono)}<span class="sp"></span>` +
     `${toolStatus(m.status)}${chevron(ctx.expanded)}</div>`;
   const name = m.tool ?? m.name ?? '';
   return hdr + '<div class="sep"></div>' + toolCardBodyHtml(name, tb, { expanded: ctx.expanded, cwd: ctx.cwd, home: ctx.home, subagent: ctx.subagent });
