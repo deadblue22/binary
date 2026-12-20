@@ -235,6 +235,10 @@ export class Organizer {
     const l: ServerLayout = { ...old, pinned: new Set(old.pinned), archived: new Set(old.archived), collapsed: new Set(old.collapsed), expanded: new Set(old.expanded), groups: [...old.groups] };
     f(l);
     const known = this.remote.get(server)?.at;
+    // Never synced with this server (no stamp, no layout from it yet): the change
+    // stays unstamped, so the first sync adds it to the server's set (a union)
+    // instead of replacing that set with this client's.
+    const unsynced = (at: number) => at === 0 && !this.remote.has(server);
     const u: LayoutUpdate = { at: {} };
     const changed: string[] = [];
     const diff = (a: Set<string>, b: Set<string>) => {
@@ -243,15 +247,19 @@ export class Organizer {
     };
     if (!sameSet(l.pinned, old.pinned)) {
       diff(old.pinned, l.pinned);
-      l.pinnedAt = this.stamp(Math.max(old.pinnedAt, known?.pinned ?? 0));
-      u.pinned = [...l.pinned].sort();
-      u.at.pinned = l.pinnedAt;
+      if (!unsynced(old.pinnedAt)) {
+        l.pinnedAt = this.stamp(Math.max(old.pinnedAt, known?.pinned ?? 0));
+        u.pinned = [...l.pinned].sort();
+        u.at.pinned = l.pinnedAt;
+      }
     }
     if (!sameSet(l.archived, old.archived)) {
       diff(old.archived, l.archived);
-      l.archivedAt = this.stamp(Math.max(old.archivedAt, known?.archived ?? 0));
-      u.archived = [...l.archived].sort();
-      u.at.archived = l.archivedAt;
+      if (!unsynced(old.archivedAt)) {
+        l.archivedAt = this.stamp(Math.max(old.archivedAt, known?.archived ?? 0));
+        u.archived = [...l.archived].sort();
+        u.at.archived = l.archivedAt;
+      }
     }
     if (!changed.length && sameSet(l.expanded, old.expanded) && l.sectionCollapsed === old.sectionCollapsed && sameSet(l.collapsed, old.collapsed) && sameList(l.groups, old.groups)) return;
     this.layouts.set(server, l);
@@ -430,7 +438,9 @@ export class Organizer {
    * back. What this client kept before it ever synced is added to the
    * server's (the first sync is a union), not dropped.
    */
-  receive(server: string, remote: Layout): void {
+  receive(server: string, layout: Layout): void {
+    // Fields a server leaves out (older or newer than this client expects) read as empty and never stamped.
+    const remote: Layout = { ...layout, pinned: layout.pinned ?? [], archived: layout.archived ?? [], groupOrder: layout.groupOrder ?? [], at: { pinned: 0, archived: 0, groupOrder: 0, projects: 0, ...(layout.at as Partial<Layout['at']> | undefined) } };
     this.remote.set(server, remote);
     const old = this.layout(server);
     const l: ServerLayout = { ...old, pinned: new Set(old.pinned), archived: new Set(old.archived) };
@@ -493,6 +503,8 @@ export class Organizer {
   /** The group order changed here: stamp it and send it everywhere. */
   private groupOrderChanged(): void {
     if (this.loading) return;
+    // No server's layout seen yet and never synced: unstamped, so the first sync unions it with the server's order.
+    if (this.groupOrderAt === 0 && !this.remote.size) return;
     let known = 0;
     for (const l of this.remote.values()) known = Math.max(known, l.at.groupOrder ?? 0);
     this.groupOrderAt = this.stamp(Math.max(this.groupOrderAt, known));
