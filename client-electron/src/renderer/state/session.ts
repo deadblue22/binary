@@ -78,6 +78,8 @@ export class SessionController {
   readonly effortLevels: ReadonlySignal<string[]>;
   /** Pending effort and model steps (⌘[ / ⌘], ⌘↑ / ⌘↓, the slider). */
   readonly steps: SettingSteps;
+  /** Bumped when rows arrive or more GitHub references are known (the inspector's references list asks again; renderer/github/). */
+  readonly rowsVersion = signal(0);
 
   private readonly view: number;
   private sub = 0;
@@ -134,6 +136,16 @@ export class SessionController {
     this.stopSeen = appActive.subscribe(() => this.updateSeen());
     this.updateBusy();
     this.checkFolderOnce();
+  }
+
+  /** The network process's stream of this session (0 until opened). */
+  get stream(): number {
+    return this.sub;
+  }
+
+  /** The server's generation of the transcript ('' until it answered). */
+  get generation(): string {
+    return this.gen;
   }
 
   /** What the transcript's find bar and jumps use: older pages, and find in the loaded rows (worker). */
@@ -210,6 +222,7 @@ export class SessionController {
       if (!this.inflight) for (const f of this.drained.splice(0)) f();
       this.loaded.value = true;
       this.tr.setLoaded(true);
+      this.rowsVersion.value++;
     } else if (m.type === 'settled') {
       this.settled(m.ids);
     } else if (m.type === 'error') {
@@ -343,6 +356,9 @@ export class SessionController {
         break;
       case 'notice':
         this.notice.value = ev.text;
+        break;
+      case 'references':
+        this.rowsVersion.value++;
         break;
     }
   }
