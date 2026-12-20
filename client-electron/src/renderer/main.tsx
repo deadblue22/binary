@@ -31,6 +31,7 @@ import { currentNewSession } from './new-session/new-session.tsx';
 import { installInspector } from './inspector/install.ts';
 import { inspectorDebug } from './inspector/debug.ts';
 import { installCodeCopy } from './transcript/tools/copy-code.ts';
+import { installGitHubReferences } from './github/slot.tsx';
 
 function Root({ settings }: { settings: boolean }) {
   // Reading lang here re-renders (and the key rebuilds) everything on a language switch.
@@ -53,6 +54,8 @@ async function main() {
   if (!settings) installSidebarProjects();
   // The usage footer, plan usage from the servers, and the inspector's stores.
   if (!settings) installInspector();
+  // The inspector's GitHub references card.
+  if (!settings) installGitHubReferences();
   net.listen(window);
   // Copy on Markdown code blocks, wherever they show.
   installCodeCopy();

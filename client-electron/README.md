@@ -364,8 +364,11 @@ BENCH_INSPECTOR=1 node ../bench/run.mjs --stack electron-app --out /tmp/b.json  
     `openSubagent({server, session, agent})`, `loadSubagents(server, session)`;
     `inspector/subagent-view.tsx` `shownSubagent` (the subagent shown, with its parent `session` for file links);
     `state/open-session.ts` `openSession` (the open session's controller as a signal).
-- GitHub references (`renderer/github/`, PARITY WP-F) for the inspector:
+- GitHub references (`renderer/github/`, PARITY WP-F) in the inspector:
+  `github/slot.tsx` fills `inspector/slots.ts` `githubReferences` with an
+  InspectorCard around
   `<GitHubReferences session={controller} card={({ title, count, children }) => …} />`
+  for the open session (a subagent's inspector shows none), which
   renders the list inside the card the inspector supplies (title "Pull
   Requests" / "Issues" / "Issues and PRs", count), or nothing when there is
   nothing to list. References come from the network process (`githubReferences`:
