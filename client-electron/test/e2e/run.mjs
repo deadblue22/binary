@@ -67,7 +67,7 @@ function runApp(driver, onSignal) {
   });
 }
 
-// E2E_ONLY=shell runs only the app shell driver (cache.cjs needs drive.cjs first).
+// E2E_ONLY=shell (or composer, or both, comma-separated) runs only those drivers (cache.cjs needs drive.cjs first).
 const only = process.env.E2E_ONLY ? new Set(process.env.E2E_ONLY.split(',')) : null;
 const want = (d) => !only || only.has(d);
 
@@ -91,6 +91,16 @@ try {
         writeFileSync(join(signals, 'resumed'), '');
       });
     });
+  }
+  if (code === 0 && want('composer')) {
+    // The composer (composer.cjs), then a second launch on the same settings folder: drafts survive.
+    process.env.E2E_PHASE = '1';
+    code = await runApp('composer.cjs');
+    if (code === 0) {
+      process.env.E2E_PHASE = '2';
+      code = await runApp('composer.cjs');
+    }
+    delete process.env.E2E_PHASE;
   }
   if (code === 0 && want('shell')) {
     // The app shell (shell.cjs); it asks for a second launch with the same settings folder, which must end at once.
