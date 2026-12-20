@@ -128,7 +128,8 @@ Add `BINARY_ELECTRON_BACKGROUND=1` to open the window without taking focus.
 npm run typecheck && npm test          # unit tests (node:test, TypeScript run directly)
 npm run check:wire                     # wire types against the server's
 npm run e2e                            # sandbox binaryd + the app (test/e2e/drive.cjs), offline and back (cache.cjs), the composer twice (composer.cjs: drafts survive), the app shell (shell.cjs),
-                                       # the session list with a second sandbox on port+10 (sidebar.cjs, twice: folds kept across a restart)
+                                       # the session list with a second sandbox on port+10 (sidebar.cjs, twice: folds kept across a restart),
+                                       # new sessions, projects, the directory browser and Agent settings (newsession.cjs, with 1,000 projects and 3,000 folders timed)
 E2E_PORT=7402 E2E_ONLY=shell node test/e2e/run.mjs                                 # the shell run alone, on another port
 BINARY_HOME=$(mktemp -d) BINARY_ELECTRON_DIR=$(mktemp -d) BINARY_ELECTRON_BACKGROUND=1 \
   BINARY_ELECTRON_E2E=$PWD/test/e2e/sidebar-perf.cjs node_modules/.bin/electron .   # list under load: grouped, by project, status filter, changing search
@@ -191,8 +192,25 @@ node ../bench/run.mjs --stack electron-app                                      
     `setLanguage`, `cacheSize` / `clearCache` in `state/servers.ts`.
 - Theme: both styles (Binary, Primary), light and dark, the four text sizes;
   Settings → Appearance; View-menu text size actions in the actions registry.
-- Settings window: Appearance, Servers and Shortcuts tabs (Agents is a
-  mount point), server add / edit / Test Connection / reorder / hide / remove;
+- New session (`renderer/new-session/`, PARITY WP-I):
+  - The screen for `draft`: starting place (parent, template, last place,
+    first project, latest session's folder), agent cards, "Child of" chip,
+    offline line, ⌥⌘0 hint; the composer from the shared pieces under the
+    `new-session` drafts key; server, project, branch (`GET /fs/git`) and
+    group menus before the settings in `ControlsBar`; ⌥⌘1…9 / ⌥⌘0; the step
+    actions while it shows; `POST /sessions`, then the session is selected.
+  - Projects (`projects.ts`, `store.ts`): `projects.json`,
+    `new-session.json`, `projects-sync.json`; every window has a store, the
+    main window syncs `layout.projects` through `putLayout` (newer wins, the
+    first sync takes the union) and also stamps and sends what another window
+    changed. `sidebar-provider.tsx` fills the sidebar's projects mount point
+    and opens the project editor for it.
+  - The project picker (popover), the project editor (sheet), the directory
+    browser on the server's filesystem (rows in view only), Agent settings
+    (Settings → Agents, or a sheet from the agent cards). Update progress
+    comes from the `agents` event; there is no Cancel for an update, as in
+    the Swift client.
+- Settings window: Appearance, Servers, Agents and Shortcuts tabs, server add / edit / Test Connection / reorder / hide / remove;
   shortcuts recorded on the Latin layout, taken from their owner on Replace,
   the ⌘+arrow switch, Restore Defaults.
 - Menus (File, Edit, View, Session, Window, Help) with the configurable
@@ -293,7 +311,7 @@ script's map and regenerate. Agent marks (`agentIcon('claude'|'codex'|'agy')`,
 
 ### Settings window mount points
 
-- `registerSettingsTab({ id, title: () => tr('Agents'), icon: 'cpu', order: 30, render })` (`settings/settings.tsx`); import the registering module from `settings/slots.ts`. Id `agents` (30) shows a placeholder until registered; `shortcuts` (40) is `settings/shortcuts-tab.tsx`.
+- `registerSettingsTab({ id, title: () => tr('Agents'), icon: 'cpu', order: 30, render })` (`settings/settings.tsx`); import the registering module from `settings/slots.ts`. `agents` (30) is `new-session/agents-tab.tsx`; `shortcuts` (40) is `settings/shortcuts-tab.tsx`.
 - Cache row: `provideLocalCache({ size, clear })` (`settings/local-cache.ts`), installed in `main.tsx` with `cacheSize` / `clearCache` from `state/servers.ts`.
 - Open Settings from a renderer with `bridge().openSettings('servers', addServer?)`, from the main process with `openSettings(tab)`.
 
