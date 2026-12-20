@@ -12,13 +12,12 @@ import * as sidebar from '../sidebar/sidebar.tsx';
 import { SessionView } from '../session/session-view.tsx';
 import { registerAction, withShortcut } from '../state/actions.ts';
 import { appearance, setAppearance } from '../state/appearance.ts';
-import { draft, newSession, select, selection } from '../state/navigation.ts';
-import { list } from '../state/servers.ts';
+import { draft, newSession, selection } from '../state/navigation.ts';
 import { IconButton } from '../ui/kit.ts';
-import { stepSession } from './step.ts';
 
-const MIN = 220;
-const MAX = 480;
+/** Sidebar width (Swift @AppStorage("sidebarWidth")): 320 by default, 240–520. */
+const MIN = 240;
+const MAX = 520;
 
 /** Whether the sidebar shows (Swift @AppStorage("showSidebar"), default on). */
 export const showSidebar = signal(localStorage.getItem('showSidebar') !== 'false');
@@ -28,12 +27,9 @@ export function toggleSidebar(): void {
   localStorage.setItem('showSidebar', String(showSidebar.value));
 }
 
-/** Moves the selection up or down the sidebar and scrolls its row into view (Navigation.step). */
+/** Moves the selection up or down the sidebar and scrolls its row into view (Navigation.step): the sidebar's model steps over its rows, subagent rows included. */
 export function step(d: 1 | -1): void {
-  const next = stepSession(list, selection.peek(), d);
-  if (!next) return;
-  select(next);
-  sidebar.listView?.reveal(next);
+  sidebar.stepSelection(d);
 }
 
 /** The window-level actions; returns the function that removes them. */
@@ -53,7 +49,7 @@ export function registerWindowActions(): () => void {
 }
 
 export function App() {
-  const [width, setWidth] = useState(() => Number(localStorage.getItem('sidebarWidth')) || 300);
+  const [width, setWidth] = useState(() => Math.max(MIN, Math.min(MAX, Number(localStorage.getItem('sidebarWidth')) || 320)));
   useEffect(() => registerWindowActions(), []);
   const drag = (e: PointerEvent) => {
     const el = e.currentTarget as HTMLElement;

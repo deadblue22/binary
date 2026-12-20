@@ -8,13 +8,16 @@ import { render } from 'preact';
 import { App } from './app/app.tsx';
 import { cacheSize, clearCache, list, net, servers, startServers } from './state/servers.ts';
 import { provideLocalCache } from './settings/local-cache.ts';
-import { select, selection } from './state/navigation.ts';
+import { jump, select, selection } from './state/navigation.ts';
 import { initAppearance, lang, registerTextSizeActions } from './state/appearance.ts';
 import { initServerVisibility } from './state/server-visibility.ts';
 import { registerAction, runAction } from './state/actions.ts';
 import { bridge, hasBridge } from './ui/bridge.ts';
 import * as sessionView from './session/session-view.tsx';
 import * as sidebar from './sidebar/sidebar.tsx';
+import * as sidebarCtl from './sidebar/controller.ts';
+import { menuFor } from './sidebar/menus.ts';
+import { initSidebarState } from './sidebar/controller.ts';
 import { SettingsWindow } from './settings/settings.tsx';
 import './settings/slots.ts';
 import { prompt } from './ui/sheet.tsx';
@@ -31,7 +34,7 @@ function Root({ settings }: { settings: boolean }) {
 async function main() {
   const settings = new URLSearchParams(location.search).get('view') === 'settings';
   document.documentElement.dataset.platform = hasBridge() ? bridge().platform : '';
-  await Promise.all([initAppearance(), initServerVisibility(), initShortcuts()]);
+  await Promise.all([initAppearance(), initServerVisibility(), initShortcuts(), settings ? undefined : initSidebarState()]);
   registerTextSizeActions();
   // Keys for the configurable shortcuts; the main window runs them, Settings forwards them there.
   installShortcuts({ main: !settings });
@@ -45,7 +48,7 @@ async function main() {
   if (!settings) void followShell();
   // For end-to-end tests and debugging from the devtools console (no secrets here).
   Object.assign(window, {
-    __binary: { list, servers, selection, select, runAction, registerAction, dispatched, kit: { prompt }, session: () => sessionView.current, transcript: () => sessionView.transcript, listView: () => sidebar.listView },
+    __binary: { list, servers, selection, select, runAction, registerAction, dispatched, kit: { prompt }, session: () => sessionView.current, transcript: () => sessionView.transcript, listView: () => sidebar.listView, sidebar: { ...sidebarCtl, menuFor, organizer: list.org, jump } },
   });
 }
 
