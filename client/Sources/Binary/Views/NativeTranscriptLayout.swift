@@ -31,7 +31,8 @@ final class NativeStyle: @unchecked Sendable {
     @MainActor
     init(theme: Theme) {
         self.theme = theme
-        gap = 16 * min(theme.scale, 1.2)
+        // On the pixel grid (of 2x screens), so rows are too: their pictures are drawn on it.
+        gap = (32 * min(theme.scale, 1.2)).rounded() / 2
         body = theme.nsText(theme.size(.body))
         callout = theme.nsText(theme.size(.callout))
         calloutSemibold = theme.nsText(theme.size(.callout), weight: .semibold)
