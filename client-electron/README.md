@@ -117,6 +117,60 @@ main process (src/main)          network utility process (src/net)        render
   (`RunDeduper`). Other windows forward keys to the main window. On Windows
   and Linux, ⌘ in `shortcuts.json` is Ctrl and ⌃ is the Windows / Super key.
 
+## The packaged app
+
+```bash
+make electron                                   # from the repository root: dist/Binary Electron.app
+OUT=/tmp/be UNIVERSAL=1 node scripts/package-mac.mjs   # elsewhere, arm64 + x86_64
+```
+
+`scripts/package-mac.mjs` assembles the bundle from the Electron in
+`node_modules`, with no packaging dependency:
+
+- `build.mjs --production` (no benchmark, no source maps, the page and its
+  workers minified) and a `package.json` without `devDependencies` go into
+  `Contents/Resources/app.asar` (`scripts/asar.mjs`), whose header hash is in
+  `Info.plist` (`ElectronAsarIntegrity`).
+- `Electron.app` is copied with its executable and four helpers renamed
+  (`Binary Electron`, `Binary Electron Helper (Renderer)`, …), bundle ids
+  `dev.binary.electron` and `dev.binary.electron.helper.*` (the native app is
+  `dev.binary.client`, so notifications, the Dock and Launch Services keep
+  them apart), the version from `package.json`, the local-network usage
+  string and none of the camera, microphone or Bluetooth ones.
+- The icon is `client/Resources/AppIcon.icns` tinted teal with an orbit badge
+  (`scripts/badge-icon.swift`).
+- Left out: Electron's default app and icon, Chromium locales other than
+  English and Chinese, the benchmark, source maps, `node_modules`. Electron's
+  licenses are in `Contents/Resources`. About 250 MB on disk, nearly all of it
+  Electron Framework.
+- Fuses (`scripts/fuses.mjs`): `ELECTRON_RUN_AS_NODE`, `NODE_OPTIONS` and
+  `--inspect` / SIGUSR1 are off; the app loads only from the checked
+  `app.asar`; `file://` has no extra privileges.
+- Signed ad hoc with the hardened runtime (`scripts/entitlements.plist`: JIT
+  and Electron's own frameworks only; no debugger attachment, no `DYLD_*`).
+- At run time (`src/main/hardening.ts`): no devtools and no `window.__binary…`
+  test hooks unless `BINARY_ELECTRON_E2E` or `BINARY_ELECTRON_DEBUG=1` is set;
+  `--remote-debugging-port` / `-pipe` end the app unless `BINARY_ELECTRON_DEBUG=1`.
+  No auto-update, telemetry or crash reporting.
+
+Next to Binary.app: open `dist/Binary Electron.app`. It finds "This Mac" from
+`~/.binary/server.json` on first run, and Settings → Servers → "Import Servers
+from Binary…" (also in the − / + bar's ⋯ menu) reads the native app's
+`~/Library/Application Support/Binary/servers.json` at that moment only, lists
+names and addresses (the page never sees a token), and adds the servers not
+already here (same id or same address) with the native ids
+(`src/main/import.ts`). `make update` rebuilds it when `client-electron/`
+changed and reopens it if it was running from `dist/`.
+
+**Log**: `<settings folder>/logs/binary-electron.log`, rotated at 1 MB with
+three old files kept; Help → Show Log in Finder (`src/main/log.ts`). It has
+the start line, main-process warnings and errors, uncaught exceptions,
+crashed or hung renderers and helpers, the network process's output with
+each server going online or offline (name, host and the reason), and the
+pages' console errors (first line, 300 characters). Saved tokens, `Bearer …`
+and `bin_…` are replaced by `[token]`; no message text, transcript or file
+content is logged; over 200 lines a minute are only counted.
+
 ## Run against a sandbox (never the real servers)
 
 ```bash
@@ -143,11 +197,14 @@ Add `BINARY_ELECTRON_BACKGROUND=1` to open the window without taking focus.
 ```bash
 npm run typecheck && npm test          # unit tests (node:test, TypeScript run directly)
 npm run check:wire                     # wire types against the server's
+                                       # (npm test includes test/real-server.test.ts: a sandbox binaryd on a free port; needs the server built)
 npm run e2e                            # sandbox binaryd + the app (test/e2e/drive.cjs), offline and back (cache.cjs), the composer twice (composer.cjs: drafts survive), the app shell (shell.cjs),
                                        # the session list with a second sandbox on port+10 (sidebar.cjs, twice: folds kept across a restart),
                                        # new sessions, projects, the directory browser and Agent settings (newsession.cjs, with 1,000 projects and 3,000 folders timed),
                                        # the inspector, subagents, task output and plan usage (inspector.cjs)
 E2E_PORT=7402 E2E_ONLY=shell node test/e2e/run.mjs                                 # the shell run alone, on another port
+OUT=$PWD/out npm run package && E2E_APP="$PWD/out/Binary Electron.app" E2E_PORT=7430 node test/e2e/run.mjs   # every run against the packaged app
+                                       # (import.cjs: Import Servers from Binary… with a made-up native folder and a second sandbox)
 BINARY_HOME=$(mktemp -d) BINARY_ELECTRON_DIR=$(mktemp -d) BINARY_ELECTRON_BACKGROUND=1 \
   BINARY_ELECTRON_E2E=$PWD/test/e2e/sidebar-perf.cjs node_modules/.bin/electron .   # list under load (usage footer shown): grouped, by project, status filter, changing search
 node ../bench/run.mjs --stack electron-app                                         # transcript benchmark
@@ -159,6 +216,7 @@ BENCH_INSPECTOR=1 node ../bench/run.mjs --stack electron-app --out /tmp/b.json  
 - Servers:
   - "This Mac" is discovered on first run.
   - Add Server takes a URL and token and tests the connection.
+  - Import Servers from Binary… adds the native app's servers, with their ids.
   - Several servers can connect at once, each showing a status dot, an
     offline message and Reconnect.
 - Session list (PARITY WP-D):
@@ -374,7 +432,9 @@ script's map and regenerate. Agent marks (`agentIcon('claude'|'codex'|'agy')`,
 | `BINARY_ELECTRON_DIR` | settings folder (default `~/Library/Application Support/Binary Electron`); also the single-instance lock's scope. The Swift client's `BINARY_CLIENT_DIR` is not read, so the two clients never share files. |
 | `BINARY_HOME` | where the local binaryd's `server.json` is (default `~/.binary`), as for binaryd and the Swift client |
 | `BINARY_ELECTRON_BACKGROUND=1` | windows open and come forward without taking focus (tests) |
-| `BINARY_ELECTRON_E2E=<driver.cjs>` | runs an end-to-end driver; notifications and the badge go to a test hook instead of the system |
+| `BINARY_ELECTRON_E2E=<driver.cjs>` | runs an end-to-end driver; notifications and the badge go to a test hook instead of the system; in the packaged app also allows devtools and the test hooks |
+| `BINARY_ELECTRON_DEBUG=1` | the packaged app with devtools, the page's test hooks and Chromium's remote debugging switches |
+| `BINARY_ELECTRON_IMPORT_DIR` | the native app's settings folder that "Import Servers from Binary…" reads (default `~/Library/Application Support/Binary`; tests) |
 
 The Swift client's `BINARY_BENCH_SCENARIO` has no counterpart: the benchmark
 is a separate entry (`node ../bench/run.mjs --stack electron-app`).

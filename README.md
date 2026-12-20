@@ -92,9 +92,20 @@ Stop the running server before upgrading or rebuilding (`npm install` replaces d
 ./server/bin/binaryd service restart --when-idle
 ```
 
-To update from GitHub, `make update` does all of this: it pulls (fast-forward only), rebuilds `dist/Binary.app` if the client changed and binaryd if the server changed, restarts the service when it runs this checkout and that interrupts nothing (when dependencies changed, it waits for that before `npm install`), and quits and reopens Binary.app if it was running from `dist`. It only rebuilds what was built here before. If a step fails after the pull, fix it and run `make all`.
+To update from GitHub, `make update` does all of this: it pulls (fast-forward only), rebuilds `dist/Binary.app` if the client changed and binaryd if the server changed, restarts the service when it runs this checkout and that interrupts nothing (when dependencies changed, it waits for that before `npm install`), and quits and reopens Binary.app if it was running from `dist` (Binary Electron.app likewise, when `client-electron/` changed). It only rebuilds what was built here before. If a step fails after the pull, fix it and run `make all`.
 
 A restart that does interrupt something gives running turns up to 30 seconds to end, and the next binaryd resumes what was still cut off, telling Claude so.
+
+### Binary Electron next to Binary.app
+
+`client-electron/` is a port of the client to Electron. To compare the two in daily use:
+
+```bash
+make electron                      # dist/Binary Electron.app (arm64; UNIVERSAL=1 for arm64 + x86_64, OUT=<folder> elsewhere)
+open "dist/Binary Electron.app"
+```
+
+It is a separate app (bundle id `dev.binary.electron`, a teal icon with an orbit badge) with its own settings in `~/Library/Application Support/Binary Electron/`; it never reads or writes Binary.app's. On first run it adds "This Mac" from `~/.binary/server.json`. To bring over the servers Binary.app knows, use Settings → Servers → "Import Servers from Binary…" (it reads Binary.app's `servers.json` only then, lists names and addresses, and adds the ones not there yet with their ids and tokens). Both apps can be connected to the same sessions at once; pins, archive, group order and projects stay in sync through the servers. Its log is `~/Library/Application Support/Binary Electron/logs/binary-electron.log` (Help → Show Log in Finder). See `client-electron/README.md` for details.
 
 ## Managing remote servers
 
