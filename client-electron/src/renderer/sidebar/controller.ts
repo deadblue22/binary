@@ -312,7 +312,7 @@ export function setArchived(refs: SessionRef[], on: boolean): void {
 }
 
 /** PATCHes the tag one session at a time; a server that echoes another tag has no groups. */
-async function setGroup(server: string, ids: string[], tag: string): Promise<void> {
+export async function setGroup(server: string, ids: string[], tag: string): Promise<void> {
   const want = tag.trim();
   for (const id of ids) {
     const s = (await net.call.update(server, id, { tag })).session;
