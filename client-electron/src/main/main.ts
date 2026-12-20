@@ -17,7 +17,7 @@ import { ClientFiles } from './files.ts';
 import { AppearanceStore } from './appearance.ts';
 import { installUiIpc } from './ui.ts';
 import { configureSettings, openSettings, settingsWindow, type SettingsTab } from './settings-window.ts';
-import type { MainToNet, NetToMain, NetToRenderer } from '../shared/protocol.ts';
+import { isLocalUrl, type MainToNet, type NetToMain, type NetToRenderer } from '../shared/protocol.ts';
 import { installComposerIpc } from './composer.ts';
 import { installGitHubIpc } from './github.ts';
 import { acceptLanguage, tr } from '../shared/i18n.ts';
@@ -360,7 +360,8 @@ app.whenReady().then(async () => {
       const r = await ask({ t: 'file', id: nextRequest++, server, session, path }, 120_000);
       return r && r.t === 'file' ? r : null;
     },
-    isLocal: (server) => !!servers.servers.find((s) => s.id === server)?.local,
+    // As the sidebar decides it (by host), not by how the server was added.
+    isLocal: (server) => isLocalUrl(servers.servers.find((s) => s.id === server)?.url ?? ''),
   });
 
   appearance.load();

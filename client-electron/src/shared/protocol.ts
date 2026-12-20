@@ -212,6 +212,16 @@ export type NetToMain =
   /** `status` 0: no answer from the server; `error`: the server's message (or the network error). */
   | { t: 'file'; id: number; ok: false; status: number; error: string };
 
+/** The server runs on this machine (ServerConnection.isLocal): its host is 127.0.0.1, localhost or ::1. Finder and default-app actions need it. */
+export function isLocalUrl(url: string): boolean {
+  try {
+    const h = new URL(url).hostname.replace(/^\[|\]$/g, '');
+    return h === '127.0.0.1' || h === 'localhost' || h === '::1';
+  } catch {
+    return false;
+  }
+}
+
 /** The page's URL for an image in a user message: served by the main process from the network process's image cache. */
 export function imageUrl(server: string, session: string, key: string): string {
   return `app://app/image/${encodeURIComponent(server)}/${encodeURIComponent(session)}/${encodeURIComponent(key)}`;

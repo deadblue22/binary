@@ -7,6 +7,7 @@
 import { effect, signal } from '@preact/signals';
 import { tr } from '../../shared/i18n.ts';
 import type { SubagentInfo, Summary } from '../../shared/wire.ts';
+import { isLocalUrl } from '../../shared/protocol.ts';
 import { NetError } from '../state/net-client.ts';
 import { open as openAt, newSession, pick, sameRef, select, selection, takePicked, searchRequest, type SessionRef } from '../state/navigation.ts';
 import { list, listVersion, net, organizer, scheduleList, servers, summaryOf, isViewOnly } from '../state/servers.ts';
@@ -434,13 +435,7 @@ export function showInFinder(path: string): void {
 
 /** "This Mac": the server's host is this machine (Finder and default-app actions). */
 export function isLocal(server: string): boolean {
-  const url = servers.peek().find((s) => s.view.id === server)?.view.url ?? '';
-  try {
-    const h = new URL(url).hostname.replace(/^\[|\]$/g, '');
-    return h === '127.0.0.1' || h === 'localhost' || h === '::1';
-  } catch {
-    return false;
-  }
+  return isLocalUrl(servers.peek().find((s) => s.view.id === server)?.view.url ?? '');
 }
 
 export function resumeCommand(s: Summary): string {
