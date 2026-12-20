@@ -31,6 +31,7 @@ import { AppLog, firstLine } from './log.ts';
 import { nativeDir, preview as previewImport, toImport } from './import.ts';
 import { format } from 'node:util';
 import { dropGrants, installFilePreview, PREVIEW_SCHEME_PRIVILEGES } from './file-preview.ts';
+import { PREVIEW_SCHEME } from '../shared/file-links.ts';
 
 const DIST = join(__dirname, '..');
 const background = process.env.BINARY_ELECTRON_BACKGROUND === '1';
@@ -114,6 +115,8 @@ function installLog(): void {
       }
     };
     wc.on('console-message', (e) => {
+      // A previewed file's own page (binary-file://) is the server's content, not the app's: never logged.
+      if (e.frame?.url.startsWith(PREVIEW_SCHEME + ':') || e.sourceId.startsWith(PREVIEW_SCHEME + ':')) return;
       if (e.level === 'error') log.error('renderer', `${page()}: ${firstLine(e.message)} (${e.sourceId.split('/').pop()}:${e.lineNumber})`);
     });
     wc.on('preload-error', (_e, _path, err) => log.error('renderer', `${page()}: preload: ${firstLine(err.stack ?? err.message)}`));
