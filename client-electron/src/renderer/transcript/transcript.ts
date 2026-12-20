@@ -757,6 +757,23 @@ export class Transcript {
     this.request();
   }
 
+  /**
+   * Builds open rows again whose content depends on a hook's answer (a
+   * subagent became known, so a card gains its button): mounted ones in the
+   * next frame, others are measured again when they mount. Walks the open
+   * rows only.
+   */
+  refreshOpen(match: (m: RowMeta) => boolean): void {
+    for (const [id, open] of this.expansion) {
+      if (!open) continue;
+      const r = this.ids.get(id);
+      if (!r || r.zone !== 1 || !this.present(r) || !match(r.meta)) continue;
+      if (r.el) this.dirty.add(r);
+      else r.mg = -1;
+    }
+    this.request();
+  }
+
   /** Search marks; rows in view are redrawn with them, the others when they mount. */
   setMarks(m: Marks): void {
     const old = this.marks;

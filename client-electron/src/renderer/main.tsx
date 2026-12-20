@@ -6,7 +6,7 @@
 
 import { render } from 'preact';
 import { App } from './app/app.tsx';
-import { cacheSize, clearCache, list, net, servers, startServers } from './state/servers.ts';
+import { cacheSize, clearCache, list, net, scheduleList, servers, startServers } from './state/servers.ts';
 import { provideLocalCache } from './settings/local-cache.ts';
 import { jump, newSession, select, selection } from './state/navigation.ts';
 import { initAppearance, lang, registerTextSizeActions } from './state/appearance.ts';
@@ -61,7 +61,7 @@ async function main() {
   if (!settings) void followShell();
   // For end-to-end tests and debugging from the devtools console (no secrets here).
   exposeForTests({
-    __binary: { list, servers, selection, select, runAction, registerAction, dispatched, kit: { prompt }, session: () => sessionView.current, transcript: () => sessionView.transcript, pane: () => sessionView.pane, listView: () => sidebar.listView, sidebar: { ...sidebarCtl, menuFor, organizer: list.org, jump }, newSession: () => currentNewSession, startNewSession: newSession, inspector: inspectorDebug },
+    __binary: { list, servers, selection, select, runAction, registerAction, dispatched, kit: { prompt }, session: () => sessionView.current, transcript: () => sessionView.transcript, pane: () => sessionView.pane, listView: () => sidebar.listView, sidebar: { ...sidebarCtl, menuFor, organizer: list.org, jump }, newSession: () => currentNewSession, startNewSession: newSession, inspector: inspectorDebug, scheduleList },
   });
 }
 

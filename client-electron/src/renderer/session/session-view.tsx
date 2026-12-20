@@ -28,6 +28,7 @@ import { shownSubagent, SubagentFooter, SubagentHeader, SubagentNotice } from '.
 import { installTranscriptHooks } from '../inspector/install.ts';
 import { openSession } from '../state/open-session.ts';
 import { installLinkHook } from '../transcript/tools/links.ts';
+import { installSubagentHooks } from '../transcript/tools/subagents.ts';
 
 /** The open session (tests and other views read it). */
 export let current: SessionController | null = null;
@@ -49,6 +50,11 @@ export function SessionView() {
     installLinkHook(tr0, () => {
       const r = selection.peek();
       return r ? { server: r.server, session: r.session, cwd: summaryOf(r.server, r.session)?.cwd } : null;
+    });
+    // Task / Agent cards open their subagent (state/subagents.ts lists them).
+    const stopSubagents = installSubagentHooks(tr0, () => {
+      const r = selection.value;
+      return r ? { server: r.server, session: r.session } : null;
     });
     // A new controller per selection: a subagent's (read-only, polled) or a session's.
     let prev: SessionController | null = null;
@@ -117,6 +123,7 @@ export function SessionView() {
     return () => {
       stop();
       stopJump();
+      stopSubagents();
       prev?.close();
       prevSub?.close();
       p.destroy();
