@@ -61,8 +61,11 @@ main process (src/main)          network utility process (src/net)        render
   - Rows are anchored across history pages, measurements, resizes and open /
     close; following the end (within 40 pt) keeps it in view through
     viewport changes. Heights are measured while idle, before a row shows.
-  - Markdown is parsed once, in the worker (`markdown.ts`). Streaming
-    re-parses only the open last block.
+  - Markdown is parsed once, in the worker (`markdown.ts`): a port of the
+    Swift client's line parser for blocks (so the same text gives the same
+    blocks), markdown-it for inline styles. Streaming re-parses only the open
+    end (`stableCut`: the last block, or the last two while the last line can
+    still change what the one before holds).
   - `items.ts` maps entries to rows as the Swift `TranscriptBuilder` does,
     pairing tool results with their calls. It does this incrementally, with
     append, prepend, in-place update and remove operations, and answers find.
@@ -75,6 +78,38 @@ main process (src/main)          network utility process (src/net)        render
     for the Markdown renderer (rows, streaming, notification and card bodies
     all go through it); `Transcript.hooks` for link clicks, "View output" and
     subagent links.
+  - Tool cards (`tools/registry.ts`, `tool-info.ts`): every tool of the Swift
+    `ToolInputView`, the Codex and Antigravity names (decisions in
+    `tool-info.ts`), Swift's pretty JSON (`"key" : value`, sorted keys). A
+    card's body is built when its row opens.
+  - Links (`tools/links.ts`, `shared/file-links.ts`): `installLinkHook(t, ctx)`
+    routes a transcript's links (paragraphs, lists, quotes, tables; in a
+    subagent's conversation against its session): any scheme
+    but `file` goes to the system (`bridge().openExternal`, script and data
+    URLs refused), the rest is a server path (percent-decoded, `#…` and
+    `:line[:col]` dropped) for the file preview.
+  - File preview (`tools/file-preview.tsx`, `src/main/file-preview.ts`): a
+    sheet with a sandboxed `<iframe>` (`allow-scripts` only: an opaque
+    origin, no access to the app or `window.binary`) on
+    `binary-file://<grant>-c/<path>` (`-r` for absolute paths). The main
+    process answers every request of that frame, the page's relative assets
+    included, with `GET /sessions/{id}/file?path=` through the network
+    process (`MainToNet` `file`), adds a CSP that allows nothing but its own
+    scheme, and cancels the frame's requests to http(s) and ws(s). A grant
+    names one session and lives while the sheet is open. Text that isn't
+    HTML (Markdown, CSV) shows as plain text; kinds Chromium only downloads
+    (a Word file is `application/octet-stream`) show "Couldn't open the
+    file". "Open in Default App" / "Show in Finder" for local servers take
+    the grant, not a path.
+  - Subagent links (`tools/subagents.ts`, rules in `tools/subagent-match.ts`):
+    `subagentFor(list, input)` matches a Task / Agent call to the session's
+    subagents (`state/subagents.ts` `subagentsOf`) by `agent_id`, the
+    prompt, then the title; `installSubagentHooks(t, ctx)` wires a
+    transcript's `hasSubagent` / `openSubagent` (`openSubagent` of
+    `state/subagents.ts`) and rebuilds the open cards
+    (`Transcript.refreshOpen`) when that session's list changes.
+  - Code blocks: Copy is one delegated listener (`tools/copy-code.ts`,
+    installed by `main.tsx`).
 - **Settings folder.** `~/Library/Application Support/Binary Electron/`, or
   `BINARY_ELECTRON_DIR`. Never the Swift client's folder. The local binaryd
   is found through `$BINARY_HOME/server.json` (default `~/.binary`).
@@ -201,7 +236,8 @@ npm run check:wire                     # wire types against the server's
 npm run e2e                            # sandbox binaryd + the app (test/e2e/drive.cjs), offline and back (cache.cjs), the composer twice (composer.cjs: drafts survive), the app shell (shell.cjs),
                                        # the session list with a second sandbox on port+10 (sidebar.cjs, twice: folds kept across a restart),
                                        # new sessions, projects, the directory browser and Agent settings (newsession.cjs, with 1,000 projects and 3,000 folders timed),
-                                       # the inspector, subagents, task output and plan usage (inspector.cjs)
+                                       # the inspector, subagents, task output and plan usage (inspector.cjs),
+                                       # every tool card, Markdown Copy, file links and the isolated file preview (tools.cjs)
 E2E_PORT=7402 E2E_ONLY=shell node test/e2e/run.mjs                                 # the shell run alone, on another port
 OUT=$PWD/out npm run package && E2E_APP="$PWD/out/Binary Electron.app" E2E_PORT=7430 node test/e2e/run.mjs   # every run against the packaged app
                                        # (import.cjs: Import Servers from Binary… with a made-up native folder and a second sandbox)
