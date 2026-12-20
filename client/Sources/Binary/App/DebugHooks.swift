@@ -52,6 +52,8 @@ import AppKit
 ///   BINARY_FIND=<query>            after 3 s, find this text in the open conversation (⌘F)
 ///   BINARY_SEARCH=<query>          type a query into the sidebar search
 ///   BINARY_OPEN_MATCH=1            with BINARY_SEARCH: open the first message that matched
+///   BINARY_BENCH_SCENARIO=<file>   run the rendering benchmark instead of the app (no servers,
+///                                  no settings; see Bench/BenchRunner.swift and bench/SPEC.md)
 /// A text dump of client state (servers, menus, scroll views) is written next
 /// to the snapshot as <file.png>.txt.
 @MainActor

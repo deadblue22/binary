@@ -160,6 +160,7 @@ struct TableTranscript: NSViewRepresentable {
             self.table = table
             self.model = model
             model.coordinator = self
+            TranscriptProbes.current = self
             if DebugHooks.scrollTop { model.atBottom = false }
             table.dataSource = self
             table.delegate = self
@@ -494,6 +495,61 @@ struct TableTranscript: NSViewRepresentable {
             default: return base + 30
             }
         }
+    }
+}
+
+// MARK: - Benchmark probe
+
+/// The rows in view as the table lays them out, for the rendering benchmark
+/// (bench/SPEC.md). Reads only what the table has; nothing here is laid out.
+extension TableTranscript.Coordinator: TranscriptProbe {
+    var probeScrollView: NSScrollView? { table?.enclosingScrollView }
+
+    func probeVisibleRows(exact: Bool) -> [ProbeRow] {
+        guard let table, let clip = table.enclosingScrollView?.contentView else { return [] }
+        let visible = table.rows(in: clip.bounds)
+        guard visible.length > 0 else { return [] }
+        let theme = environment.theme
+        // A card's header is clicked on its icon: its text takes a click as
+        // the start of a selection. A line's icon is an image view that keeps
+        // the click; its middle opens it.
+        let icon = (table.bounds.width - inner) / 2
+        var out: [ProbeRow] = []
+        out.reserveCapacity(visible.length)
+        for i in visible.location..<min(NSMaxRange(visible), rows.count) {
+            let shown = rows[i]
+            // The row as drawn; the table's own rect is ahead of it until the table lays out again.
+            let frame = table.rowView(atRow: i, makeIfNecessary: false)?.frame ?? table.rect(ofRow: i)
+            let view = table.view(atColumn: 0, row: i, makeIfNecessary: false)
+            var row = ProbeRow(id: shown.row.id, frame: frame, contentHeight: 0, hasView: view != nil,
+                               isCollapsedTool: false, toggle: nil)
+            if let line = nativeLine(shown) {
+                let h = line.height(theme: theme)
+                row.contentHeight = shown.top + shown.bottom + h
+                if case .tool = line {
+                    row.isCollapsedTool = true
+                    row.toggle = CGPoint(x: frame.midX, y: frame.minY + shown.top + h / 2)
+                }
+            } else {
+                if exact {
+                    if let cell = view as? HostedRowCell {
+                        row.contentHeight = measure(cell)
+                    } else {
+                        sizer.host.rootView = content(shown)
+                        row.contentHeight = measure(sizer)
+                    }
+                } else {
+                    // Rows are measured when the table asks for their view.
+                    row.contentHeight = heights[shown.row.id]?.height ?? frame.height
+                }
+                // An opened card closes from its header (ToolCallView): 36 pt tall, its icon 10 pt in.
+                if case .tool(let use, _) = shown.row.item?.kind, use.name != "TodoWrite" {
+                    row.toggle = CGPoint(x: icon + 21, y: frame.minY + shown.top + 18)
+                }
+            }
+            out.append(row)
+        }
+        return out
     }
 }
 

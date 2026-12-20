@@ -3,6 +3,14 @@ import SwiftUI
 import UserNotifications
 
 @main
+enum Launch {
+    static func main() {
+        // The rendering benchmark runs the transcript alone (see BenchRunner).
+        if let bench = BenchConfig.fromEnvironment() { BenchApp.run(bench) }
+        BinaryApp.main()
+    }
+}
+
 struct BinaryApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var store = ServerStore()
