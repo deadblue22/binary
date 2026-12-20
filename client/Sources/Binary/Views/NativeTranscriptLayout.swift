@@ -231,8 +231,14 @@ final class NativeTextBox: @unchecked Sendable {
     let lock = NSLock()
     /// A text view shows the text (and uses its stack on the main thread); not drawn from the layout then.
     private var live = false
-    /// Changes whenever the text changes: names what a picture of it shows.
-    private(set) var serial = NativeSerial.next()
+    /// Changes whenever the text changes: names what a picture of it shows. Read on the main
+    /// thread while a streaming layout may change it on another.
+    var serial: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return _serial
+    }
+    private var _serial = NativeSerial.next()
 
     /// Lays out `text` wrapped at `width`, or on unwrapped lines when nil.
     init(_ text: NSAttributedString, width: CGFloat?, maxLines: Int = 0, linkColor: NSColor? = nil) {
@@ -342,6 +348,9 @@ final class NativeTextBox: @unchecked Sendable {
     func update(_ text: NSAttributedString) -> CGFloat {
         lock.lock()
         defer { lock.unlock() }
+        // A text view uses the text on the main thread without the lock: the transcript lays a
+        // streaming message out there once one is over it (see Coordinator.streamLater).
+        assert(!live || Thread.isMainThread, "a text with a text view over it changed off the main thread")
         let old = storage.string as NSString
         let new = text.string as NSString
         var p = 0
@@ -364,7 +373,7 @@ final class NativeTextBox: @unchecked Sendable {
         if start == old.length, start == new.length { return _frame.height }
         let firstGlyph = start < old.length ? layoutManager.glyphIndexForCharacter(at: start) : nil
         let y0 = firstGlyph.map { layoutManager.lineFragmentRect(forGlyphAt: $0, effectiveRange: nil).minY } ?? _frame.height
-        serial = NativeSerial.next()
+        _serial = NativeSerial.next()
         storage.beginEditing()
         storage.replaceCharacters(in: NSRange(location: start, length: old.length - start),
                                   with: NativeTextStorage.fixed(text.attributedSubstring(from: NSRange(location: start, length: new.length - start))))
@@ -493,7 +502,7 @@ enum NativeSerial {
 enum NativeSymbols {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var plain: [String: NSImage] = [:]
-    nonisolated(unsafe) private static var tinted: [String: NSImage] = [:]
+    nonisolated(unsafe) private static var tinted: [String: CGImage] = [:]
 
     static func image(_ name: String, size: CGFloat, weight: NSFont.Weight = .regular) -> NSImage? {
         let key = "\(name) \(size) \(weight.rawValue)"
@@ -509,6 +518,12 @@ enum NativeSymbols {
     /// bitmap: drawing a symbol image renders its vector glyph each time.
     /// Any thread; the color resolves for the thread's drawing appearance.
     static func tint(_ image: NSImage, _ color: NSColor, scale: CGFloat) -> NSImage {
+        tintedBitmap(image, color, scale: scale).map { NSImage(cgImage: $0, size: image.size) } ?? image
+    }
+
+    /// The tinted symbol as a bitmap, which any number of threads may draw at once (an NSImage
+    /// caches representations as it is drawn).
+    static func tintedBitmap(_ image: NSImage, _ color: NSColor, scale: CGFloat) -> CGImage? {
         // Keyed by the color it resolves to: equal colors are often separate objects.
         let cgColor = color.cgColor
         let c = cgColor.components ?? []
@@ -519,7 +534,7 @@ enum NativeSymbols {
         let w = Int(ceil(size.width * scale)), h = Int(ceil(size.height * scale))
         guard w > 0, h > 0, let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                                                 space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return image }
+                                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         ctx.scaleBy(x: scale, y: scale)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
@@ -528,10 +543,9 @@ enum NativeSymbols {
         ctx.setBlendMode(.sourceAtop)
         ctx.setFillColor(cgColor)
         ctx.fill(CGRect(origin: .zero, size: size))
-        guard let cg = ctx.makeImage() else { return image }
-        let t = NSImage(cgImage: cg, size: size)
-        tinted[key] = t
-        return t
+        guard let cg = ctx.makeImage() else { return nil }
+        tinted[key] = cg
+        return cg
     }
 }
 

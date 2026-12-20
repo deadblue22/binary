@@ -243,6 +243,9 @@ struct NativeTranscriptList: NSViewRepresentable {
                 style = NativeStyle(theme: theme)
                 invalidate = true
                 environmentVersion += 1
+                // Layouts in flight were made with the old theme: they must not be taken.
+                generation += 1
+                if docWidth > 0 { inner = style!.inner(docWidth) }
             }
             // A Task card shows its subagent's button once the subagents are known.
             let opener = view.environment.subagentOpener != nil

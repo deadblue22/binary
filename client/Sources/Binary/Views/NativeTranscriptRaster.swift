@@ -60,20 +60,20 @@ enum NativePainter {
                 path.lineWidth = 1
                 path.stroke()
             case .symbol(let image, let r, let color, let rotation):
-                guard r.intersects(dirty) else { return }
-                let tinted = NativeSymbols.tint(image, color, scale: scale)
+                guard r.intersects(dirty), let tinted = NativeSymbols.tintedBitmap(image, color, scale: scale) else { return }
+                let cg = ctx.cgContext
+                cg.saveGState()
                 if rotation != 0 {
-                    ctx.saveGraphicsState()
-                    let t = NSAffineTransform()
-                    t.translateX(by: r.midX, yBy: r.midY)
-                    t.rotate(byDegrees: rotation)
-                    t.translateX(by: -r.midX, yBy: -r.midY)
-                    t.concat()
-                    tinted.draw(in: r, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-                    ctx.restoreGraphicsState()
-                } else {
-                    tinted.draw(in: r, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+                    cg.translateBy(x: r.midX, y: r.midY)
+                    cg.rotate(by: rotation * .pi / 180)
+                    cg.translateBy(x: -r.midX, y: -r.midY)
                 }
+                // The context is flipped; the bitmap is drawn upright.
+                cg.translateBy(x: r.minX, y: r.maxY)
+                cg.scaleBy(x: 1, y: -1)
+                cg.interpolationQuality = .high
+                cg.draw(tinted, in: CGRect(origin: .zero, size: r.size))
+                cg.restoreGState()
             case .label(let s, let r):
                 guard r.intersects(dirty) else { return }
                 s.draw(with: r, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
