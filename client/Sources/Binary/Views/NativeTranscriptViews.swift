@@ -99,6 +99,7 @@ class NativeBoxView: NSView, NativeTileClient, NSViewToolTipOwner {
     }
 
     private func setContent(source: Int, size: CGSize, origin: CGPoint, strip: CGFloat) {
+        axChildren = nil
         self.source = source
         self.origin = origin
         hovers = ops.contains { if case .hover = $0 { return true } else { return false } }
@@ -230,6 +231,7 @@ class NativeBoxView: NSView, NativeTileClient, NSViewToolTipOwner {
             if i < texts.count { texts[i].setLive(false) }
         }
         live.removeAll()
+        axChildren = nil
         liveToken = 0
         refreshTiles()
     }
@@ -364,6 +366,80 @@ class NativeBoxView: NSView, NativeTileClient, NSViewToolTipOwner {
         }
     }
 
+    // MARK: Accessibility
+
+    /// The row's parts for VoiceOver: its texts (or the text views over them), its labels, its buttons.
+    private var axChildren: [Any]?
+
+    override func isAccessibilityElement() -> Bool { false }
+
+    override func accessibilityChildren() -> [Any]? {
+        if let axChildren { return Self.inOrder(axChildren + extraAccessibilityChildren()) }
+        var items: [(y: CGFloat, x: CGFloat, element: Any)] = []
+        func add(_ rect: CGRect, _ element: Any) { items.append((rect.minY, rect.minX, element)) }
+        for (i, box) in texts.enumerated() {
+            let rect = box.frame.offsetBy(dx: origin.x, dy: origin.y)
+            if let tv = live[i] { add(rect, tv); continue }
+            let text = NativeAXElement(view: self, rect: rect, role: .staticText, label: nil, value: box.string)
+            // Its links, each a link VoiceOver can follow.
+            text.setAccessibilityChildren(box.links().map { link in
+                let e = NativeAXButton(view: self, rect: link.rect.offsetBy(dx: origin.x, dy: origin.y), role: .link, label: link.title, value: nil)
+                e.setAccessibilityParent(text)
+                e.press = { [weak self] in NativeBoxView.open(link.target, router: self?.linkRouter) }
+                return e
+            })
+            add(rect, text)
+        }
+        func labels(_ op: NativeOp, resting: Bool) {
+            switch op {
+            case .label(let text, let r) where resting && !text.string.trimmingCharacters(in: .whitespaces).isEmpty:
+                let rect = r.offsetBy(dx: origin.x, dy: origin.y)
+                // Labels on a button are its title.
+                guard !hits.contains(where: { !$0.overText && $0.rect.offsetBy(dx: origin.x, dy: origin.y).contains(CGPoint(x: rect.midX, y: rect.midY)) })
+                else { return }
+                add(rect, NativeAXElement(view: self, rect: rect, role: .staticText, label: nil, value: text.string))
+            case .hover(let on, let inner): labels(inner, resting: resting && !on)
+            case .hoverHit(_, let on, let inner): labels(inner, resting: resting && !on)
+            default: break
+            }
+        }
+        for op in ops { labels(op, resting: true) }
+        for hit in hits where !hit.overText {
+            let rect = hit.rect.offsetBy(dx: origin.x, dy: origin.y)
+            let button = NativeAXButton(view: self, rect: rect, role: .button, label: hit.label ?? Self.name(hit.action), value: nil)
+            button.press = { [weak self] in self?.onHit(hit.action) }
+            if case .setOpen(let open) = hit.action { button.expanded = !open }
+            add(rect, button)
+        }
+        axChildren = items.map(\.element)
+        return Self.inOrder(items.map(\.element) + extraAccessibilityChildren())
+    }
+
+    /// Top to bottom, then left to right, as they are on screen.
+    private static func inOrder(_ elements: [Any]) -> [Any] {
+        let framed = elements.map { e -> (CGRect, Any) in
+            let f = (e as? NSView).map { NSAccessibility.screenRect(fromView: $0, rect: $0.bounds) } ?? (e as? NSAccessibilityElement)?.accessibilityFrame() ?? .zero
+            return (f, e)
+        }
+        // Screen coordinates go up.
+        return framed.sorted { abs($0.0.maxY - $1.0.maxY) > 2 ? $0.0.maxY > $1.0.maxY : $0.0.minX < $1.0.minX }.map(\.1)
+    }
+
+    /// Views of the row VoiceOver reads besides its own parts (scrolling boxes, images).
+    func extraAccessibilityChildren() -> [Any] {
+        subviews.filter { !$0.isHidden && !($0 is NSTextView) && !($0 is NSProgressIndicator) }.flatMap { v -> [Any] in
+            // A scrolling box's texts are the row's.
+            (v as? NativeScrollBox)?.content.accessibilityChildren() ?? (v as? NativeImageStrip)?.accessibilityChildren() ?? [v]
+        }
+    }
+
+    private static func name(_ action: NativeHit.Action) -> String {
+        switch action {
+        case .setOpen(let open): return open ? tr("Show all") : tr("Collapse")
+        case .copy: return tr("Copy")
+        }
+    }
+
     func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
         let local = CGPoint(x: point.x - origin.x, y: point.y - origin.y)
         return hits.first { $0.rect.contains(local) && $0.tooltip != nil }?.tooltip ?? ""
@@ -388,10 +464,78 @@ class NativeBoxView: NSView, NativeTileClient, NSViewToolTipOwner {
         tv.delegate = linkRouter
         addSubview(tv)
         live[i] = tv
+        axChildren = nil
         liveToken = NativeSerial.next()
         onLive()
         refreshTiles()
         return tv
+    }
+}
+
+/// A part of a drawn row for accessibility: a text, a label or a button, where it is drawn.
+class NativeAXElement: NSAccessibilityElement {
+    private weak var view: NSView?
+    private let rect: CGRect
+
+    init(view: NSView, rect: CGRect, role: NSAccessibility.Role, label: String?, value: String?) {
+        self.view = view
+        self.rect = rect
+        super.init()
+        setAccessibilityRole(role)
+        setAccessibilityParent(view)
+        if let label { setAccessibilityLabel(label) }
+        if let value { setAccessibilityValue(value) }
+    }
+
+    override func accessibilityFrame() -> NSRect {
+        guard let view, view.window != nil else { return .zero }
+        return NSAccessibility.screenRect(fromView: view, rect: rect)
+    }
+}
+
+/// A button or link of a drawn row.
+final class NativeAXButton: NativeAXElement {
+    var press: (() -> Void)?
+    /// A disclosure: whether what it opens is open.
+    var expanded: Bool?
+
+    override func accessibilityPerformPress() -> Bool {
+        guard let press else { return false }
+        press()
+        return true
+    }
+
+    override func isAccessibilityExpanded() -> Bool { expanded ?? false }
+}
+
+/// A row without a view (out of view): VoiceOver can reach it, and the transcript scrolls to it when it does.
+final class NativeAXRowProxy: NSAccessibilityElement {
+    private weak var doc: NSView?
+    let rect: CGRect
+    private let reveal: () -> Void
+
+    init(doc: NSView, rect: CGRect, text: String, reveal: @escaping () -> Void) {
+        self.doc = doc
+        self.rect = rect
+        self.reveal = reveal
+        super.init()
+        setAccessibilityRole(.group)
+        setAccessibilityParent(doc)
+        setAccessibilityLabel(text)
+    }
+
+    override func accessibilityFrame() -> NSRect {
+        guard let doc, doc.window != nil else { return .zero }
+        return NSAccessibility.screenRect(fromView: doc, rect: rect)
+    }
+
+    override func setAccessibilityFocused(_ focused: Bool) {
+        super.setAccessibilityFocused(focused)
+        if focused { reveal() }
+    }
+
+    override func accessibilityPerformAction(_ action: NSAccessibility.Action) {
+        if action.rawValue == "AXScrollToVisible" { reveal() } else { super.accessibilityPerformAction(action) }
     }
 }
 
@@ -434,6 +578,10 @@ final class NativeScrollBox: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
+
+    override func isAccessibilityElement() -> Bool { false }
+
+    override func accessibilityChildren() -> [Any]? { content.accessibilityChildren() }
 
     func show(_ s: NativeScroller, linkRouter: NSTextViewDelegate?, raster: NativeRaster?) {
         let reshown = vertical != s.vertical || frame.size != s.frame.size || content.frame.size != s.contentSize
@@ -767,6 +915,10 @@ final class NativeRowView: NativeBoxView {
 
     override var hasLiveText: Bool { super.hasLiveText || scrollers.contains { !$0.isHidden && $0.content.hasLiveText } }
 
+    // A row is a group VoiceOver steps into, as a SwiftUI row is.
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .group }
+
     override var holdsSelection: Bool { super.holdsSelection || scrollers.contains { !$0.isHidden && $0.content.holdsSelection } }
 
     // MARK: Mark
@@ -950,11 +1102,13 @@ final class NativeImageStrip: NSView, NSViewToolTipOwner {
         images = []
         failed = []
         offset = 0
+        axChildren = nil
         removeAllToolTips()
         needsDisplay = true
     }
 
     private func changed() {
+        axChildren = nil
         offset = min(offset, max(0, contentWidth - bounds.width))
         removeAllToolTips()
         for (i, r) in rects().enumerated() where images[i] != nil {
@@ -1061,15 +1215,23 @@ final class NativeImageStrip: NSView, NSViewToolTipOwner {
 
     override func isAccessibilityElement() -> Bool { false }
 
+    private var axChildren: [Any]?
+
+    /// The images, as RemoteImageThumb's: an image that opens larger, or a placeholder.
     override func accessibilityChildren() -> [Any]? {
-        rects().enumerated().map { i, r in
-            let e = NSAccessibilityElement()
-            e.setAccessibilityParent(self)
-            e.setAccessibilityRole(images[i] == nil ? .staticText : .image)
-            e.setAccessibilityLabel(images[i] == nil ? (failed[i] ? tr("Image unavailable") : tr("Image")) : tr("Image"))
-            e.setAccessibilityFrameInParentSpace(r.offsetBy(dx: -offset, dy: 0))
+        if let axChildren { return axChildren }
+        let out: [Any] = rects().enumerated().map { i, r in
+            let loaded = images[i] != nil
+            let e = NativeAXButton(view: self, rect: r.offsetBy(dx: -offset, dy: 0), role: loaded ? .image : .staticText,
+                                   label: loaded ? nil : (failed[i] ? tr("Image unavailable") : nil), value: nil)
+            if loaded, case .remote(let key) = slots[i], let image = images[i] {
+                e.setAccessibilityHelp(tr("Click to enlarge"))
+                e.press = { [weak self] in self?.open(image, key) }
+            }
             return e
         }
+        axChildren = out
+        return out
     }
 }
 
@@ -1101,6 +1263,17 @@ final class NativeDocumentView: NSView {
 
     // Keys go to the composer.
     override var acceptsFirstResponder: Bool { false }
+
+    // MARK: Accessibility
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .list }
+    override func accessibilityLabel() -> String? { tr("Conversation") }
+
+    /// The rows near the view, top to bottom: those with a view, and stand-ins for the others.
+    override func accessibilityChildren() -> [Any]? {
+        coordinator?.accessibilityRows() ?? subviews.filter { !$0.isHidden }.sorted { $0.frame.minY < $1.frame.minY }
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()

@@ -1195,6 +1195,69 @@ struct NativeTranscriptList: NSViewRepresentable {
             moveTo(y: min(max(0, mid - clip.bounds.height / 2), max(0, doc.frame.height - clip.bounds.height)))
         }
 
+        // MARK: Accessibility
+
+        /// Rows within three screens of the view, for VoiceOver: their views, or stand-ins that scroll to them.
+        func accessibilityRows() -> [Any] {
+            guard let scroll, let doc else { return [] }
+            let visible = scroll.contentView.bounds
+            let width = doc.bounds.width
+            var out: [Any] = []
+            for i in rows(from: visible.minY - 3 * visible.height, to: visible.maxY + 3 * visible.height) {
+                let s = slots[i]
+                if let v = shown[s.row.id]?.view, !v.isHidden {
+                    // A SwiftUI row's own view (its cell, a table cell, is nothing outside a table).
+                    out.append((v as? HostedRowCell)?.host.view ?? v)
+                    continue
+                }
+                let id = s.row.id
+                let rect = CGRect(x: (width - inner) / 2, y: offsets[i] + s.top, width: inner, height: s.content)
+                // Kept while the row is the same: VoiceOver holds on to the elements it was given.
+                if let p = proxies[id], p.version == s.version, p.element.rect == rect {
+                    out.append(p.element)
+                    continue
+                }
+                let proxy = NativeAXRowProxy(doc: doc, rect: rect, text: Self.accessibilityText(s)) { [weak self] in self?.show(id) }
+                proxies[id] = (s.version, proxy)
+                out.append(proxy)
+            }
+            // Stand-ins of rows far away are let go.
+            if proxies.count > 400 {
+                let near = Set(out.compactMap { ($0 as? NativeAXRowProxy).map(ObjectIdentifier.init) })
+                proxies = proxies.filter { near.contains(ObjectIdentifier($0.value.element)) }
+            }
+            return out
+        }
+
+        private var proxies: [String: (version: Int, element: NativeAXRowProxy)] = [:]
+
+        /// What a row says, for its stand-in.
+        private static func accessibilityText(_ s: Slot) -> String {
+            if let l = s.layout, !l.texts.isEmpty { return String(l.texts.map(\.string).joined(separator: "\n").prefix(400)) }
+            if let label = s.layout?.hits.first?.label { return label }
+            switch s.row {
+            case .item(let item):
+                switch item.kind {
+                case .user(let t, _), .assistant(let t): return String(t.prefix(400))
+                case .tool(let use, _): return ToolInfo.title(use.name ?? tr("Tool"))
+                case .thinking: return tr("Thinking")
+                case .system(_, let t, _, _, _): return String(t.prefix(400))
+                case .result: return tr("Turn finished")
+                }
+            default: return ""
+            }
+        }
+
+        /// Scrolls a row into view if it isn't.
+        private func show(_ id: String) {
+            guard let scroll, let i = index[id], i < slots.count else { return }
+            let visible = scroll.contentView.bounds
+            guard offsets[i] < visible.minY || offsets[i + 1] > visible.maxY else { return }
+            pendingBottom = nil
+            model?.atBottom = false
+            center(id)
+        }
+
         // MARK: Probe
 
         var probeScrollView: NSScrollView? { scroll }

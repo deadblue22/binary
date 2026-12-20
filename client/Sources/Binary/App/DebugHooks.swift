@@ -50,6 +50,8 @@ import AppKit
 ///                                  BINARY_TIMING, also each stall over 40 ms)
 ///   BINARY_LOG=1                   trace sidebar reveal and redirect steps on stderr
 ///   BINARY_FIND=<query>            after 3 s, find this text in the open conversation (⌘F)
+///   BINARY_AX_DUMP=<file>          after 6 s, write the transcript's accessibility tree (what VoiceOver
+///                                  reads) to this file; BINARY_AX_PRESS=<label> presses that button first
 ///   BINARY_SEARCH=<query>          type a query into the sidebar search
 ///   BINARY_OPEN_MATCH=1            with BINARY_SEARCH: open the first message that matched
 ///   BINARY_BENCH_SCENARIO=<file>   run the rendering benchmark instead of the app (no servers,
@@ -110,6 +112,9 @@ enum DebugHooks {
                 nav.transcriptSearchRequest += 1
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { feed(query) }
             }
+        }
+        if let file = env["BINARY_AX_DUMP"] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { axDump(to: file) }
         }
         if let keys = env["BINARY_KEYS"] {
             Task { @MainActor in
@@ -227,6 +232,52 @@ enum DebugHooks {
             }
             delay += 0.5
         }
+    }
+
+    /// BINARY_AX_DUMP: the transcript's accessibility tree as AppKit gives it to VoiceOver, one element a line.
+    static func axDump(to file: String) {
+        func scrollViews(_ v: NSView) -> [NSScrollView] {
+            ((v as? NSScrollView).map { [$0] } ?? []) + v.subviews.flatMap(scrollViews)
+        }
+        guard let w = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }), let root = w.contentView,
+              let sv = scrollViews(root).first(where: { $0.documentView is TranscriptTableView || $0.documentView is NativeDocumentView })
+        else { return err("ax: no transcript") }
+        var lines: [String] = []
+        var pressed = false
+        func walk(_ e: Any, _ depth: Int) {
+            guard depth < 40 else { return }
+            // Views and elements answer the same questions; asked of each as its own kind.
+            let isElement: Bool, roleValue: NSAccessibility.Role?, label: String?, rawValue: Any?, expandedValue: Bool, children: [Any]
+            let press: () -> Bool
+            if let v = e as? NSView {
+                (isElement, roleValue, label, rawValue, expandedValue, children) =
+                    (v.isAccessibilityElement(), v.accessibilityRole(), v.accessibilityLabel(), v.accessibilityValue(), v.isAccessibilityExpanded(), v.accessibilityChildren() ?? [])
+                press = { v.accessibilityPerformPress() }
+            } else if let x = e as? NSAccessibilityElement {
+                (isElement, roleValue, label, rawValue, expandedValue, children) =
+                    (x.isAccessibilityElement(), x.accessibilityRole(), x.accessibilityLabel(), x.accessibilityValue(), x.isAccessibilityExpanded(), x.accessibilityChildren() ?? [])
+                press = { x.accessibilityPerformPress() }
+            } else {
+                return
+            }
+            let role = roleValue?.rawValue ?? "-"
+            let value = rawValue as? String
+            var text = [label, value].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " = ")
+            if text.count > 120 { text = String(text.prefix(120)) + "…" }
+            let button = role == NSAccessibility.Role.button.rawValue
+            let expanded = expandedValue ? " (expanded)" : ""
+            if isElement || !text.isEmpty {
+                lines.append(String(repeating: "  ", count: depth) + "\(role) \(String(describing: type(of: e)).prefix(40)): \(text)\(expanded)")
+            }
+            if !pressed, button, let target = env["BINARY_AX_PRESS"], label == target {
+                pressed = true
+                _ = press()
+                lines.append(String(repeating: "  ", count: depth) + "  pressed")
+            }
+            for c in children { walk(c, depth + 1) }
+        }
+        walk(sv, 0)
+        try? lines.joined(separator: "\n").write(toFile: file, atomically: true, encoding: .utf8)
     }
 
     /// BINARY_SCROLL_BENCH: scrolls the tallest scroll view of the main window

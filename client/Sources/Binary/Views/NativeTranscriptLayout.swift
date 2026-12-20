@@ -311,6 +311,21 @@ final class NativeTextBox: @unchecked Sendable {
         return storage.attribute(.nativeLink, at: char, effectiveRange: nil)
     }
 
+    /// The links in the text: where each is drawn (content coordinates), its text and target.
+    func links() -> [(rect: CGRect, title: String, target: Any)] {
+        lock.lock()
+        defer { lock.unlock() }
+        guard linkColor != nil else { return [] }
+        var out: [(CGRect, String, Any)] = []
+        storage.enumerateAttribute(.nativeLink, in: NSRange(location: 0, length: storage.length)) { v, range, _ in
+            guard let v else { return }
+            let glyphs = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            let r = layoutManager.boundingRect(forGlyphRange: glyphs, in: container).offsetBy(dx: _frame.minX, dy: _frame.minY)
+            out.append((r, (storage.string as NSString).substring(with: range), v))
+        }
+        return out
+    }
+
     /// The text, for accessibility.
     var string: String {
         lock.lock()
@@ -797,7 +812,7 @@ struct NativeBuilder {
             let r = CGRect(x: 26, y: (mid - lineH / 2).rounded(), width: w, height: lineH)
             ops.append(.hover(false, .label(resting, r)))
             ops.append(.hover(true, .label(highlighted(text(style.textMuted)), r)))
-            hits.append(NativeHit(rect: rect, action: .setOpen(true)))
+            hits.append(NativeHit(rect: rect, action: .setOpen(true), label: ToolInfo.title(name) + " " + summary))
             toggle = CGPoint(x: width / 2, y: mid)
         case .thinking:
             symbol("sparkle", size: size, color: style.textFaint, center: CGPoint(x: 6 + 7, y: mid))
@@ -806,7 +821,7 @@ struct NativeBuilder {
             let cx = 26 + title.width + 6
             symbol("chevron.right", size: chevronSize, weight: .semibold, color: style.textFaint,
                    center: CGPoint(x: cx + chevron.width / 2, y: mid))
-            hits.append(NativeHit(rect: CGRect(x: 0, y: 0, width: cx + chevron.width + 6, height: h), action: .setOpen(true)))
+            hits.append(NativeHit(rect: CGRect(x: 0, y: 0, width: cx + chevron.width + 6, height: h), action: .setOpen(true), label: tr("Thinking")))
             toggle = CGPoint(x: 13, y: mid)
         }
         return h
@@ -884,7 +899,7 @@ struct NativeBuilder {
         symbol("chevron.right", size: max(9, theme.size(.small) - 1), weight: .semibold, color: style.textFaint,
                center: CGPoint(x: x + 26 + title.width + 6 + chevron.width / 2, y: mid), rotation: 90)
         let headerWidth = 26 + title.width + 6 + chevron.width + 6
-        hits.append(NativeHit(rect: CGRect(x: x, y: 0, width: headerWidth, height: line), action: .setOpen(false)))
+        hits.append(NativeHit(rect: CGRect(x: x, y: 0, width: headerWidth, height: line), action: .setOpen(false), label: tr("Thinking")))
         toggle = CGPoint(x: x + 13, y: mid)
         var cy = line + 8
         let box = box(text.trimmingCharacters(in: .whitespacesAndNewlines), font: style.callout, color: style.textMuted,
