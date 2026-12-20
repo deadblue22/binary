@@ -25,6 +25,7 @@ import { AppMenu } from './menu.ts';
 import { Notifier, type NotifierSink } from './notifier.ts';
 import { flushWindow, runQuitHooks } from './lifecycle.ts';
 import { MIN_HEIGHT, minWidth, readFrame, usableFrame, writeFrame, type WindowFrame } from './window-state.ts';
+import { refusedSwitch, TEST_HOOKS_ARG, testHooksAllowed } from './hardening.ts';
 
 const DIST = join(__dirname, '..');
 const background = process.env.BINARY_ELECTRON_BACKGROUND === '1';
@@ -33,6 +34,15 @@ const background = process.env.BINARY_ELECTRON_BACKGROUND === '1';
 const dir = settingsDir(app.getPath('appData'));
 app.setPath('userData', dir);
 app.setName('Binary Electron');
+// The packaged app runs with no remote debugging port unless asked for on purpose (hardening.ts).
+const refused = refusedSwitch({ packaged: app.isPackaged, env: process.env, hasSwitch: (s) => app.commandLine.hasSwitch(s) });
+if (refused) {
+  console.error(`--${refused} needs BINARY_ELECTRON_DEBUG=1`);
+  app.exit(1);
+}
+/** Devtools and the page's test hooks (window.__binary…): from source, or with BINARY_ELECTRON_E2E / BINARY_ELECTRON_DEBUG=1. */
+const testHooks = testHooksAllowed({ packaged: app.isPackaged, env: process.env });
+const hookPrefs = { devTools: testHooks, additionalArguments: testHooks ? [TEST_HOOKS_ARG] : [] };
 // One instance per settings folder: a second launch brings the first forward and ends.
 const primary = app.requestSingleInstanceLock();
 if (!primary) app.quit();
@@ -178,6 +188,7 @@ function createWindow(): BrowserWindow {
       nodeIntegration: false,
       spellcheck: false,
       backgroundThrottling: !background,
+      ...hookPrefs,
     },
   });
   w.webContents.setWindowOpenHandler(({ url }) => {
@@ -283,7 +294,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('shell:initial-selection', () => lastSelection);
   installUiIpc(files);
   installComposerIpc();
-  configureSettings({ dist: DIST, connect: connectRenderer, background });
+  configureSettings({ dist: DIST, connect: connectRenderer, background, webPreferences: hookPrefs });
   ipcMain.handle('settings:open', (_e, tab?: SettingsTab, addServer?: boolean) => {
     openSettings(tab, { addServer });
   });

@@ -2,7 +2,7 @@
 // its sync with the servers through their layouts.
 
 import { net } from '../state/servers.ts';
-import { bridge, hasBridge } from '../ui/bridge.ts';
+import { bridge, exposeForTests, hasBridge } from '../ui/bridge.ts';
 import { MEMORY_FILE, PROJECTS_FILE, ProjectStore, ProjectSync, SYNC_FILE } from './projects.ts';
 
 export const projects = new ProjectStore({
@@ -34,4 +34,4 @@ export function startProjects(opts: { sync: boolean }): Promise<void> {
 }
 
 // For end-to-end tests (no secrets here).
-if (typeof window !== 'undefined') Object.assign(window, { __binaryProjects: projects, __binaryNet: net });
+if (typeof window !== 'undefined') exposeForTests({ __binaryProjects: projects, __binaryNet: net });

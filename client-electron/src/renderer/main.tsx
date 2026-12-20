@@ -12,7 +12,7 @@ import { jump, newSession, select, selection } from './state/navigation.ts';
 import { initAppearance, lang, registerTextSizeActions } from './state/appearance.ts';
 import { initServerVisibility } from './state/server-visibility.ts';
 import { registerAction, runAction } from './state/actions.ts';
-import { bridge, hasBridge } from './ui/bridge.ts';
+import { bridge, exposeForTests, hasBridge } from './ui/bridge.ts';
 import * as sessionView from './session/session-view.tsx';
 import * as sidebar from './sidebar/sidebar.tsx';
 import * as sidebarCtl from './sidebar/controller.ts';
@@ -57,7 +57,7 @@ async function main() {
   // The main window starts on the last selection and follows notification clicks.
   if (!settings) void followShell();
   // For end-to-end tests and debugging from the devtools console (no secrets here).
-  Object.assign(window, {
+  exposeForTests({
     __binary: { list, servers, selection, select, runAction, registerAction, dispatched, kit: { prompt }, session: () => sessionView.current, transcript: () => sessionView.transcript, pane: () => sessionView.pane, listView: () => sidebar.listView, sidebar: { ...sidebarCtl, menuFor, organizer: list.org, jump }, newSession: () => currentNewSession, startNewSession: newSession, inspector: inspectorDebug },
   });
 }

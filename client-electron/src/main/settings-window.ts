@@ -21,6 +21,8 @@ export interface SettingsDeps {
   connect(w: BrowserWindow): void;
   /** Show without taking focus (tests). */
   background: boolean;
+  /** Devtools and test hooks, as the main window has them (hardening.ts). */
+  webPreferences?: { devTools: boolean; additionalArguments: string[] };
 }
 
 let deps: SettingsDeps | undefined;
@@ -61,6 +63,7 @@ export function openSettings(tab?: SettingsTab, opts: { addServer?: boolean } = 
       nodeIntegration: false,
       spellcheck: false,
       backgroundThrottling: !deps.background,
+      ...deps.webPreferences,
     },
   });
   win = w;

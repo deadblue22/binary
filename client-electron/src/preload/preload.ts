@@ -19,6 +19,8 @@ function listen<A extends unknown[]>(channel: string, fn: (...a: A) => void): ()
 
 const bridge: Bridge = {
   platform: process.platform,
+  // The main process adds this argument only when hooks are allowed (src/main/hardening.ts).
+  testHooks: process.argv.includes('--binary-test-hooks'),
   addServer: (s) => ipcRenderer.invoke('servers:add', s),
   updateServer: (id, s) => ipcRenderer.invoke('servers:update', id, s),
   removeServer: (id) => ipcRenderer.invoke('servers:remove', id),

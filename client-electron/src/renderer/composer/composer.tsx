@@ -15,6 +15,7 @@ import { registerAction, withShortcut } from '../state/actions.ts';
 import { setAppearance } from '../state/appearance.ts';
 import { onFlush } from '../app/lifecycle.ts';
 import { isBusy, status } from '../ui/status.ts';
+import { exposeForTests } from '../ui/bridge.ts';
 import { cx, Icon, IconButton, RoundButton, showMenu } from '../ui/kit.ts';
 import { banner, holdOf, holdShortName, placeholder, provider, queuedPreview, sendHelp } from './format.ts';
 import { toWire, type PendingAttachment } from './attachments.ts';
@@ -30,7 +31,7 @@ import { StepHud } from './steps.ts';
 onFlush(flushDrafts);
 
 // For end-to-end tests: where a paste looks for Finder files, and the drafts as they would be saved (no secrets here).
-if (typeof window !== 'undefined') Object.assign(window, { __binaryComposer: { setClipboardFiles, drafts: () => drafts.snapshot() } });
+if (typeof window !== 'undefined') exposeForTests({ __binaryComposer: { setClipboardFiles, drafts: () => drafts.snapshot() } });
 
 /** A queued message stays shown this long until the summary lists it (or it has been sent). */
 export const JUST_QUEUED_MS = 5000;
