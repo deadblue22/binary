@@ -65,6 +65,15 @@ export class ServerList {
     return cfg;
   }
 
+  /** Adds a server under the id it has elsewhere (an import from the native app); none when that id is taken. */
+  addWithId(s: { id: string; name: string; url: string; token: string }): ServerConfig | undefined {
+    if (this.servers.some((x) => x.id === s.id)) return undefined;
+    const cfg: ServerConfig = { id: s.id, name: s.name.trim(), url: s.url.trim(), token: s.token.trim(), local: false };
+    this.servers.push(cfg);
+    this.save();
+    return cfg;
+  }
+
   /** Changes a server's name, address or token (an empty or missing token keeps the saved one). */
   update(id: string, s: { name: string; url: string; token?: string }): ServerConfig | undefined {
     const i = this.servers.findIndex((x) => x.id === id);

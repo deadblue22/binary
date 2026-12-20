@@ -27,6 +27,7 @@ import { flushWindow, runQuitHooks } from './lifecycle.ts';
 import { MIN_HEIGHT, minWidth, readFrame, usableFrame, writeFrame, type WindowFrame } from './window-state.ts';
 import { refusedSwitch, TEST_HOOKS_ARG, testHooksAllowed } from './hardening.ts';
 import { AppLog, firstLine } from './log.ts';
+import { nativeDir, preview as previewImport, toImport } from './import.ts';
 import { format } from 'node:util';
 
 const DIST = join(__dirname, '..');
@@ -404,6 +405,20 @@ app.whenReady().then(async () => {
     const cfg = servers.add({ name: l.name, url: l.url, token: l.token });
     sendConfig();
     return { ok: true, id: cfg.id };
+  });
+
+  // Import Servers from Binary… (import.ts): the native app's file is read only here, on the user's action.
+  ipcMain.handle('servers:native-preview', () => previewImport(servers.servers, nativeDir(app.getPath('appData'))));
+  ipcMain.handle('servers:native-import', (_e, ids: unknown) => {
+    if (!Array.isArray(ids) || !ids.every((x) => typeof x === 'string')) return { ok: false, error: 'Invalid request' };
+    const r = toImport(servers.servers, nativeDir(app.getPath('appData')), ids);
+    if (!r.ok) return r;
+    const added = r.add.map((s) => servers.addWithId(s)?.id).filter((id): id is string => !!id);
+    if (added.length) {
+      log.info('main', `imported ${added.length} server(s) from Binary`);
+      sendConfig();
+    }
+    return { ok: true, added };
   });
 
   win = createWindow();

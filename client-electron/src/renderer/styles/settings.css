@@ -74,6 +74,7 @@
 .sv-row.drop-above::before { top: -1px; }
 .sv-row.drop-below::after { bottom: -1px; }
 .sv-bar { flex: none; display: flex; gap: 0; padding: 4px; border-top: 1px solid var(--border); }
+.sv-bar-gap { flex: 1 1 auto; }
 .sv-detail { flex: 1 1 auto; min-width: 0; overflow-y: auto; display: flex; flex-direction: column; }
 .sv-editor { padding: 20px; display: flex; flex-direction: column; gap: 14px; }
 .sv-editor .k-form-label { min-width: 64px; }

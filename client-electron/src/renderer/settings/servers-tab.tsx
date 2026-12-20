@@ -1,7 +1,8 @@
 // Settings → Servers (ServersSettings): the server list (status dot, name,
-// "Show in Sidebar", drag to reorder, + and −), the editor for the selected
-// or a new server, the local cache row, and the empty state with "Import
-// This Mac's binaryd Config". Server changes go to the main process, which
+// "Show in Sidebar", drag to reorder, + and −, and a menu with "Import
+// Servers from Binary…"), the editor for the selected or a new server, the
+// local cache row, and the empty state with "Import This Mac's binaryd
+// Config" and the import from Binary. Server changes go to the main process, which
 // saves servers.json and reconnects (B3); the list follows the network
 // process's `servers` message.
 
@@ -11,9 +12,10 @@ import { language, locale, tr } from '../../shared/i18n.ts';
 import { servers, type ServerState } from '../state/servers.ts';
 import { canHideServer, hiddenServers, setServerHidden } from '../state/server-visibility.ts';
 import { bridge, hasBridge } from '../ui/bridge.ts';
-import { Button, Checkbox, FormRow, FormSection, IconButton, SecureField, TextField, cx } from '../ui/controls.tsx';
+import { Button, Checkbox, FormRow, FormSection, IconButton, MenuButton, SecureField, TextField, cx } from '../ui/controls.tsx';
 import { ServerDot, Spinner } from '../ui/bits.tsx';
-import { confirm } from '../ui/dialogs.ts';
+import { alert, confirm } from '../ui/dialogs.ts';
+import type { ImportCandidate } from '../../shared/bridge.ts';
 import { formatBytes, localCache } from './local-cache.ts';
 
 /** The editor shows a new server ("+", or Add Server from elsewhere). */
@@ -121,6 +123,10 @@ function ServerList() {
           selected.value = null;
           if (hasBridge()) void bridge().removeServer(id);
         }} />
+        <span class="sv-bar-gap" />
+        <MenuButton icon="ellipsis" iconOnly help={tr('More')} items={[{ id: 'import', label: tr('Import Servers from Binary…') }]} onPick={(id) => {
+          if (id === 'import') void importFromBinary();
+        }} />
       </div>
     </div>
   );
@@ -155,8 +161,36 @@ function EmptyDetail() {
           if (r.ok && r.id) select(r.id);
         }}>{tr("Import This Mac's binaryd Config")}</Button>
       )}
+      {hasBridge() && <Button onClick={() => void importFromBinary()}>{tr('Import Servers from Binary…')}</Button>}
     </div>
   );
+}
+
+/** One line per server found: name and address, and whether it is already here (never a token: the page gets none). */
+export function importLines(found: ImportCandidate[]): string {
+  return found.map((s) => `${s.name || s.url} — ${s.url}${s.present ? ` (${tr('already added')})` : ''}`).join('\n');
+}
+
+/**
+ * Import Servers from Binary…: the main process reads the native app's
+ * servers.json now (and only now), this shows what it found, and on
+ * confirmation the new ones are added with their ids (src/main/import.ts).
+ */
+async function importFromBinary(): Promise<void> {
+  const r = await bridge().previewNativeServers();
+  if (!r.ok) return alert({ message: tr("Couldn't import servers from Binary"), detail: r.error, type: 'warning' });
+  const add = r.servers.filter((s) => !s.present);
+  if (!r.servers.length) return alert({ message: tr('Binary has no servers to import'), detail: r.file });
+  if (!add.length) return alert({ message: tr('Every server in Binary is already here'), detail: importLines(r.servers) });
+  const ok = await confirm({
+    message: add.length === 1 ? tr('Import 1 server from Binary?') : tr('Import {0} servers from Binary?', add.length),
+    detail: importLines(r.servers) + '\n\n' + tr('Their tokens are copied into this app\'s settings, readable only by you.'),
+    confirm: tr('Import'),
+  });
+  if (!ok) return;
+  const done = await bridge().importNativeServers(add.map((s) => s.id));
+  if (!done.ok) return alert({ message: tr("Couldn't import servers from Binary"), detail: done.error, type: 'warning' });
+  if (done.added[0]) select(done.added[0]);
 }
 
 /** Save needs an address with a host, and a token (typed, or already saved for this server). */

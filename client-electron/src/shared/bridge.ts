@@ -18,6 +18,17 @@ export interface FileBytes {
   bytes?: Uint8Array;
 }
 
+/** A server found in the native app's servers.json (no token), and whether one like it is already here. */
+export interface ImportCandidate {
+  id: string;
+  name: string;
+  url: string;
+  /** Already here: the same id, or the same address; false when it would be added. */
+  present: false | 'id' | 'address';
+}
+
+export type ImportPreview = { ok: true; file: string; servers: ImportCandidate[] } | { ok: false; error: string };
+
 export type SettingsTab = 'appearance' | 'servers' | 'agents' | 'shortcuts';
 
 export interface Bridge {
@@ -39,6 +50,10 @@ export interface Bridge {
   localServer(): Promise<{ name: string; url: string } | null>;
   /** Adds This Mac's binaryd config as a server. */
   importLocalServer(): Promise<ServerCheck>;
+  /** Settings → Servers → Import Servers from Binary…: reads the native app's servers.json now and lists what it holds (names and addresses only). */
+  previewNativeServers(): Promise<ImportPreview>;
+  /** Adds the listed servers that are not here yet, with their ids and tokens (the main process reads the file again). Resolves to the ids added. */
+  importNativeServers(ids: string[]): Promise<{ ok: true; added: string[] } | { ok: false; error: string }>;
 
   /** JSON files in the client's settings folder (src/main/files.ts lists the names). */
   readFile(name: string): Promise<unknown>;

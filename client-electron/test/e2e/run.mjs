@@ -61,6 +61,8 @@ function runApp(driver, onSignal, extra = {}) {
         E2E_SIGNALS: signals,
         E2E_SHOTS: process.env.E2E_SHOTS ?? '',
         E2E_PACKAGED: PACKAGED ? '1' : '',
+        // Never the real native app's folder (import.cjs points it at a made-up one).
+        BINARY_ELECTRON_IMPORT_DIR: join(sb.root, 'no-native-app'),
         ...extra,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -152,6 +154,25 @@ try {
       E2E_URL: sb.url, E2E_TOKEN: sb.token, E2E_AGENTS: sb.ids.agents, E2E_AGENT: sb.ids.agent, E2E_AGENT_FILE: sb.files.agent,
       E2E_PROJECT: sb.projects[3], E2E_CHAT_TASKS: join(sb.tmp, sb.dashed(sb.projects[1]), sb.ids.chat, 'tasks'),
     });
+  }
+  if (code === 0 && want('import')) {
+    // Import Servers from Binary… (import.cjs): a made-up native app folder, never the real one.
+    const sb2 = await startSandbox({ port: Number(process.env.E2E_PORT2 ?? port + 10), sessions: 20, log: () => {} });
+    const nativeDir = join(sb.root, 'native-binary');
+    mkdirSync(nativeDir, { recursive: true });
+    writeFileSync(join(nativeDir, 'servers.json'), JSON.stringify([
+      { id: 'E621E1F8-C36C-495A-93FC-0C247A3E6E5F', name: 'This Mac', url: sb.url, token: sb.token },
+      { id: '0B9F1C52-0000-4000-8000-0000000000B2', name: 'Second', url: sb2.url, token: sb2.token },
+      { id: '0B9F1C52-0000-4000-8000-0000000000D3', name: 'Nobody', url: 'http://127.0.0.1:9', token: 'bin_e2e_nobody_listens_here' },
+    ]), { mode: 0o600 });
+    // A settings folder of its own: one server (This Mac) before the import.
+    const importClient = join(sb.root, 'client-import');
+    mkdirSync(importClient, { recursive: true });
+    try {
+      code = await runApp('import.cjs', undefined, { BINARY_ELECTRON_IMPORT_DIR: nativeDir, BINARY_ELECTRON_DIR: importClient, E2E_CLIENT_DIR: importClient });
+    } finally {
+      await sb2.stop();
+    }
   }
   if (code === 0 && want('newsession')) {
     // The new-session screen, projects, the directory browser and Agent settings (newsession.cjs).
