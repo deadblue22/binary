@@ -6,8 +6,10 @@
 // MessagePort straight to the network process; so does the main process
 // itself, for notifications (session-watch.ts), so they run with no window.
 
-import { app, BrowserWindow, ipcMain, MessageChannelMain, nativeTheme, protocol, screen, shell, utilityProcess, type MessagePortMain, type UtilityProcess } from 'electron';
-import { readFileSync } from 'node:fs';
+import { app, BrowserWindow, clipboard, ClipboardItem, ipcMain, MessageChannelMain, nativeImage, nativeTheme, protocol, screen, shell, utilityProcess, type MessagePortMain, type UtilityProcess } from 'electron';
+import { randomUUID } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
 import { binaryHome, settingsDir } from './paths.ts';
 import { localServer, ServerList } from './servers.ts';
@@ -304,6 +306,18 @@ app.whenReady().then(async () => {
   ipcMain.handle('servers:move', (_e, id: string, to: number) => {
     servers.move(id, to);
     sendConfig();
+  });
+  // The transcript's image viewer: Copy, and Open in Preview (a temporary file in the default app).
+  ipcMain.handle('image:copy', async (_e, data: Uint8Array) => {
+    const img = nativeImage.createFromBuffer(Buffer.from(data));
+    if (img.isEmpty()) return;
+    await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(img.toPNG())], { type: 'image/png' }) })]);
+  });
+  ipcMain.handle('image:open', async (_e, data: Uint8Array, ext: string) => {
+    const safe = /^[a-z0-9]{1,5}$/.test(ext) ? ext : 'png';
+    const file = join(tmpdir(), `binary-image-${randomUUID().slice(0, 8)}.${safe}`);
+    writeFileSync(file, Buffer.from(data), { mode: 0o600 });
+    await shell.openPath(file);
   });
   ipcMain.handle('servers:remove', (_e, id: string) => {
     servers.remove(id);

@@ -100,4 +100,8 @@ export interface Bridge {
   onSelect(fn: (ref: { server: string; session: string }) => void): () => void;
   /** The window closes or the app quits: `fn` writes what the page holds; the main process waits for it. */
   onFlush(fn: () => Promise<void>): () => void;
+  /** Puts an image (encoded bytes) on the clipboard (the image viewer's Copy). */
+  copyImage(data: Uint8Array): Promise<void>;
+  /** Writes an image to a temporary file and opens it in the default app (the image viewer's Open in Preview). */
+  openImage(data: Uint8Array, ext: string): Promise<void>;
 }

@@ -57,6 +57,8 @@ const bridge: Bridge = {
   decodeImage: (bytes) => ipcRenderer.invoke('composer:decode-image', bytes),
   copyText: (text) => ipcRenderer.invoke('composer:copy', text),
   showInFolder: (path) => ipcRenderer.invoke('ui:show-in-folder', path),
+  copyImage: (data) => ipcRenderer.invoke('image:copy', data),
+  openImage: (data, ext) => ipcRenderer.invoke('image:open', data, ext),
 };
 
 contextBridge.exposeInMainWorld('binary', bridge);
