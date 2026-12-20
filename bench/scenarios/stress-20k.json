@@ -1,0 +1,36 @@
+{
+  "spec": 1,
+  "name": "stress-20k",
+  "fixture": "mixed-20k",
+  "viewport": {
+    "width": 1100,
+    "height": 900
+  },
+  "history": {
+    "all": true
+  },
+  "steps": [
+    {
+      "op": "wait",
+      "ms": 2500
+    },
+    {
+      "op": "scroll",
+      "label": "fling up",
+      "direction": "up",
+      "velocity": 20000,
+      "durationMs": 6000
+    },
+    {
+      "op": "wait",
+      "ms": 1000
+    },
+    {
+      "op": "scroll",
+      "label": "fling down",
+      "direction": "down",
+      "velocity": 20000,
+      "durationMs": 6000
+    }
+  ]
+}

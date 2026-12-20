@@ -6,3 +6,6 @@
 /client/iOS/Binary.xcodeproj/
 /client/iOS/build/
 /AGENTS.md
+/bench/fixtures/out/
+/bench/results/
+node_modules/

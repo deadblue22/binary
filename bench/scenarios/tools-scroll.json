@@ -1,0 +1,38 @@
+{
+  "spec": 1,
+  "name": "tools-scroll",
+  "fixture": "tools-5k",
+  "viewport": {
+    "width": 1100,
+    "height": 900
+  },
+  "history": {
+    "initialRows": 80,
+    "pageRows": 300,
+    "pageDelayMs": 60
+  },
+  "steps": [
+    {
+      "op": "wait",
+      "ms": 1500
+    },
+    {
+      "op": "scroll",
+      "label": "first visit",
+      "direction": "up",
+      "velocity": 3000,
+      "durationMs": 10000
+    },
+    {
+      "op": "wait",
+      "ms": 1000
+    },
+    {
+      "op": "scroll",
+      "label": "back down",
+      "direction": "down",
+      "velocity": 3000,
+      "durationMs": 5000
+    }
+  ]
+}

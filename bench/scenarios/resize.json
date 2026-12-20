@@ -1,0 +1,61 @@
+{
+  "spec": 1,
+  "name": "resize",
+  "fixture": "mixed-5k",
+  "viewport": {
+    "width": 1100,
+    "height": 900
+  },
+  "history": {
+    "initialRows": 80,
+    "pageRows": 300,
+    "pageDelayMs": 60
+  },
+  "steps": [
+    {
+      "op": "wait",
+      "ms": 1500
+    },
+    {
+      "op": "scroll",
+      "label": "before",
+      "direction": "up",
+      "velocity": 3000,
+      "durationMs": 3000
+    },
+    {
+      "op": "wait",
+      "ms": 800
+    },
+    {
+      "op": "resize",
+      "label": "narrower",
+      "dw": -220,
+      "settleMs": 600
+    },
+    {
+      "op": "scroll",
+      "label": "after narrowing",
+      "direction": "up",
+      "velocity": 3000,
+      "durationMs": 3000
+    },
+    {
+      "op": "wait",
+      "ms": 800
+    },
+    {
+      "op": "resize",
+      "label": "wider",
+      "dw": 220,
+      "settleMs": 600
+    },
+    {
+      "op": "scroll",
+      "label": "after widening",
+      "direction": "down",
+      "velocity": 3000,
+      "durationMs": 3000
+    }
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "spec": 1,
+  "name": "history-scroll",
+  "fixture": "mixed-5k",
+  "viewport": {
+    "width": 1100,
+    "height": 900
+  },
+  "history": {
+    "initialRows": 80,
+    "pageRows": 300,
+    "pageDelayMs": 60
+  },
+  "steps": [
+    {
+      "op": "wait",
+      "ms": 1500
+    },
+    {
+      "op": "scroll",
+      "label": "first visit",
+      "direction": "up",
+      "velocity": 3000,
+      "durationMs": 12000
+    },
+    {
+      "op": "wait",
+      "ms": 1000
+    },
+    {
+      "op": "scroll",
+      "label": "back down",
+      "direction": "down",
+      "velocity": 3000,
+      "durationMs": 6000
+    },
+    {
+      "op": "wait",
+      "ms": 1000
+    },
+    {
+      "op": "scroll",
+      "label": "second visit",
+      "direction": "up",
+      "velocity": 3000,
+      "durationMs": 6000
+    }
+  ]
+}

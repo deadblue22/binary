@@ -1,0 +1,56 @@
+{
+  "spec": 1,
+  "name": "stream",
+  "fixture": "prose-2k",
+  "viewport": {
+    "width": 1100,
+    "height": 900
+  },
+  "history": {
+    "initialRows": 80,
+    "pageRows": 300,
+    "pageDelayMs": 60
+  },
+  "steps": [
+    {
+      "op": "wait",
+      "ms": 1500
+    },
+    {
+      "op": "stream",
+      "label": "following the end",
+      "chars": 6000,
+      "charsPerSecond": 400,
+      "chunkMs": 33
+    },
+    {
+      "op": "wait",
+      "ms": 800
+    },
+    {
+      "op": "scroll",
+      "label": "scroll away",
+      "direction": "up",
+      "velocity": 1500,
+      "durationMs": 800
+    },
+    {
+      "op": "wait",
+      "ms": 500
+    },
+    {
+      "op": "stream",
+      "label": "scrolled away",
+      "chars": 3000,
+      "charsPerSecond": 400,
+      "chunkMs": 33
+    },
+    {
+      "op": "toBottom"
+    },
+    {
+      "op": "wait",
+      "ms": 500
+    }
+  ]
+}

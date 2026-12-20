@@ -1,0 +1,36 @@
+{
+  "spec": 1,
+  "name": "fling",
+  "fixture": "mixed-5k",
+  "viewport": {
+    "width": 1100,
+    "height": 900
+  },
+  "history": {
+    "all": true
+  },
+  "steps": [
+    {
+      "op": "wait",
+      "ms": 2000
+    },
+    {
+      "op": "scroll",
+      "label": "fling up",
+      "direction": "up",
+      "velocity": 12000,
+      "durationMs": 5000
+    },
+    {
+      "op": "wait",
+      "ms": 1000
+    },
+    {
+      "op": "scroll",
+      "label": "fling down",
+      "direction": "down",
+      "velocity": 12000,
+      "durationMs": 5000
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "spec": 1,
+  "name": "toggle",
+  "fixture": "tools-5k",
+  "viewport": {
+    "width": 1100,
+    "height": 900
+  },
+  "history": {
+    "initialRows": 80,
+    "pageRows": 300,
+    "pageDelayMs": 60
+  },
+  "steps": [
+    {
+      "op": "wait",
+      "ms": 1500
+    },
+    {
+      "op": "scroll",
+      "label": "position",
+      "direction": "up",
+      "velocity": 1500,
+      "durationMs": 1000
+    },
+    {
+      "op": "wait",
+      "ms": 800
+    },
+    {
+      "op": "toggle",
+      "label": "open and close",
+      "count": 8,
+      "intervalMs": 400,
+      "close": true
+    }
+  ]
+}
