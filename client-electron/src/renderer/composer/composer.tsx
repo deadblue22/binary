@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { tr } from '../../shared/i18n.ts';
 import type { SessionController } from '../state/session.ts';
+import { isViewOnly } from '../state/servers.ts';
 import { isBusy, status } from '../ui/status.ts';
 
 export function Composer({ ctl }: { ctl: SessionController }) {
@@ -14,7 +15,7 @@ export function Composer({ ctl }: { ctl: SessionController }) {
   const box = useRef<HTMLTextAreaElement>(null);
   const s = ctl.summary.value;
   const busy = s ? isBusy(status(s)) : false;
-  const viewOnly = !!s && (!!s.sshHost || s.cwdExists === false);
+  const viewOnly = !!s && isViewOnly(ctl.server, s);
 
   useEffect(() => {
     setText('');

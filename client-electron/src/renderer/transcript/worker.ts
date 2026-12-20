@@ -8,6 +8,7 @@ import { TranscriptModel, type ItemOp } from './items.ts';
 import { prepareItem, type PreparedRow } from './prep.ts';
 import type { FromWorker, PackedOp, PackedRows, ToWorker } from './worker-protocol.ts';
 import type { Entry } from '../../shared/wire.ts';
+import { OutgoingSettler } from '../state/outgoing.ts';
 
 interface View {
   model: TranscriptModel;
@@ -15,6 +16,16 @@ interface View {
   cwd?: string;
   home?: string;
   fixture?: FixtureRow[];
+  outgoing: OutgoingSettler;
+}
+
+type UserItem = { id: string; text: string };
+
+/** User rows that arrived with these ops (not older pages): candidates for an outgoing message's copy. */
+function newUserRows(ops: ItemOp[]): UserItem[] {
+  const out: UserItem[] = [];
+  for (const op of ops) if (op.op === 'reset' || op.op === 'append') for (const it of op.items) if (it.kind === 'user') out.push(it);
+  return out;
 }
 
 const views = new Map<number, View>();
@@ -59,14 +70,15 @@ function pack(view: number, v: View, ops: ItemOp[]): void {
   at[bodies.length] = pos;
   for (const { rows, start } of pending) for (let j = 0; j < rows.offsets.length; j++) rows.offsets[j] = at[start + j];
   const out = buf.slice(0, pos).buffer;
-  post({ type: 'ops', view, ops: packedOps, buf: out, firstSeq: v.model.firstSeq }, [out]);
+  const settled = v.outgoing.list.length ? v.outgoing.settle(newUserRows(ops)) : [];
+  post({ type: 'ops', view, ops: packedOps, buf: out, firstSeq: v.model.firstSeq, ...(settled.length && { settled }) }, [out]);
 }
 
 self.onmessage = async (e: MessageEvent<ToWorker>) => {
   const m = e.data;
   try {
     if (m.type === 'open') {
-      views.set(m.view, { model: new TranscriptModel(), colWidth: m.colWidth, cwd: m.cwd, home: m.home });
+      views.set(m.view, { model: new TranscriptModel(), colWidth: m.colWidth, cwd: m.cwd, home: m.home, outgoing: new OutgoingSettler() });
       return;
     }
     if (m.type === 'close') {
@@ -84,6 +96,22 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
         break;
       case 'page':
         pack(m.view, v, v.model.prepend(JSON.parse(m.json) as Entry[], m.hasMore));
+        break;
+      case 'outgoing': {
+        const before: string[] = [];
+        for (const it of v.model.items) if (it.kind === 'user') before.push(it.id);
+        v.outgoing.add(m.id, m.text, before);
+        break;
+      }
+      case 'outgoingSent': {
+        v.outgoing.markSent(m.id);
+        // Its copy may have arrived before the server's answer did.
+        const ids = v.outgoing.settle(v.model.items.filter((it): it is Extract<typeof it, { kind: 'user' }> => it.kind === 'user'));
+        if (ids.length) post({ type: 'settled', view: m.view, ids });
+        break;
+      }
+      case 'outgoingDrop':
+        v.outgoing.remove(m.id);
         break;
       case 'fixture': {
         const res = await fetch(m.url);

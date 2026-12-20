@@ -11,6 +11,10 @@ export type ToWorker =
   | { type: 'snapshot'; view: number; json: string; hasMore: boolean }
   | { type: 'entries'; view: number; json: string }
   | { type: 'page'; view: number; json: string; hasMore: boolean }
+  /** An outgoing message shown until its copy arrives (state/outgoing.ts); settled ids come back with `ops` or `settled`. */
+  | { type: 'outgoing'; view: number; id: string; text: string }
+  | { type: 'outgoingSent'; view: number; id: string }
+  | { type: 'outgoingDrop'; view: number; id: string }
   /** Benchmark only: load a fixture (bench/SPEC.md) and serve it as entries. */
   | { type: 'fixture'; view: number; url: string }
   | { type: 'fixturePage'; view: number; from: number; to: number; reset: boolean };
@@ -29,6 +33,8 @@ export type PackedOp =
   | { op: 'remove'; index: number };
 
 export type FromWorker =
-  | { type: 'ops'; view: number; ops: PackedOp[]; buf: ArrayBuffer; firstSeq: number }
+  | { type: 'ops'; view: number; ops: PackedOp[]; buf: ArrayBuffer; firstSeq: number; settled?: string[] }
+  /** Outgoing messages whose copy is now among the rows. */
+  | { type: 'settled'; view: number; ids: string[] }
   | { type: 'fixture'; view: number; rows: number; name: string; stream: string }
   | { type: 'error'; view: number; message: string };

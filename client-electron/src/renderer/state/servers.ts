@@ -8,6 +8,7 @@ import type { ConnStatus, ServerView } from '../../shared/protocol.ts';
 import type { ServerInfo, Summary } from '../../shared/wire.ts';
 import { NetClient } from './net-client.ts';
 import { SessionListModel } from './session-list.ts';
+import { isUnseen } from '../ui/status.ts';
 
 export interface ServerState {
   view: ServerView;
@@ -94,4 +95,67 @@ export function startServers(): void {
   setInterval(() => {
     if (list.tick()) scheduleList();
   }, 1000);
+}
+
+// ---- mark seen, view-only, language, cache (the Swift ServerConnection's) ----------
+
+/**
+ * Tells the server the user has seen the session as it is now, so no client
+ * shows it as unseen (POST /sessions/{id}/seen). Only `seenAt` is taken from
+ * the answer: the rest of it may be older than what the streams brought.
+ */
+export async function markSeen(server: string, id: string): Promise<void> {
+  const s0 = summaryOf(server, id);
+  if (!s0 || !isUnseen(s0)) return;
+  let r: Summary;
+  try {
+    r = await net.call.markSeen(server, id);
+  } catch {
+    return;
+  }
+  const s = summaryOf(server, id);
+  if (!s || s.seenAt === r.seenAt) return;
+  upsertSummary(server, { ...s, seenAt: r.seenAt });
+}
+
+const folderKey = (server: string, id: string) => server + '\n' + id;
+
+/** Sessions whose folder turned out to be missing on their server (checked when opened, or learned from a failed send). */
+export const missingFolders = signal<ReadonlySet<string>>(new Set());
+
+export function markFolderMissing(server: string, id: string): void {
+  const k = folderKey(server, id);
+  if (missingFolders.peek().has(k)) return;
+  missingFolders.value = new Set([...missingFolders.peek(), k]);
+}
+
+/**
+ * Sessions Binary can show but not drive: they ran elsewhere (SSH), or their
+ * folder is not on the server's machine. Reads the `missingFolders` signal.
+ */
+export function isViewOnly(server: string, s: Summary): boolean {
+  return !!s.sshHost || s.cwdExists === false || missingFolders.value.has(folderKey(server, s.id));
+}
+
+/** Checks the folder once when the server does not say whether it exists (GET /fs/dirs?path=cwd). */
+export async function checkFolder(server: string, s: Summary): Promise<void> {
+  if (s.cwdExists !== undefined || s.sshHost || !s.cwd || missingFolders.peek().has(folderKey(server, s.id))) return;
+  try {
+    if ((await net.call.checkFolder(server, s.cwd)) === 'missing') markFolderMissing(server, s.id);
+  } catch {}
+}
+
+/** Reconnects every server and session stream with the new UI language ('en' / 'zh'); the server words its text in it. */
+export function setLanguage(lang: string): Promise<void> {
+  return net.call.setLanguage(lang);
+}
+
+/** Bytes the local cache takes on disk. */
+export function cacheSize(): Promise<number> {
+  return net.call.cacheSize();
+}
+
+/** Drops the local cache, in memory and on disk. */
+export function clearCache(): Promise<void> {
+  return net.call.clearCache();
 }

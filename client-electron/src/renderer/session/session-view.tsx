@@ -69,6 +69,7 @@ export function SessionView() {
       <div class={'transcript' + (ctl ? '' : ' invisible')} ref={host}>
         <div class="column" />
       </div>
+      {ctl && <SavedCopyHint ctl={ctl} />}
       {!ctl && <div class="placeholder">{tr('Select a session')}</div>}
       {ctl && <Notice ctl={ctl} />}
       {ctl && <PermissionCards ctl={ctl} />}
@@ -89,9 +90,11 @@ function Header({ ctl }: { ctl: SessionController }) {
         <div class="sub">
           {server && (server.view.name || server.info?.name)}
           {s?.cwd ? ' · ' + tildePath(s.cwd, server?.info?.home) : ''}
-          {!ctl.connected.value && ctl.loaded.value ? ' · ' + tr('Reconnecting…') : ''}
         </div>
       </div>
+      {!ctl.connected.value && ctl.loaded.value && (
+        <span class="link-lost" role="img" title={tr('Lost the live connection to the server; reconnecting')} aria-label={tr('Lost the live connection to the server; reconnecting')} />
+      )}
       <div class={'state ' + st}>
         {s && (st !== 'idle' || s.live) && <span class={`ind dot dot-${st === 'starting' ? 'running' : st === 'idle' ? 'live' : st}`} />}
         {s && (busy ? (s.activity || stateLabel(st)) : stateLabel(st))}
@@ -112,6 +115,18 @@ function Notice({ ctl }: { ctl: SessionController }) {
     <div class="notice" role="status">
       <span>{text}</span>
       <button class="mini" onClick={() => (ctl.notice.value = null)}>×</button>
+    </div>
+  );
+}
+
+/** Over a transcript shown from the local cache until the server answers (Swift SavedCopyHint). */
+function SavedCopyHint({ ctl }: { ctl: SessionController }) {
+  if (!ctl.refreshing.value) return null;
+  const offline = servers.value.find((x) => x.view.id === ctl.server)?.status.kind !== 'online';
+  return (
+    <div class="saved-copy" role="status">
+      <span class={offline ? 'ic-offline' : 'spinner'} />
+      {offline ? tr('Offline · saved copy') : tr('Updating…')}
     </div>
   );
 }

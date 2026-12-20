@@ -130,8 +130,18 @@
   overflow-wrap: anywhere;
 }
 .transcript .row.user .time { margin-top: 6px; padding-right: 6px; font-size: var(--small); line-height: 14px; color: var(--text-faint); }
-.transcript .images { display: flex; gap: 8px; margin-bottom: 6px; }
+.transcript .images { display: flex; gap: 8px; margin-bottom: 6px; height: 150px; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+.transcript .images.one { height: 240px; }
 .transcript .img-ph { width: 150px; height: 100px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-alt); }
+/* Thumbnails at the strip's height, at most 1.6 times as wide (Swift ImageAttachments). */
+.transcript .images img { flex: none; height: 100%; max-width: 240px; object-fit: cover; border-radius: 10px; cursor: zoom-in; }
+.transcript .images.one img { max-width: 384px; }
+.transcript .img-missing { flex: none; align-self: center; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--surface-alt); color: var(--text-muted); font-size: var(--caption); line-height: 18px; }
+
+/* Messages sent from here until the server's copy arrives (state/outgoing.ts), after the rows. */
+.transcript .outgoing { position: absolute; top: 0; left: 0; right: 0; display: flex; flex-direction: column; gap: 16px; }
+.transcript .outgoing > .row { position: relative; }
 
 /* ---- Markdown ------------------------------------------------------------------------------- */
 

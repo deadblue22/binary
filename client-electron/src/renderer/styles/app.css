@@ -23,6 +23,15 @@ body { font: var(--base)/1.45 var(--font); color: var(--text); background: var(-
 .placeholder { position: absolute; inset: 52px 0 0; display: flex; align-items: center; justify-content: center; color: var(--text-faint); }
 .notice { margin: 0 var(--gutter) 8px; padding: 6px 10px; display: flex; gap: 8px; align-items: center; border-radius: var(--control-radius); background: color-mix(in srgb, var(--warning) 12%, var(--surface)); color: var(--text); font-size: var(--callout); }
 .notice span { flex: 1; }
+/* Session stream state (state/session.ts): the saved-copy capsule over the transcript, the lost-link icon in the header. */
+.saved-copy { position: absolute; top: 60px; left: 50%; transform: translateX(-50%); z-index: 2; display: flex; align-items: center; gap: 6px;
+  padding: 4px 10px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 1px 3px var(--shadow);
+  font-size: var(--small); color: var(--text-muted); pointer-events: none; white-space: nowrap; }
+.saved-copy .spinner { width: 9px; height: 9px; border: 1.5px solid var(--text-faint); border-top-color: transparent; border-radius: 50%; animation: spin 0.9s linear infinite; }
+.saved-copy .ic-offline, .toolbar .link-lost { flex: none; width: 12px; height: 12px; background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round'%3E%3Cpath d='M1.5 6a9.5 9.5 0 0113 0M4 8.7a6 6 0 018 0M6.6 11.3a2.4 2.4 0 012.8 0M2 2l12 12'/%3E%3C/svg%3E") center / 12px no-repeat; }
+.toolbar .link-lost { width: 16px; height: 16px; color: var(--warning); -webkit-mask-size: 15px;
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round'%3E%3Cpath d='M1.2 6.2a9.5 9.5 0 0110.3-2M3.7 8.9a6 6 0 015.8-1.6M6.4 11.5a2.4 2.4 0 012.4-.4M13.5 4v5.5M13.5 12v.4'/%3E%3C/svg%3E"); }
 
 /* ---- controls ---- */
 button { font: inherit; font-size: var(--callout); border-radius: var(--control-radius); border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); padding: 4px 12px; cursor: default; }

@@ -58,6 +58,8 @@ export interface RowMeta {
   /** User rows: time under the bubble, image count. */
   time?: string;
   images?: number;
+  /** User rows: each image's server key (null when the server gave none), for its app://app/image/… URL. */
+  imageKeys?: (string | null)[];
 }
 
 export interface PreparedRow {
@@ -159,9 +161,11 @@ export function estimateMarkdown(tokens: Token[], width: number): number {
   return Math.round(h + Math.max(0, blocks - 1) * L.paraGap);
 }
 
-export function estimateUser(text: string, colWidth: number, hasTime: boolean): number {
+export function estimateUser(text: string, colWidth: number, hasTime: boolean, images = 0): number {
   const inner = colWidth - L.bubbleSpace - L.bubblePadX;
-  return L.userTop + (text ? wrapLines(text, inner) * L.textLine + L.bubblePadY : 0) + (hasTime ? L.userTime : 0);
+  // Image strip: 240 tall for one image, 150 for several, 6 above the bubble.
+  const strip = images ? (images === 1 ? 240 : 150) + 6 : 0;
+  return L.userTop + strip + (text ? wrapLines(text, inner) * L.textLine + L.bubblePadY : 0) + (hasTime ? L.userTime : 0);
 }
 
 function short(s: string, n = 240): string {
@@ -256,7 +260,10 @@ export function prepareItem(it: Item, colWidth: number, ctx: { cwd?: string; hom
       const time = clock(it.time);
       const text = it.text.trim();
       return {
-        meta: { k: KIND.user, id: it.id, est: estimateUser(text, colWidth, !!time), time, images: it.images.length },
+        meta: {
+          k: KIND.user, id: it.id, est: estimateUser(text, colWidth, !!time, it.images.length), time, images: it.images.length,
+          ...(it.images.length && { imageKeys: it.images }),
+        },
         body: esc(text),
       };
     }

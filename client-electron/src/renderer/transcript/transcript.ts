@@ -17,7 +17,7 @@
 // rows before it stays O(log n).
 
 import { Fenwick } from './fenwick.ts';
-import { KIND, L, ST, type RowMeta } from './prep.ts';
+import { esc, KIND, L, ST, type RowMeta } from './prep.ts';
 import { StreamingMarkdown } from './stream.ts';
 import type { PackedOp, PackedRows } from './worker-protocol.ts';
 import { tr } from '../../shared/i18n.ts';
@@ -86,6 +86,8 @@ export class Transcript {
   /** The view came within a viewport of the top of the loaded rows and more exist. */
   onNearTop: (() => void) | null = null;
   clickHook: ((row: Row, e: MouseEvent) => void) | null = null;
+  /** The URL of a user message's image by its server key (state/session.ts sets it per session; see shared/protocol.ts imageUrl). */
+  imageUrl: ((key: string) => string) | null = null;
 
   private written = -1;
   private maxTopWritten = 0;
@@ -102,6 +104,11 @@ export class Transcript {
   private streamEnd = false;
   private frameRequested = false;
   private raf: (() => void) | null = null;
+  /** Messages sent from here that the rows do not show yet: drawn after the rows, before the streaming tail. */
+  private outgoing: { id: string; text: string; sent: boolean }[] = [];
+  private outEl: HTMLElement | null = null;
+  private outH = 0;
+  private outDirty = false;
 
   constructor(scroller: HTMLElement, opts: TranscriptOptions = {}) {
     this.scroller = scroller;
@@ -110,6 +117,11 @@ export class Transcript {
     this.vh = scroller.clientHeight;
     this.colWidth = this.column.clientWidth;
     this.column.addEventListener('click', (e) => this.onClick(e));
+    // An image the server no longer has: the strip keeps its height, so the row does not move.
+    this.column.addEventListener('error', (e) => {
+      const img = e.target;
+      if (img instanceof HTMLImageElement && img.parentElement?.classList.contains('images')) img.replaceWith(missingImage());
+    }, true);
   }
 
   /** Drives frames itself (the app); the benchmark calls frame() from its own loop instead. */
@@ -156,6 +168,13 @@ export class Transcript {
     this.request();
   }
 
+  /** The outgoing messages to show (in order), applied at the next frame. */
+  setOutgoing(list: { id: string; text: string; sent: boolean }[]): void {
+    this.outgoing = list;
+    this.outDirty = true;
+    this.request();
+  }
+
   setBusy(busy: boolean): void {
     this.column.classList.toggle('busy', busy);
   }
@@ -180,7 +199,7 @@ export class Transcript {
   gapAfter(i: number): number {
     const n = this.rows.length;
     if (i + 1 > n) return 0;
-    if (i + 1 === n) return this.tail ? L.gap : 0;
+    if (i + 1 === n) return this.tail || this.outH ? L.gap : 0;
     // Tight below a collapsed tool/thinking line when the next row is one too,
     // opened or not: opening a row does not move its own header.
     const k = this.rows[i + 1].meta.k;
@@ -217,7 +236,7 @@ export class Transcript {
   }
 
   contentHeight(): number {
-    return PAD + this.fen.total() + (this.tail ? this.tail.h : 0) + PAD;
+    return PAD + this.fen.total() + this.outSlot() + (this.tail ? this.tail.h : 0) + PAD;
   }
 
   maxTop(): number {
@@ -228,7 +247,7 @@ export class Transcript {
   rowAt(y: number): number {
     const n = this.rows.length;
     if (!n) return this.tail ? 0 : -1;
-    if (this.tail && y >= PAD + this.fen.total()) return n;
+    if (this.tail && y >= PAD + this.fen.total() + this.outSlot()) return n;
     return this.fen.find(Math.max(0, y - PAD));
   }
 
@@ -280,13 +299,60 @@ export class Transcript {
       el = document.createElement('div');
       el.className = 'row user';
       let html = '';
-      if (m.images) html += `<div class="images">${'<span class="img-ph"></span>'.repeat(Math.min(m.images, 20))}</div>`;
+      if (m.images) html += this.imagesHtml(m);
       const text = this.body(r);
       if (text) html += `<div class="bubble">${text}</div>`;
       if (m.time) html += `<div class="time">${m.time}</div>`;
       el.innerHTML = html;
     }
     return el;
+  }
+
+  private imagesHtml(m: RowMeta): string {
+    const n = Math.min(m.images ?? 0, 20);
+    const keys = m.imageKeys;
+    let inner = '';
+    for (let j = 0; j < n; j++) {
+      const key = keys?.[j];
+      if (!keys) inner += '<span class="img-ph"></span>';
+      else if (key && this.imageUrl) inner += `<img src="${esc(this.imageUrl(key))}" alt="" draggable="false" title="${esc(tr('Click to enlarge'))}">`;
+      else inner += missingImage().outerHTML;
+    }
+    return `<div class="images${n === 1 ? ' one' : ''}">${inner}</div>`;
+  }
+
+  /** The outgoing block's space: its height, and the gap to a streaming tail below it. */
+  private outSlot(): number {
+    return this.outH ? this.outH + (this.tail ? L.gap : 0) : 0;
+  }
+
+  /** Rebuilds and measures the outgoing block (on send and settle, not per frame). */
+  private applyOutgoing(): void {
+    this.outDirty = false;
+    const n = this.rows.length;
+    if (!this.outgoing.length) {
+      this.outEl?.remove();
+      this.outEl = null;
+      if (this.outH) {
+        this.outH = 0;
+        this.updateSlot(n - 1);
+      }
+      return;
+    }
+    if (!this.outEl) {
+      this.outEl = document.createElement('div');
+      this.outEl.className = 'outgoing';
+      this.column.appendChild(this.outEl);
+    }
+    this.outEl.innerHTML = this.outgoing
+      .map((o) => `<div class="row user out" data-out="${esc(o.id)}"><div class="bubble">${esc(o.text)}</div><div class="time">${esc(o.sent ? tr('Sent') : tr('Sending…'))}</div></div>`)
+      .join('');
+    const h = this.outEl.getBoundingClientRect().height;
+    if (h !== this.outH) {
+      const had = !!this.outH;
+      this.outH = h;
+      if (had !== !!h) this.updateSlot(n - 1);
+    }
   }
 
   private fillLine(el: HTMLElement, m: RowMeta, streaming: boolean): void {
@@ -577,6 +643,7 @@ export class Transcript {
     if (this.queued.length) this.applyQueued(changed);
     const streamed = this.applyStream();
     if (streamed) changed.add(streamed);
+    if (this.outDirty) this.applyOutgoing();
     if (anchor && (anchor.i >= this.rows.length ? anchor !== this.tail : this.rows[anchor.i] !== anchor)) anchor = null;
     if (anchor === null && !this.follow && this.rows.length) anchor = this.row(this.rowAt(top));
     const anchorTop = () => (anchor ? this.rowTop(anchor.i) - anchorOff : top);
@@ -659,8 +726,12 @@ export class Transcript {
       this.column.style.height = ch + 'px';
       this.lastCh = ch;
     }
+    if (this.outEl) {
+      const y = PAD + this.fen.total();
+      this.outEl.style.transform = `translateY(${y}px)`;
+    }
     for (const r of this.mounted) {
-      const y = this.rowTop(r.i);
+      const y = this.rowTop(r.i) + (r === this.tail ? this.outSlot() : 0);
       if (y !== r.y) {
         r.y = y;
         r.el!.style.transform = `translateY(${y}px)`;
@@ -731,6 +802,7 @@ export class Transcript {
     const cw = this.column.clientWidth;
     if (cw !== this.colWidth) {
       this.colWidth = cw;
+      if (this.outgoing.length) this.outDirty = true;
       // Width-dependent rows keep their old height as the estimate and are
       // measured again when they come near the view.
       for (const r of this.rows) if (!isLineKind(r.meta.k) || r.expanded) r.measured = false;
@@ -755,12 +827,24 @@ export class Transcript {
     this.dirty.clear();
     this.toggled.length = 0;
     this.hasMore = false;
+    this.outgoing = [];
+    this.outEl?.remove();
+    this.outEl = null;
+    this.outH = 0;
+    this.outDirty = false;
     this.follow = true;
     this.top = 0;
     this.written = -1;
     this.rebuildSlots();
     this.request();
   }
+}
+
+function missingImage(): HTMLElement {
+  const el = document.createElement('span');
+  el.className = 'img-missing';
+  el.textContent = tr('Image unavailable');
+  return el;
 }
 
 function lastLine(s: string): string {
