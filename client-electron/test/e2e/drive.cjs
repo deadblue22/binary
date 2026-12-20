@@ -4,7 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-exports.run = async ({ win, evaluate }) => {
+exports.run = async ({ win, evaluate, openSettings }) => {
   const wc = win.webContents;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const log = (...a) => console.log('[e2e]', ...a);
@@ -127,4 +127,170 @@ exports.run = async ({ win, evaluate }) => {
   const found = await until('search results', `const r = B.list.rows(0, B.list.count()).filter((x) => x.t === 'session'); return r.length >= 1 && r.length`);
   log(`search "Say hello": ${found} row(s)`);
   await shot('7-search');
+
+  // 8. Text size: the actions registry runs the appearance actions; the theme follows; the ends disable them.
+  const clientDir = process.env.E2E_CLIENT_DIR;
+  const readJson = (f) => { try { return JSON.parse(fs.readFileSync(path.join(clientDir, f), 'utf8')); } catch { return undefined; } };
+  const baseOf = (w) => w.webContents.executeJavaScript(`getComputedStyle(document.documentElement).getPropertyValue('--base').trim()`);
+  await js(`B.runAction('biggerText'); return true`);
+  await until('large text', `return document.documentElement.dataset.size === 'large'`);
+  if ((await baseOf(win)) !== '16px') throw new Error('--base not 16px at Large');
+  await js(`B.runAction('biggerText'); return true`);
+  await until('extra large text', `return document.documentElement.dataset.size === 'xlarge'`);
+  if (await js(`return B.runAction('biggerText')`)) throw new Error('Bigger Text ran at the largest size');
+  await shot('8-xlarge');
+  await js(`B.runAction('defaultTextSize'); return true`);
+  await until('default text', `return document.documentElement.dataset.size === 'medium'`);
+  await until('appearance.json saved', `return true`);
+  for (let i = 0; i < 40 && readJson('appearance.json')?.fontSize !== 'medium'; i++) await sleep(50);
+  const ap = readJson('appearance.json');
+  if (JSON.stringify(Object.keys(ap)) !== JSON.stringify(['fontSize', 'inspector', 'language', 'mode', 'style'])) throw new Error('appearance.json keys ' + JSON.stringify(ap));
+  log('text size: Bigger Text to Extra Large (then disabled), Default Text Size back to Medium; appearance.json', JSON.stringify(ap));
+
+  // 9. The Settings window: a window of its own on the same page, with its own port to the network process.
+  const sw = openSettings('appearance');
+  await new Promise((r) => sw.webContents.once('did-finish-load', r));
+  for (let i = 0; i < 100 && !sw.isVisible(); i++) await sleep(50);
+  await sleep(300);
+  const S = (code) => sw.webContents.executeJavaScript(`(() => { const B = window.__binary; ${code} })()`);
+  async function suntil(what, code, ms = 15000) {
+    const t0 = Date.now();
+    for (;;) {
+      const v = await S(code);
+      if (v) return v;
+      if (Date.now() - t0 > ms) throw new Error('timed out waiting for ' + what);
+      await sleep(50);
+    }
+  }
+  async function sclick(selectorCode) {
+    const r = await S(`const el = ${selectorCode}; if (!el) return null; el.scrollIntoView({ block: 'nearest' }); const b = el.getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) };`);
+    if (!r) throw new Error('nothing to click in Settings: ' + selectorCode);
+    sw.webContents.sendInputEvent({ type: 'mouseMove', x: r.x, y: r.y });
+    sw.webContents.sendInputEvent({ type: 'mouseDown', x: r.x, y: r.y, button: 'left', clickCount: 1 });
+    sw.webContents.sendInputEvent({ type: 'mouseUp', x: r.x, y: r.y, button: 'left', clickCount: 1 });
+  }
+  const sshot = async (name) => {
+    if (!shots) return;
+    fs.writeFileSync(path.join(shots, name + '.png'), (await sw.webContents.capturePage()).toPNG());
+  };
+  const [sw0, sh0] = sw.getContentSize();
+  if (sw0 !== 700 || sh0 !== 600 || sw.isResizable()) throw new Error(`Settings window ${sw0}x${sh0}, resizable ${sw.isResizable()}`);
+  await suntil('appearance tab', `return document.querySelectorAll('.ap-card').length === 2 && document.querySelectorAll('.k-segmented').length === 3`);
+  await sshot('9-settings-appearance');
+  const segment = (label) => `[...document.querySelectorAll('.k-segment')].find((b) => b.textContent === ${JSON.stringify(label)})`;
+  // Style and mode from Settings reach the main window.
+  await sclick(`document.querySelectorAll('.ap-card')[1]`);
+  await until('Primary in the main window', `return document.documentElement.dataset.style === 'primary'`);
+  await sclick(segment('Dark'));
+  for (let i = 0; i < 100 && require('electron').nativeTheme.themeSource !== 'dark'; i++) await sleep(50);
+  await until('dark mode in the main window', `return matchMedia('(prefers-color-scheme: dark)').matches`);
+  const source = require('electron').nativeTheme.themeSource;
+  if (source !== 'dark') throw new Error('nativeTheme.themeSource ' + source);
+  const bg = await js(`return getComputedStyle(document.body).backgroundColor`);
+  log(`Settings: Primary + Dark applied in the main window (themeSource ${source}, body ${bg})`);
+  await sleep(300);
+  await shot('10-primary-dark');
+  await sshot('10-settings-primary-dark');
+  await sclick(segment('Light'));
+  await until('light mode', `return !matchMedia('(prefers-color-scheme: dark)').matches`);
+  await sleep(300);
+  await shot('11-primary-light');
+  await sshot('11-settings-primary-light');
+  await sclick(segment('System'));
+  await sclick(`document.querySelectorAll('.ap-card')[0]`);
+  await until('Binary again', `return document.documentElement.dataset.style === 'binary'`);
+
+  // 10. Language: the whole UI switches; streams reconnect (the server words its text in the new language).
+  await sclick(segment('中文'));
+  await until('Chinese in the main window', `return document.documentElement.lang === 'zh-Hans' && document.querySelector('.sidebar-footer')?.textContent.includes('添加服务器')`);
+  await suntil('Chinese in Settings', `return [...document.querySelectorAll('.settings-tab')].some((t) => t.textContent.includes('外观'))`);
+  await until('server back online after the switch', `return B.servers.value[0]?.status.kind === 'online'`);
+  await until('list again', `const s = B.list.server(B.servers.value[0].view.id); return s && s.nodes.size > 1000`);
+  await sleep(300);
+  await shot('12-chinese');
+  await sshot('12-settings-chinese');
+  await sclick(segment('English'));
+  await until('English again', `return document.querySelector('.sidebar-footer')?.textContent.includes('Add Server')`);
+  if (readJson('appearance.json')?.language !== 'en') throw new Error('language not saved');
+  log('language: switched to Chinese and back; the window rebuilt, the server reconnected');
+
+  // 11. Servers tab: the list, the editor, Test Connection, Save.
+  await sclick(`[...document.querySelectorAll('.settings-tab')][1]`);
+  await suntil('servers tab', `return document.querySelectorAll('.sv-row').length === 1 && !!document.querySelector('.sv-row .sdot.online')`);
+  await sshot('13-settings-servers-empty');
+  await sclick(`document.querySelector('.sv-row .sv-name')`);
+  await suntil('editor', `return !!document.querySelector('.sv-editor')`);
+  const typeInto = (label, text) => S(`const i = document.querySelector('.sv-editor input[aria-label=${JSON.stringify(label)}]'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, ${JSON.stringify(text)}); i.dispatchEvent(new Event('input', { bubbles: true })); return true`);
+  await sclick(`[...document.querySelectorAll('.sv-editor button')].find((b) => b.textContent === 'Test Connection')`);
+  const result = await suntil('test result', `return document.querySelector('.sv-result.ok')?.textContent`);
+  if (!/ · .*\/.* · claude /.test(result)) throw new Error('test result ' + result);
+  await typeInto('Name', 'Sandbox');
+  await sclick(`[...document.querySelectorAll('.sv-editor button')].find((b) => b.textContent === 'Save')`);
+  for (let i = 0; i < 40 && JSON.parse(fs.readFileSync(path.join(clientDir, 'servers.json'), 'utf8'))[0].name !== 'Sandbox'; i++) await sleep(50);
+  const saved = JSON.parse(fs.readFileSync(path.join(clientDir, 'servers.json'), 'utf8'));
+  if (saved[0].name !== 'Sandbox' || saved[0].token !== settings[0].token) throw new Error('save: ' + JSON.stringify(saved.map((x) => x.name)));
+  await until('renamed in the main window', `return B.servers.value[0]?.view.name === 'Sandbox'`);
+  await until('online after the update', `return B.servers.value[0]?.status.kind === 'online'`);
+  await sshot('14-settings-server-editor');
+  log(`Servers: Test Connection "${result}"; renamed to Sandbox (token kept, reconnected)`);
+
+  // 12. Add a second server (the same sandbox), then reorder by dragging, hide and remove it.
+  await sclick(`document.querySelector('.sv-bar button')`);
+  await suntil('new server editor', `return document.querySelector('.sv-editor input[aria-label="Address"]')?.value === 'http://'`);
+  const addDisabled = await S(`return [...document.querySelectorAll('.sv-editor button')].find((b) => b.textContent === 'Add').disabled`);
+  if (!addDisabled) throw new Error('Add enabled without a host and a token');
+  await typeInto('Address', settings[0].url);
+  await typeInto('Token', settings[0].token);
+  await sclick(`[...document.querySelectorAll('.sv-editor button')].find((b) => b.textContent === 'Add')`);
+  await suntil('two servers', `return document.querySelectorAll('.sv-row').length === 2`);
+  await until('second server online', `return B.servers.value.length === 2 && B.servers.value[1].status.kind === 'online'`);
+  const ids = await js(`return B.servers.value.map((s) => s.view.id)`);
+  await S(`const rows = document.querySelectorAll('.sv-row'); const dt = new DataTransfer();
+    const r0 = rows[0].getBoundingClientRect();
+    rows[1].dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: dt }));
+    rows[0].dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientY: r0.top + 2 }));
+    return true`);
+  await sleep(50);
+  await S(`const rows = document.querySelectorAll('.sv-row'); const dt = new DataTransfer(); const r0 = rows[0].getBoundingClientRect();
+    rows[0].dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt, clientY: r0.top + 2 })); return true`);
+  await until('reordered in the main window', `const v = B.servers.value.map((s) => s.view.id); return v[0] === ${JSON.stringify(ids[1])}`);
+  const order = JSON.parse(fs.readFileSync(path.join(clientDir, 'servers.json'), 'utf8')).map((x) => x.id);
+  if (order[0] !== ids[1]) throw new Error('servers.json order not saved');
+  await sshot('15-settings-two-servers');
+  // Hide the sandbox server (now second); the other can't be hidden then.
+  // (A DOM click: synthetic mouse input right after the synthetic drag events above is unreliable.)
+  const toggle = (i) => S(`document.querySelectorAll('.sv-row input[type=checkbox]')[${i}].click(); return true`);
+  await toggle(1);
+  await until('hidden from the sidebar', `return !B.list.server(${JSON.stringify(ids[0])})`);
+  for (let i = 0; i < 40 && !readJson('sidebar.json')?.hiddenServers; i++) await sleep(50);
+  if (JSON.stringify(readJson('sidebar.json')?.hiddenServers) !== JSON.stringify([ids[0]])) throw new Error('sidebar.json ' + JSON.stringify(readJson('sidebar.json')));
+  const lastLocked = await S(`return document.querySelectorAll('.sv-row input[type=checkbox]')[0].disabled && document.querySelectorAll('.sv-row')[1].classList.contains('dim')`);
+  if (!lastLocked) throw new Error('the last visible server could be hidden');
+  await sshot('16-settings-hidden');
+  await toggle(1);
+  await until('shown again with its sessions', `const s = B.list.server(${JSON.stringify(ids[0])}); return s && s.nodes.size > 1000`);
+  if (readJson('sidebar.json')?.hiddenServers) throw new Error('hiddenServers left in sidebar.json');
+  log('Servers: added a second server, dragged it first, hid the other (sidebar.json, last one locked), showed it again');
+  await sclick(`document.querySelectorAll('.sv-row .sv-name')[0]`);
+  await sclick(`document.querySelectorAll('.sv-bar button')[1]`);
+  await until('removed', `return B.servers.value.length === 1 && B.servers.value[0].view.id === ${JSON.stringify(ids[0])}`);
+  if (JSON.parse(fs.readFileSync(path.join(clientDir, 'servers.json'), 'utf8')).length !== 1) throw new Error('servers.json after remove');
+  log('Servers: removed the added one without confirmation');
+
+  // 13. Kit: a text prompt (sheet): typing, ↩ confirms; Esc cancels and gives focus back.
+  await js(`window.__p = B.kit.prompt({ title: 'Rename Session', value: 'old', confirm: 'Rename' }).then((v) => (window.__pv = v)); return true`);
+  await until('prompt', `return !!document.querySelector('.k-alert') && document.activeElement?.tagName === 'INPUT'`);
+  await sleep(300);
+  await shot('17-prompt');
+  await js(`const i = document.activeElement; const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, 'new name'); i.dispatchEvent(new Event('input', { bubbles: true })); return true`);
+  wc.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+  wc.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
+  await until('prompt confirmed', `return window.__pv === 'new name' && !document.querySelector('.k-alert')`);
+  await js(`window.__pv = 'x'; B.kit.prompt({ title: 'T' }).then((v) => (window.__pv = v)); return true`);
+  await until('prompt again', `return !!document.querySelector('.k-alert')`);
+  wc.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+  wc.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+  await until('prompt cancelled', `return window.__pv === null && !document.querySelector('.k-alert')`);
+  log('kit: prompt confirms on ↩ and cancels on Esc');
+  sw.close();
 };

@@ -51,6 +51,19 @@ main process (src/main)          network utility process (src/net)        render
 - **Settings folder.** `~/Library/Application Support/Binary Electron/`, or
   `BINARY_ELECTRON_DIR`. Never the Swift client's folder. The local binaryd
   is found through `$BINARY_HOME/server.json` (default `~/.binary`).
+- **Appearance and language** are owned by the main process
+  (`src/main/appearance.ts`, `appearance.json`): Mode sets
+  `nativeTheme.themeSource`, so pages, menus and dialogs agree; Language
+  switches the main process's strings and the network process's
+  `Accept-Language`, and every connection and open session stream reconnects.
+  Each window mirrors it (`state/appearance.ts`) and rebuilds its whole UI on a
+  language switch (the root is keyed on `lang`).
+- **Settings** is a window of its own (`src/main/settings-window.ts`, 700×600,
+  not resizable), like the Swift Settings scene: it stays beside the main
+  window while a change shows there, outlives a closed main window, and ⌘,
+  (menus package: call `openSettings(tab?)`) brings the same one forward. It
+  loads the same page with `?view=settings` and has its own network port.
+  Windows hear each other's client-file writes (`bridge.onFileChanged`).
 
 ## Run against a sandbox (never the real servers)
 
@@ -121,17 +134,18 @@ node ../bench/run.mjs --stack electron-app                                      
     the network process's cache, so the page needs no network access.
   - For other views: `markSeen`, `isViewOnly` / `checkFolder`,
     `setLanguage`, `cacheSize` / `clearCache` in `state/servers.ts`.
-- Light and dark mode follow the system, using the Swift "Binary" palette and
-  type scale as CSS variables (`styles/theme.css`).
-- Strings are English through `tr()`, keyed by the same text as
-  `client/Resources/zh-Hans.json`. That table is copied into the build;
-  `?lang=zh` loads it.
+- Theme: both styles (Binary, Primary), light and dark, the four text sizes;
+  Settings → Appearance; View-menu text size actions in the actions registry.
+- Settings window: Appearance and Servers tabs (Agents and Shortcuts are
+  mount points), server add / edit / Test Connection / reorder / hide / remove.
+- English and Chinese at run time through `tr()`, keyed by the same text as
+  `client/Resources/zh-Hans.json` (copied into the build).
 
 ## Where things go
 
 | Area | Files | Shared modules (extend, never fork) |
 |---|---|---|
-| Theme, components, i18n, settings | `styles/theme.css`, `renderer/settings/`, `shared/i18n.ts` | theme tokens, `tr()` |
+| Theme, components, i18n, settings | `renderer/theme/`, `renderer/ui/`, `styles/kit.css`, `renderer/settings/`, `shared/i18n.ts`, `src/main/appearance.ts`, `src/main/ui.ts`, `src/main/settings-window.ts` | theme tokens, the UI kit, `tr()`, `state/actions.ts`, `state/appearance.ts` |
 | Menus, shortcuts, notifications, lifecycle | `src/main/` (menus, dock, single instance), `renderer/app/` | `state/navigation.ts` |
 | Sidebar | `renderer/sidebar/`, `state/session-list.ts`, `styles/sidebar.css` | `ui/status.ts`, `ui/format.ts`, `ui/title-status.ts` |
 | Cache, resume, offline | `src/net/` (cache next to `session-stream.ts`), `state/session.ts` | `shared/protocol.ts` |
@@ -140,3 +154,80 @@ node ../bench/run.mjs --stack electron-app                                      
 | Composer, controls, permissions | `renderer/composer/`, `styles/composer.css` | `state/session.ts` |
 | Inspector, subagents, tasks, usage | `renderer/inspector/` (new) | `transcript/` for subagent transcripts |
 | New session, projects, agents | `renderer/new-session/` (new) | `composer/`, `main/files.ts` |
+
+## UI kit
+
+Everything a view needs to look like the Swift client. Use these instead of
+private buttons, fields or icons; extend them here when something is missing.
+
+### Theme (`renderer/theme/`, generated into `app.css`)
+
+- CSS variables, set for the current style, mode and size (never hard-code a color or size):
+  - palette: `--background --sidebar --surface --surface-alt --border --border-strong --hover --selection --selection-text --input --text --text-muted --text-faint --heading --accent --accent-hover --on-accent --focus --user-bubble --user-bubble-border --user-text --code --code-header --inline-code --inline-code-bg --link --quote-bar --quote-bg --table-header --table-row --table-row-alt --list-marker --tag --status-chip --success --warning --danger --running --external --shadow`;
+  - type scale (px): `--body --callout --caption --small --headline --title --h1 --h2 --h3 --h4 --mono --mono-small --row-title --row-meta`, plus `--base --scale --line-spacing --mono-line-spacing --reading-width`;
+  - shape: `--card-radius --control-radius --row-radius --chip-radius --bubble-radius --gutter --send-button`, `--card-shadow`, `--heading-weight`, fonts `--font --font-mono`.
+- Continuous corners: add class `continuous` and use the `--card-corner`, `--control-corner`, `--row-corner`, `--chip-corner` or `--bubble-corner` radius.
+- `<html data-style="binary|primary" data-size="small|medium|large|xlarge">`; dark comes from `prefers-color-scheme`. Style-specific CSS: `:root[data-style="primary"] .x { … }`.
+- In JS: `theme.value` (`state/appearance.ts`: `base`, `size[role]`, `lineSpacing`, `readingWidth`, `shape`, `style`, `lang`), `typeScale(base)` and `shapeOf(style)` (`shared/appearance.ts`), `PALETTES[style][light|dark]` (`theme/palette.ts`). A view whose layout constants depend on the text size reads `theme.value` (the transcript's `L` must follow `typeScale(theme.value.base)`).
+
+### State and helpers
+
+- `appearance`, `setAppearance({style|mode|fontSize|language|inspector})`, `lang` signal, `biggerText() / smallerText() / defaultTextSize()` — `state/appearance.ts`.
+- Actions — `state/actions.ts`: `registerAction(id, { run, enabled? })` returns an unregister function; `runAction(id)` (false when unregistered or disabled); `actionEnabled(id)` signal; ids are the shortcuts table's (`ACTION_IDS`). Registered here: `biggerText`, `smallerText`, `defaultTextSize`. `shortcutLabel(...ids)` ("⌘+ / ⌘- / ⌘0") and `withShortcut(text, id)` ("New Session (⌘N)"); the shortcuts package installs the real keys with `setShortcutLabeler(fn)`.
+- `tr(english, ...values)`, `language()`, `onLanguage(fn)`, `locale()`, `acceptLanguage(lang)` — `shared/i18n.ts`. Workers get the table as a message (see `transcript/worker.ts` `lang`).
+- Hidden servers ("Show in Sidebar") — `state/server-visibility.ts`: `hiddenServers` signal, `canHideServer`, `setServerHidden(id, hide, allIds)`; stored as `hiddenServers` in `sidebar.json` via `bridge().patchFile` (whoever rewrites `sidebar.json` must keep that key or patch only its own keys).
+- `bridge()` (`ui/bridge.ts`): the preload API (`shared/bridge.ts`): servers, client files (`readFile`, `writeFile`, `patchFile`, `onFileChanged`), appearance, `showMenu`, `messageBox`, `openSettings(tab?, addServer?)`.
+
+### Components (`import { … } from '../ui/kit.ts'`)
+
+| Piece | Usage |
+|---|---|
+| `Button` | `<Button kind="primary\|secondary\|ghost" compact icon="plus" destructive help="tooltip">Save</Button>`; tactile in the Primary style; disabled at 0.45 |
+| `IconButton` | `<IconButton icon="xmark" help={tr('Close')} size={26} tint="var(--danger)" active />` |
+| `RoundButton` | the message box's send / stop: `<RoundButton icon="arrow.up" help={tr('Send')} />`, `kind="stop"` |
+| `TextField` | `<TextField value={v} onValue={setV} placeholder onEnter onEscape plain secure />`; 1.5 px focus stroke; placeholder hidden while an IME composes |
+| `SecureField`, `SearchField` | token field; search with glass, × clear and Esc to clear |
+| `FieldAndButtons` | `<FieldAndButtons field={<TextField…/>}>{buttons}</FieldAndButtons>`, buttons wrap below when narrow |
+| `FormSection`, `FormRow` | grouped form: `<FormSection footer="note"><FormRow label="Name">…</FormRow></FormSection>` |
+| `Segmented` | `<Segmented value options={[{value, label}]} onChange label />`, ←/→ move |
+| `Picker` | pop-up button with a native menu: `<Picker value options onChange compact />` |
+| `MenuButton` | dropdown: `<MenuButton items={() => [...]} onPick={(id) => …} icon="ellipsis" iconOnly help="More" />` |
+| `Checkbox`, `Switch` | `<Checkbox checked onChange label help disabled />` |
+| `Slider` | `<Slider value min max step onChange onCommit ticks />` (base for the effort slider) |
+| `Chip`, `CountBadge` | `<Chip text icon tint="warning" />`, `<CountBadge count={n} tint="warning" />` (tint: palette token or CSS color) |
+| `IconTile` | `<IconTile icon="hand.raised.fill" tint="warning" size={24} />` |
+| `Chevron` | `<Chevron expanded={open} />` (rotates in 0.15 s) |
+| `Card` | `<Card fill="surface-alt" stroke radius={8} shadow={false}>…</Card>` |
+| `NoticeBar` | `<NoticeBar text onDismiss level="warning\|error\|info" />` |
+| `Spinner` | `<Spinner />`, `<Spinner mini />` |
+| `StatusChip` | `[status]` chip: `<StatusChip status done lit />`; markup: `statusChipHtml()` (`ui/status.ts`) |
+| `StatusDot`, `StatePill`, `ServerDot`, `UnseenDot` | `<StatusDot state live background />` (markup: `statusDotHtml()`), dot + label, server connection dot (`serverDotClass()`), 6 px accent dot |
+| `SectionTitle` | headline-styled section title |
+| `Icon`, `AgentIcon` | `<Icon name="folder" size={14} />`, `<AgentIcon kind="codex" />` |
+| `Popover` | `<Popover anchor={el} open onClose width tallest align>…</Popover>`: below or above (more room), in the window, closes on outside click and Esc, focuses its first field |
+| `Sheet`, `SheetButtons` | `<Sheet open onCancel onDefault title width>…<SheetButtons>…</SheetButtons></Sheet>`: Esc cancels, ↩/⌘↩ default action, Tab trapped, focus restored |
+| `prompt()` | `await prompt({ title, message, value, placeholder, confirm, secure, valid })` → text or null (alert with a text field); `<TextPrompt>` as a component |
+| `confirm()`, `alert()`, `messageBox()` | native message boxes on the window: `await confirm({ message, detail, confirm: tr('Clear Cache'), destructive: true })` |
+| `showMenu()`, `contextMenu()`, `below()` | native menu: items `{id, label, checked?, enabled?, accelerator?}`, `{type:'separator'}`, `{type:'header', label}`, `{type:'submenu', label, items}`; resolves to the id or null. `el.oncontextmenu = (e) => contextMenu(e, items).then(run)` |
+| `pushLayer()`, `hasLayer()`, `focusFirst()`, `isImeEnter()`, `isPlainEnter()`, `isCommandEnter()` | keyboard layers for custom overlays; IME-safe key tests |
+| `cx()` | class names |
+
+Tooltips are native (`help` / `title`, multi-line with `\n`), as SwiftUI's `.help`.
+
+### Icons (`ui/icons.ts`)
+
+Lucide (ISC license), vendored as inline SVG in `ui/icons.generated.ts`
+(`scripts/vendor-icons.mjs`), keyed by the SF Symbol names the Swift code
+uses: ask for the name you read there. `icon(name, {size, label, class})`
+returns SVG markup (for plain-class views), `<Icon>` the component,
+`iconUrl(name)` a data URL for CSS masks. `.fill` variants are filled or cut
+out; a few (`circle.inset.filled`, `stop.fill`, `app.connected.to.app.below.fill`, …) are drawn by hand.
+`test/icons.test.ts` fails when a Swift symbol has no icon: add it to the
+script's map and regenerate. Agent marks (`agentIcon('claude'|'codex'|'agy')`,
+`agentIconUrl`) are the `BinaryAgents.xcassets` templates.
+
+### Settings window mount points
+
+- `registerSettingsTab({ id, title: () => tr('Agents'), icon: 'cpu', order: 30, render })` (`settings/settings.tsx`); import the registering module from `settings/slots.ts`. Ids `agents` (30) and `shortcuts` (40) show a placeholder until registered.
+- Cache row: the cache package calls `provideLocalCache({ size, clear })` (`settings/local-cache.ts`) in every window (from `settings/slots.ts`).
+- Open Settings from a renderer with `bridge().openSettings('servers', addServer?)`, from the main process with `openSettings(tab)`.
