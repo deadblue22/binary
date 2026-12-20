@@ -296,6 +296,25 @@ final class FlowTextView: NSTextView {
     // Let the transcript scroll when the wheel is over the text.
     override func scrollWheel(with event: NSEvent) { nextResponder?.scrollWheel(with: event) }
 
+    private var selecting = false
+
+    override func mouseDown(with event: NSEvent) {
+        // Tracks the drag until the button is released.
+        selecting = true
+        defer { selecting = false }
+        super.mouseDown(with: event)
+    }
+
+    // A text view resized (its row laid out at another width or height)
+    // scrolls its selection into view, which here moves the whole transcript
+    // under the reader. Only a drag selecting text, or the keyboard moving
+    // the selection, may scroll it.
+    override func scrollToVisible(_ rect: NSRect) -> Bool {
+        guard selecting || (window?.firstResponder === self && NSApp.currentEvent?.type == .keyDown) else { return false }
+        return super.scrollToVisible(rect)
+    }
+
+
     // Moving in or out of the window asks for a redraw, which lays out all of
     // the text first; out of the window there is nothing to draw. Rows built
     // and dropped while scrolling paid for that each time.
