@@ -8,7 +8,10 @@ import SwiftUI
 // to build or drop dozens of rows at once (a stalled frame each time), and
 // every row hosted in SwiftUI still costs work on each scrolled frame, so the
 // collapsed tool and thinking lines that fill tool-heavy sessions are drawn
-// with AppKit; everything else is the SwiftUI row it always was.
+// with AppKit; everything else is the SwiftUI row it always was. A SwiftUI
+// row's height is measured before the row comes into view (settleRows), so
+// no row is shown at a guessed height and nothing on screen moves when it
+// is measured.
 
 /// A row of the table: a transcript item, or one of the rows around them.
 enum TableRow: Hashable {
@@ -141,26 +144,69 @@ struct TableTranscript: NSViewRepresentable {
         private var cwd: String?
         private var marks = TableMarks()
         private var environment = EnvironmentValues()
+        /// Bumped with each update, whose environment rows built after it get.
+        private var environmentVersion = 0
         private var expansion = ExpansionStore()
         private var onNearTop: () -> Void = {}
         private var theme: Theme?
         private var width: CGFloat = 0
         /// Measured heights of SwiftUI rows, with what they were measured for.
-        private var heights: [String: (key: Int, height: CGFloat)] = [:]
+        private var heights: [String: (key: MeasureKey, height: CGFloat)] = [:]
         /// Rows whose measured height differs from what the table has.
         private var pending = IndexSet()
         /// Disclosure state the rows were last laid out with.
         private var shownOpen: [String: Bool] = [:]
         private var observers: [NSObjectProtocol] = []
         private var nearTop = false
-        /// A SwiftUI row laid out off screen to measure heights.
+        /// SwiftUI rows by the row they show: those in view, and the latest
+        /// others for when they come back (see HostedRowCell).
+        private var cells: [String: HostedRowCell] = [:]
+        private var uses = 0
+        /// Rows coming into view are being measured; moving the view to keep
+        /// its place comes back here.
+        private var settling = false
+        /// A SwiftUI row laid out off screen to measure heights for the benchmark.
         private lazy var sizer = HostedRowCell()
+        /// Measures rows ahead of the view when the main thread would wait.
+        private var idleObserver: CFRunLoopObserver?
+        private var idleWork = false
+        /// Which way the reader last scrolled (negative: up, toward older rows).
+        private var heading: CGFloat = -1
+        private var lastY: CGFloat = 0
+
+        /// SwiftUI rows kept beyond those in view.
+        private static let spareCells = 64
+        /// Rows this far beyond the visible area have their heights before they come into view.
+        private static let overscan: CGFloat = 160
 
         /// A row with the space around it, as laid out.
         struct Shown: Hashable {
             var row: TableRow
             var top: CGFloat
             var bottom: CGFloat
+        }
+
+        /// What a SwiftUI row's height depends on.
+        struct MeasureKey: Equatable {
+            var shown: Shown
+            var width: CGFloat
+            var busy: Bool
+            var query: String
+            var open: Bool
+        }
+
+        /// What a SwiftUI row's content is built from.
+        struct CellKey: Hashable {
+            var shown: Shown
+            var width: CGFloat
+            var inner: CGFloat
+            var busy: Bool
+            var cwd: String?
+            var query: String
+            var selected: Bool
+            var marked: Bool
+            var images: [ObjectIdentifier]
+            var environment: Int
         }
 
         func attach(_ table: NSTableView, model: TableTranscriptModel) {
@@ -175,23 +221,31 @@ struct TableTranscript: NSViewRepresentable {
             clip.postsBoundsChangedNotifications = true
             clip.postsFrameChangedNotifications = true
             observers = [
+                // Delivered as the clip view moves, before the table lays out:
+                // rows coming into view are measured in the same pass.
                 NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: nil) { [weak self] _ in
                     MainActor.assumeIsolated { self?.scrolled() }
                 },
                 // A shorter or taller view (the composer, an approval card) keeps the end in view.
                 NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: clip, queue: nil) { [weak self] _ in
-                    MainActor.assumeIsolated { if self?.model?.atBottom == true { self?.scrollToEnd() } }
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        if self.model?.atBottom == true { self.scrollToEnd() }
+                        self.settleRows()
+                    }
                 },
             ]
         }
 
         deinit {
             observers.forEach(NotificationCenter.default.removeObserver)
+            if let idleObserver { CFRunLoopObserverInvalidate(idleObserver) }
         }
 
         func update(_ view: TableTranscript) {
             guard let table else { return }
             environment = view.environment
+            environmentVersion += 1
             onNearTop = view.onNearTop
             images = view.outgoingImages
             if expansion !== view.expansion {
@@ -200,7 +254,9 @@ struct TableTranscript: NSViewRepresentable {
             }
             let restyle = theme != environment.theme
             theme = environment.theme
-            let reconfigure = busy != view.busy || cwd != view.cwd || marks != view.marks
+            let busyChanged = busy != view.busy
+            let cwdChanged = cwd != view.cwd
+            let oldMarks = marks
             busy = view.busy
             cwd = view.cwd
             marks = view.marks
@@ -208,14 +264,31 @@ struct TableTranscript: NSViewRepresentable {
             let next = layout(view.rows)
             if restyle {
                 heights.removeAll()
+                cells = cells.filter { $0.value.window != nil }
+                lineHeights.removeAll()
                 keepingPlace {
                     rows = next
                     table.reloadData()
+                    askHeights(0..<rows.count)
                 }
+                settleRows()
                 return
             }
-            if next != rows { apply(next) }
-            if reconfigure { reloadVisible() }
+            var changed = next != rows ? apply(next) : IndexSet()
+            // Rows in view whose look depends on what else changed.
+            if busyChanged || cwdChanged || oldMarks != marks {
+                let visible = table.rows(in: table.visibleRect)
+                for i in visible.location..<min(NSMaxRange(visible), rows.count) {
+                    let id = rows[i].row.id
+                    if cwdChanged || (busyChanged && dependsOnBusy(rows[i].row))
+                        || oldMarks.search(id).query != marks.search(id).query || oldMarks.search(id).selected != marks.search(id).selected
+                        || oldMarks.marked(id) != marks.marked(id) {
+                        changed.insert(i)
+                    }
+                }
+            }
+            refresh(changed)
+            settleRows()
             // All rows fit: nothing to scroll toward the top, so fetch the earlier ones now.
             if rows.first?.row == .loading, let clip = table.enclosingScrollView?.contentView,
                table.frame.height <= clip.bounds.height + 1 {
@@ -246,27 +319,67 @@ struct TableTranscript: NSViewRepresentable {
             return out
         }
 
-        /// Replaces the rows that changed: usually a few at the end (new
-        /// content) or many at the start (earlier history).
-        private func apply(_ next: [Shown]) {
-            guard let table else { return }
+        /// Takes the new rows: usually a few changed at the end (new content, a
+        /// streaming message) or many added at the start (earlier history).
+        /// Returns the rows that are the same rows with new content, which
+        /// keep their place in the table and are updated where they are.
+        private func apply(_ next: [Shown]) -> IndexSet {
+            guard let table else { return [] }
             let old = rows
             var head = 0
             while head < min(old.count, next.count), old[head] == next[head] { head += 1 }
             var tail = 0
             while tail < min(old.count, next.count) - head, old[old.count - 1 - tail] == next[next.count - 1 - tail] { tail += 1 }
+            let was = head..<(old.count - tail)
+            let now = head..<(next.count - tail)
+            if was.count == now.count, zip(old[was], next[now]).allSatisfy({ $0.row.id == $1.row.id }) {
+                rows = next
+                return IndexSet(integersIn: now)
+            }
+            let kept = Set(next[now].map(\.row.id))
+            for s in old[was] where !kept.contains(s.row.id) {
+                cells[s.row.id] = nil
+                shownOpen[s.row.id] = nil
+            }
+            // New rows get their heights as they come near the view (settleRows,
+            // before the table lays them out).
             keepingPlace {
                 rows = next
                 table.beginUpdates()
-                table.removeRows(at: IndexSet(integersIn: head..<(old.count - tail)), withAnimation: [])
-                table.insertRows(at: IndexSet(integersIn: head..<(next.count - tail)), withAnimation: [])
+                table.removeRows(at: IndexSet(integersIn: was), withAnimation: [])
+                table.insertRows(at: IndexSet(integersIn: now), withAnimation: [])
                 table.endUpdates()
+                askHeights(now)
+            }
+            return []
+        }
+
+        /// Shows new content of rows that have a view: SwiftUI rows take it in
+        /// place, AppKit lines (and rows that change kind) get a new view.
+        private func refresh(_ indexes: IndexSet) {
+            guard let table, !indexes.isEmpty else { return }
+            var reload = IndexSet()
+            for i in indexes where i < rows.count {
+                guard let view = table.view(atColumn: 0, row: i, makeIfNecessary: false) else { continue }
+                let shown = rows[i]
+                if lineKind(shown) == nil, view is HostedRowCell, cells[shown.row.id] === view {
+                    _ = cell(for: shown)
+                } else {
+                    reload.insert(i)
+                }
+            }
+            for i in reload { measureNow(i) }
+            guard !reload.isEmpty else { return }
+            keepingPlace {
+                noteHeights(reload)
+                table.reloadData(forRowIndexes: reload, columnIndexes: [0])
             }
         }
 
         /// Runs a change to the rows, then shows the end if it was in view, or
-        /// else keeps the rows in view where they were.
-        private func keepingPlace(_ change: () -> Void) {
+        /// else keeps the rows in view where they were. `changing` are rows
+        /// whose height changes, which can't hold the place.
+        private func keepingPlace(changing: IndexSet = [], _ change: () -> Void) {
             guard let table, let clip = table.enclosingScrollView?.contentView else { return change() }
             if model?.atBottom != false {
                 change()
@@ -274,8 +387,16 @@ struct TableTranscript: NSViewRepresentable {
                 return
             }
             var anchor: (id: String, offset: CGFloat)?
-            let first = table.row(at: NSPoint(x: 1, y: clip.bounds.minY + 1))
-            if first >= 0, first < rows.count {
+            let visible = table.rows(in: clip.bounds)
+            if visible.length > 0, visible.location < rows.count {
+                // The first row in view that is on screen already: rows coming
+                // into view were not drawn yet, so they may move.
+                var first = visible.location
+                for i in visible.location..<min(NSMaxRange(visible), rows.count)
+                where !changing.contains(i) && table.view(atColumn: 0, row: i, makeIfNecessary: false) != nil {
+                    first = i
+                    break
+                }
                 anchor = (rows[first].row.id, table.rect(ofRow: first).minY - clip.bounds.minY)
             }
             change()
@@ -285,14 +406,18 @@ struct TableTranscript: NSViewRepresentable {
             }
         }
 
-        private func reloadVisible() {
+        /// The table guesses the heights of rows it has not asked for yet
+        /// from those it has (after taking more than a few hundred rows at
+        /// once, or being told all of them changed), and corrects the guess as
+        /// it asks: rows would move on their own while scrolling. Asking for
+        /// each row's rect makes it ask for each height now.
+        private func askHeights(_ range: Range<Int>) {
             guard let table else { return }
-            let visible = table.rows(in: table.visibleRect)
-            guard visible.length > 0 else { return }
-            table.reloadData(forRowIndexes: IndexSet(integersIn: visible.location..<NSMaxRange(visible)), columnIndexes: [0])
+            for i in range where i < table.numberOfRows { _ = table.rect(ofRow: i) }
         }
 
         private func noteHeights(_ rows: IndexSet) {
+            guard !rows.isEmpty else { return }
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0
                 table?.noteHeightOfRows(withIndexesChanged: rows)
@@ -302,11 +427,17 @@ struct TableTranscript: NSViewRepresentable {
         /// Rows opened or closed change kind and height.
         private func watchExpansion() {
             withObservationTracking { _ = expansion.open } onChange: { [weak self] in
-                DispatchQueue.main.async {
-                    guard let self else { return }
-                    self.expansionChanged()
-                    self.watchExpansion()
+                // Called before the change is made. Still in this turn of the
+                // run loop, before anything is drawn: a card closed from its
+                // header is drawn closed in a row of its closed height.
+                RunLoop.main.perform(inModes: [.common]) {
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        self.expansionChanged()
+                        self.watchExpansion()
+                    }
                 }
+                CFRunLoopWakeUp(CFRunLoopGetMain())
             }
         }
 
@@ -323,6 +454,7 @@ struct TableTranscript: NSViewRepresentable {
                 noteHeights(changed)
                 table.reloadData(forRowIndexes: changed, columnIndexes: [0])
             }
+            settleRows()
         }
 
         // MARK: Scrolling
@@ -361,11 +493,147 @@ struct TableTranscript: NSViewRepresentable {
             guard let table, let clip = table.enclosingScrollView?.contentView else { return }
             let bottom = clip.bounds.maxY >= table.frame.height - 40
             if model?.atBottom != bottom { model?.atBottom = bottom }
+            if !settling, clip.bounds.minY != lastY { heading = clip.bounds.minY - lastY }
+            lastY = clip.bounds.minY
+            settleRows()
             let near = clip.bounds.minY < clip.bounds.height
             guard near != nearTop || near else { return }
             nearTop = near
             // Not while following the end, and not from within the layout pass that moved it.
             if near, !bottom { DispatchQueue.main.async { [onNearTop] in onNearTop() } }
+        }
+
+        // MARK: Heights
+
+        /// Gives the rows in view and near it their heights before the table
+        /// shows them, keeping the rows on screen in place.
+        private func settleRows() {
+            guard !settling, let table, let clip = table.enclosingScrollView?.contentView, !rows.isEmpty else { return }
+            settling = true
+            defer { settling = false }
+            // Rows that shrink bring more rows into the area: measure until none change.
+            for _ in 0..<16 {
+                let area = table.rows(in: clip.bounds.insetBy(dx: 0, dy: -Self.overscan))
+                guard area.length > 0 else { return }
+                let changed = measure(area.location..<min(NSMaxRange(area), rows.count))
+                guard !changed.isEmpty else { break }
+                keepingPlace(changing: changed) { noteHeights(changed) }
+            }
+            scheduleIdle()
+        }
+
+        /// Measures the rows beyond those near the view, in small steps while
+        /// the main thread has nothing else to do, so that scrolling to them
+        /// finds their views built and their heights known.
+        private func scheduleIdle() {
+            idleWork = true
+            guard idleObserver == nil else { return }
+            // After Core Animation's commit (2000000): the frame is out.
+            let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 3_000_000) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.measureAhead() }
+            }
+            CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+            idleObserver = observer
+        }
+
+        /// Rows this many screens beyond the view, the way the reader scrolls, are measured ahead.
+        private static let ahead: CGFloat = 1.5
+
+        private func measureAhead() {
+            guard idleWork, !settling, let table, let clip = table.enclosingScrollView?.contentView, !rows.isEmpty else { return }
+            idleWork = false
+            let start = CACurrentMediaTime()
+            let view = clip.bounds
+            let near = table.rows(in: view.insetBy(dx: 0, dy: -Self.overscan))
+            let up = (heading < 0 ? Self.ahead : 0.5) * view.height
+            let down = (heading < 0 ? 0.5 : Self.ahead) * view.height
+            let above = table.rows(in: NSRect(x: 0, y: max(0, view.minY - up), width: 1, height: up))
+            let below = table.rows(in: NSRect(x: 0, y: view.maxY, width: 1, height: down))
+            // Nearest first, the way the reader is going first.
+            func span(_ from: Int, _ to: Int) -> [Int] { from < to ? Array(from..<to) : [] }
+            let before = span(above.location, min(near.location, NSMaxRange(above))).reversed()
+            let after = span(max(NSMaxRange(near), below.location), min(NSMaxRange(below), rows.count))
+            var changed = IndexSet()
+            for i in heading < 0 ? before + after : after + before where i < rows.count && lineKind(rows[i]) == nil {
+                guard heights[rows[i].row.id]?.key != measureKey(rows[i]) else { continue }
+                // A frame is due every few milliseconds: leave the rest for the next turn.
+                if CACurrentMediaTime() - start > 0.002 {
+                    idleWork = true
+                    break
+                }
+                changed.formUnion(measure(i..<(i + 1)))
+            }
+            if !changed.isEmpty {
+                settling = true
+                keepingPlace(changing: changed) { noteHeights(changed) }
+                settling = false
+            }
+            if idleWork { CFRunLoopWakeUp(CFRunLoopGetMain()) }
+        }
+
+        /// Measures the SwiftUI rows in `range` that have no height for what
+        /// they show now; returns those whose height is not what the table has
+        /// (also rows measured before but not told to the table yet).
+        private func measure(_ range: Range<Int>) -> IndexSet {
+            guard let table else { return [] }
+            var changed = IndexSet()
+            for i in range where lineKind(rows[i]) == nil {
+                let shown = rows[i]
+                let key = measureKey(shown)
+                var h = heights[shown.row.id]?.height
+                if heights[shown.row.id]?.key != key {
+                    h = measure(cell(for: shown))
+                    heights[shown.row.id] = (key, h!)
+                }
+                if let h, abs(h - table.rect(ofRow: i).height) > 0.5 { changed.insert(i) }
+            }
+            return changed
+        }
+
+        /// Measures a row right away (one opening or closing), so the table
+        /// has its height before it is drawn.
+        private func measureNow(_ row: Int) {
+            let shown = rows[row]
+            guard lineKind(shown) == nil else { return }
+            heights[shown.row.id] = (measureKey(shown), measure(cell(for: shown)))
+        }
+
+        private func measure(_ cell: HostedRowCell) -> CGFloat {
+            let w = table?.bounds.width ?? 600
+            let h = fit(cell)
+            cell.contentHeight = h
+            // Laid out at its width from the start, not at the zero width of a new cell.
+            if cell.window == nil, cell.frame.size != NSSize(width: w, height: h) { cell.setFrameSize(NSSize(width: w, height: h)) }
+            return h
+        }
+
+        /// The height of a row's content at the table's width.
+        private func fit(_ cell: HostedRowCell) -> CGFloat {
+            ceil(cell.host.sizeThatFits(in: CGSize(width: table?.bounds.width ?? 600, height: .greatestFiniteMagnitude)).height)
+        }
+
+        private func flushHeights() {
+            guard !pending.isEmpty else { return }
+            let changed = pending.filteredIndexSet { $0 < rows.count }
+            pending = []
+            // Rows above the view growing would push it down: keep it in place.
+            keepingPlace(changing: changed) { noteHeights(changed) }
+        }
+
+        private func estimate(_ shown: Shown) -> CGFloat {
+            let base = shown.top + shown.bottom
+            switch shown.row {
+            case .item(let item):
+                switch item.kind {
+                case .assistant(let text): return base + 24 + CGFloat(text.count / 90) * 22
+                case .user(let text, let images): return base + 50 + CGFloat(min(text.count, 1600) / 80) * 22 + (images.isEmpty ? 0 : 160)
+                case .tool: return base + 280
+                case .thinking: return base + 120
+                default: return base + 32
+                }
+            case .empty: return base + 140
+            default: return base + 30
+            }
         }
 
         // MARK: Rows
@@ -374,8 +642,8 @@ struct TableTranscript: NSViewRepresentable {
 
         func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
             let shown = rows[row]
-            if let line = nativeLine(shown) {
-                return shown.top + shown.bottom + line.height(theme: environment.theme)
+            if let mono = lineKind(shown) {
+                return shown.top + shown.bottom + lineHeight(mono: mono)
             }
             // A row whose content changed keeps its last height until it is
             // measured again: a streaming row's guessed height made everything
@@ -394,11 +662,11 @@ struct TableTranscript: NSViewRepresentable {
                 }
                 return cell
             }
-            let cell = (tableView.makeView(withIdentifier: HostedRowCell.reuse, owner: nil) as? HostedRowCell) ?? HostedRowCell()
-            cell.rowID = shown.row.id
-            cell.host.rootView = content(shown)
-            let key = key(shown)
+            let cell = cell(for: shown)
+            let key = measureKey(shown)
             if heights[shown.row.id]?.key != key {
+                // Rows are measured before they come into view (settleRows);
+                // one the table asks for first is fixed a moment later.
                 let h = measure(cell)
                 heights[shown.row.id] = (key, h)
                 if abs(h - tableView.rect(ofRow: row).height) > 0.5 {
@@ -406,6 +674,8 @@ struct TableTranscript: NSViewRepresentable {
                     // Not from within the table's own layout.
                     DispatchQueue.main.async { [weak self] in self?.flushHeights() }
                 }
+            } else {
+                cell.contentHeight = heights[shown.row.id]?.height
             }
             return cell
         }
@@ -413,10 +683,21 @@ struct TableTranscript: NSViewRepresentable {
         func tableViewColumnDidResize(_ notification: Notification) {
             guard let table, abs(table.bounds.width - width) > 0.5 else { return }
             width = table.bounds.width
-            keepingPlace {
-                noteHeights(IndexSet(integersIn: 0..<rows.count))
-                reloadVisible()
+            // Rows in view and near it are measured at the new width now; the
+            // others keep their height until they come near.
+            // (Noting every row would make the table guess heights again, see askHeights.)
+            settling = true
+            let area = table.rows(in: table.visibleRect.insetBy(dx: 0, dy: -Self.overscan))
+            let changed = measure(area.location..<min(NSMaxRange(area), rows.count))
+            settling = false
+            keepingPlace(changing: changed) {
+                noteHeights(changed)
+                let visible = table.rows(in: table.visibleRect)
+                var lines = IndexSet()
+                for i in visible.location..<min(NSMaxRange(visible), rows.count) where lineKind(rows[i]) != nil { lines.insert(i) }
+                if !lines.isEmpty { table.reloadData(forRowIndexes: lines, columnIndexes: [0]) }
             }
+            settleRows()
         }
 
         private var inner: CGFloat {
@@ -428,6 +709,38 @@ struct TableTranscript: NSViewRepresentable {
         private func isOpen(_ item: TranscriptItem) -> Bool {
             if case .tool = item.kind { return expansion.open[item.id] ?? DebugHooks.expandTools }
             return expansion.open[item.id] ?? false
+        }
+
+        /// A tool call still running shows a spinner while the session is busy.
+        private func dependsOnBusy(_ row: TableRow) -> Bool {
+            if case .item(let item) = row, case .tool(_, nil) = item.kind { return true }
+            return false
+        }
+
+        /// Whether the row is a collapsed line (nativeLine), and if so whether
+        /// its summary is monospaced, which sets its height; without building the line.
+        private func lineKind(_ shown: Shown) -> Bool? {
+            guard let item = shown.row.item, !isOpen(item) else { return nil }
+            switch item.kind {
+            case .tool(let use, _):
+                let name = use.name ?? tr("Tool")
+                return name == "TodoWrite" ? nil : ToolInfo.monoSummary(name)
+            case .thinking:
+                return false
+            default:
+                return nil
+            }
+        }
+
+        /// Heights of collapsed lines, by whether the summary is monospaced (NativeLine.height).
+        private var lineHeights: [Bool: CGFloat] = [:]
+
+        private func lineHeight(mono: Bool) -> CGFloat {
+            if let h = lineHeights[mono] { return h }
+            let h = NativeLine.tool(name: mono ? "Read" : "Bash", input: .object([:]), result: nil, busy: false, cwd: nil)
+                .height(theme: environment.theme)
+            lineHeights[mono] = h
+            return h
         }
 
         private func nativeLine(_ shown: Shown) -> NativeLine? {
@@ -455,52 +768,44 @@ struct TableTranscript: NSViewRepresentable {
                                    expansion: RowExpansion(store: expansion, row: id), environment: environment)
         }
 
-        /// What a SwiftUI row's height depends on.
-        private func key(_ shown: Shown) -> Int {
-            var h = Hasher()
-            h.combine(shown)
-            h.combine(table?.bounds.width ?? 0)
-            h.combine(busy)
-            h.combine(marks.search(shown.row.id).query)
-            if let item = shown.row.item { h.combine(isOpen(item)) }
-            return h.finalize()
+        private func measureKey(_ shown: Shown) -> MeasureKey {
+            MeasureKey(shown: shown, width: table?.bounds.width ?? 0, busy: dependsOnBusy(shown.row) && busy,
+                       query: marks.search(shown.row.id).query, open: shown.row.item.map(isOpen) ?? false)
         }
 
-        private func measure(_ cell: HostedRowCell) -> CGFloat {
-            ceil(cell.host.sizeThatFits(in: CGSize(width: table?.bounds.width ?? 600, height: .greatestFiniteMagnitude)).height)
-        }
-
-        /// Measures a row right away (one opening or closing), so the table
-        /// has its height before it is drawn.
-        private func measureNow(_ row: Int) {
-            let shown = rows[row]
-            guard nativeLine(shown) == nil else { return }
-            sizer.host.rootView = content(shown)
-            heights[shown.row.id] = (key(shown), measure(sizer))
-        }
-
-        private func flushHeights() {
-            guard !pending.isEmpty else { return }
-            let changed = pending.filteredIndexSet { $0 < rows.count }
-            pending = []
-            // Rows above the view growing would push it down: keep it in place.
-            keepingPlace { noteHeights(changed) }
-        }
-
-        private func estimate(_ shown: Shown) -> CGFloat {
-            let base = shown.top + shown.bottom
-            switch shown.row {
-            case .item(let item):
-                switch item.kind {
-                case .assistant(let text): return base + 24 + CGFloat(text.count / 90) * 22
-                case .user(let text, let images): return base + 50 + CGFloat(min(text.count, 1600) / 80) * 22 + (images.isEmpty ? 0 : 160)
-                case .tool: return base + 280
-                case .thinking: return base + 120
-                default: return base + 32
+        /// The SwiftUI row showing `shown`, with its content up to date: the
+        /// one it had if it is still around, else the longest unused one not in
+        /// view (whose content is then built anew, see TableRowContent), or a new one.
+        private func cell(for shown: Shown) -> HostedRowCell {
+            let id = shown.row.id
+            uses += 1
+            let cell: HostedRowCell
+            if let c = cells[id] {
+                cell = c
+            } else {
+                var spare: HostedRowCell?
+                if cells.count > Self.spareCells {
+                    for c in cells.values where c.window == nil && (spare.map { c.lastUse < $0.lastUse } ?? true) { spare = c }
                 }
-            case .empty: return base + 140
-            default: return base + 30
+                if let spare, let old = spare.rowID { cells[old] = nil }
+                cell = spare ?? HostedRowCell()
+                cell.rowID = id
+                cell.key = nil
+                cell.contentHeight = nil
+                cells[id] = cell
             }
+            cell.lastUse = uses
+            let s = marks.search(id)
+            var images: [ObjectIdentifier] = []
+            if case .outgoing(let message, _, _) = shown.row { images = (self.images[message] ?? []).map(ObjectIdentifier.init) }
+            let key = CellKey(shown: shown, width: table?.bounds.width ?? 600, inner: inner, busy: dependsOnBusy(shown.row) && busy,
+                              cwd: cwd, query: s.query, selected: s.selected, marked: marks.marked(id), images: images,
+                              environment: environmentVersion)
+            if cell.key != AnyHashable(key) {
+                cell.host.rootView = content(shown)
+                cell.key = key
+            }
+            return cell
         }
     }
 }
@@ -516,7 +821,6 @@ extension TableTranscript.Coordinator: TranscriptProbe {
         guard let table, let clip = table.enclosingScrollView?.contentView else { return [] }
         let visible = table.rows(in: clip.bounds)
         guard visible.length > 0 else { return [] }
-        let theme = environment.theme
         // A card's header is clicked on its icon: its text takes a click as
         // the start of a selection. A line's icon is an image view that keeps
         // the click; its middle opens it.
@@ -531,7 +835,7 @@ extension TableTranscript.Coordinator: TranscriptProbe {
             var row = ProbeRow(id: shown.row.id, frame: frame, contentHeight: 0, hasView: view != nil,
                                isCollapsedTool: false, toggle: nil)
             if let line = nativeLine(shown) {
-                let h = line.height(theme: theme)
+                let h = lineHeight(mono: lineKind(shown) ?? false)
                 row.contentHeight = shown.top + shown.bottom + h
                 if case .tool = line {
                     row.isCollapsedTool = true
@@ -540,13 +844,13 @@ extension TableTranscript.Coordinator: TranscriptProbe {
             } else {
                 if exact {
                     if let cell = view as? HostedRowCell {
-                        row.contentHeight = measure(cell)
+                        row.contentHeight = fit(cell)
                     } else {
                         sizer.host.rootView = content(shown)
-                        row.contentHeight = measure(sizer)
+                        row.contentHeight = fit(sizer)
                     }
                 } else {
-                    // Rows are measured when the table asks for their view.
+                    // Rows are measured before the table shows them (settleRows).
                     row.contentHeight = heights[shown.row.id]?.height ?? frame.height
                 }
                 // An opened card closes from its header (ToolCallView): 36 pt tall, its icon 10 pt in.
@@ -665,10 +969,13 @@ struct TableRowContent: View {
     var body: some View {
         let theme = environment.theme
         rowBody(theme)
-            // A cell reused for another row, or a row whose text changed, builds
-            // its views anew. Updating a message's text view in place resets its
-            // selection, whose accessibility notice reads the cell back while it
-            // is being updated: a cycle SwiftUI reports at length, freezing the app.
+            // A cell taken over by another row, or a row whose text changed,
+            // builds its views anew. Replacing a message's text in place resets
+            // its text view's selection, whose accessibility notice reads the
+            // cell back while it is being updated: a cycle SwiftUI reports at
+            // length, freezing the app. A cell is kept for the row it shows
+            // (Coordinator.cell(for:)), so a row scrolled back into view keeps
+            // its views; a streaming message only appends (see identity).
             .id(identity)
             .environment(\.searchHighlight, search)
             .environment(\.rowExpansion, expansion)
@@ -688,7 +995,16 @@ struct TableRowContent: View {
 
     private var identity: Int {
         var h = Hasher()
-        h.combine(row)
+        if case .partial(let p) = row {
+            // A streaming message keeps its views: its text views take each
+            // chunk by appending (FlowText), which leaves a selection alone.
+            h.combine("partial")
+            h.combine(p.messageId)
+            h.combine(p.index)
+            h.combine(p.type)
+        } else {
+            h.combine(row)
+        }
         h.combine(search.query)
         h.combine(search.selected)
         return h.finalize()
@@ -723,24 +1039,45 @@ struct TableRowContent: View {
     }
 }
 
+/// A SwiftUI row. The coordinator keeps one per row it shows (not the
+/// table's reuse queue), so a row scrolled back into view is the same views.
 final class HostedRowCell: TranscriptCell {
-    static let reuse = NSUserInterfaceItemIdentifier("hosted")
     let host = NSHostingController(rootView: TableRowContent(
         row: .loading, images: [], busy: false, cwd: nil, width: 0, inner: 0, top: 0, bottom: 0,
         search: SearchHighlight(), marked: false,
         expansion: RowExpansion(store: ExpansionStore(), row: ""), environment: EnvironmentValues()))
+    /// What the content was last built from.
+    var key: AnyHashable?
+    /// The content's own height, as last measured.
+    var contentHeight: CGFloat? {
+        didSet { if contentHeight != oldValue { place() } }
+    }
+    /// When the coordinator last asked for this cell, to drop the longest unused first.
+    var lastUse = 0
 
     init() {
         super.init(frame: .zero)
-        identifier = Self.reuse
-        // Sized by the table alone: no constraints, no size reports while scrolling.
+        // Sized by the coordinator alone: no constraints, no size reports while scrolling.
         host.sizingOptions = []
         host.view.translatesAutoresizingMaskIntoConstraints = true
-        host.view.autoresizingMask = [.width, .height]
         addSubview(host.view)
+        // A row the table has at another height for a moment cuts its content
+        // off or leaves space below it; it never draws over its neighbors.
+        clipsToBounds = true
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    override func resizeSubviews(withOldSize oldSize: NSSize) {
+        place()
+    }
+
+    /// The content at its own height, from the top of the row.
+    private func place() {
+        let h = contentHeight ?? bounds.height
+        let frame = NSRect(x: 0, y: isFlipped ? 0 : bounds.height - h, width: bounds.width, height: h)
+        if host.view.frame != frame { host.view.frame = frame }
+    }
 }
 
 // MARK: - AppKit lines
