@@ -1,21 +1,25 @@
-// The detail column: header, transcript, permission cards and composer for
-// the selected session. The Transcript instance lives as long as the window;
-// each selection gets a SessionController that feeds it.
+// The detail column: header, transcript, permission cards and the bottom
+// bar (the composer, or the bar that replaces it) for the selected session.
+// The Transcript instance lives as long as the window; each selection gets a
+// SessionController that feeds it. Files dropped anywhere on the view attach
+// to the message (a dashed overlay says so while they are dragged over it).
 
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { effect, untracked } from '@preact/signals';
 import { tr } from '../../shared/i18n.ts';
 import { selection } from '../state/navigation.ts';
-import { servers } from '../state/servers.ts';
+import { isViewOnly, servers } from '../state/servers.ts';
 import { SessionController } from '../state/session.ts';
 import { Transcript } from '../transcript/transcript.ts';
-import { busyTasks, isBusy, shownState, stateLabel, status } from '../ui/status.ts';
-import { Button, IconTile, NoticeBar, Spinner, StatusDot } from '../ui/kit.ts';
+import { Button, Icon, IconTile, NoticeBar, Spinner } from '../ui/kit.ts';
 import { runAction, actionEnabled, shortcutLabel } from '../state/actions.ts';
 import { bridge, hasBridge } from '../ui/bridge.ts';
-import { tildePath } from '../ui/format.ts';
-import { Composer } from '../composer/composer.tsx';
 import { PermissionCards } from '../composer/permission-card.tsx';
+import { sessionAttachments } from '../composer/composer.tsx';
+import type { Attachments } from '../composer/attach-state.ts';
+import { canStart, provider } from '../composer/format.ts';
+import { SessionHeader } from './header.tsx';
+import { BottomBar, bottomKind } from './bars.tsx';
 
 /** The open session (tests and other views read it). */
 export let current: SessionController | null = null;
@@ -70,48 +74,84 @@ export function SessionView() {
     };
   }, []);
 
+  const attachments = useMemo(() => (ctl ? sessionAttachments(ctl.server, ctl.id) : null), [ctl]);
+  const drop = useDrop(ctl, attachments);
+
   return (
-    <main class="detail">
-      {ctl ? <Header ctl={ctl} /> : <div class="toolbar drag" />}
+    <main class="detail" {...drop.handlers}>
+      {ctl ? <SessionHeader ctl={ctl} /> : <div class="toolbar drag" />}
       <div class={'transcript' + (ctl ? '' : ' invisible')} ref={host}>
         <div class="column" />
       </div>
+      {ctl && !ctl.loaded.value && <LoadingView />}
       {ctl && <SavedCopyHint ctl={ctl} />}
       {!ctl && <EmptyDetail />}
       {ctl && <Notice ctl={ctl} />}
       {ctl && <PermissionCards ctl={ctl} />}
-      {ctl && <Composer ctl={ctl} />}
+      {ctl && attachments && <BottomBar ctl={ctl} attachments={attachments} />}
+      {drop.over && (
+        <div class="drop-overlay continuous">
+          <span><Icon name="doc.on.doc" />{tr('Drop files to attach')}</span>
+        </div>
+      )}
     </main>
   );
 }
 
-function Header({ ctl }: { ctl: SessionController }) {
-  const s = ctl.summary.value;
-  const server = servers.value.find((x) => x.view.id === ctl.server);
-  const st = s ? shownState(s) : 'idle';
-  const busy = s ? isBusy(status(s)) : false;
+/** Drops on the whole view go to the composer's attachments (when the composer is the bottom bar). */
+function useDrop(ctl: SessionController | null, attachments: Attachments | null) {
+  const [over, setOver] = useState(false);
+  const depth = useRef(0);
+  const target = useRef({ ctl, attachments });
+  target.current = { ctl, attachments };
+  const accepts = (e: DragEvent) => {
+    const { ctl: c, attachments: a } = target.current;
+    if (!c || !a || !e.dataTransfer) return false;
+    const s = c.summary.peek();
+    const info = servers.peek().find((x) => x.view.id === c.server)?.info;
+    if (bottomKind(!!s && isViewOnly(c.server, s), canStart(info, provider(s)), s) !== 'composer') return false;
+    const types = [...e.dataTransfer.types];
+    return types.includes('Files') || [...e.dataTransfer.items].some((i) => i.kind === 'file');
+  };
+  useEffect(() => {
+    depth.current = 0;
+    setOver(false);
+  }, [ctl]);
+  return {
+    over,
+    handlers: {
+      onDragEnter: (e: DragEvent) => {
+        if (!accepts(e)) return;
+        e.preventDefault();
+        depth.current++;
+        setOver(true);
+      },
+      onDragOver: (e: DragEvent) => {
+        if (!accepts(e)) return;
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+      },
+      onDragLeave: () => {
+        depth.current = Math.max(0, depth.current - 1);
+        if (!depth.current) setOver(false);
+      },
+      onDrop: (e: DragEvent) => {
+        depth.current = 0;
+        setOver(false);
+        if (!accepts(e)) return;
+        e.preventDefault();
+        void target.current.attachments!.drop(e.dataTransfer!);
+      },
+    },
+  };
+}
+
+function LoadingView() {
   return (
-    <header class="toolbar drag">
-      <div class="heading">
-        <div class="title" title={s?.title}>{s?.title ?? ''}</div>
-        <div class="sub">
-          {server && (server.view.name || server.info?.name)}
-          {s?.cwd ? ' · ' + tildePath(s.cwd, server?.info?.home) : ''}
-        </div>
-      </div>
-      {!ctl.connected.value && ctl.loaded.value && (
-        <span class="link-lost" role="img" title={tr('Lost the live connection to the server; reconnecting')} aria-label={tr('Lost the live connection to the server; reconnecting')} />
-      )}
-      <div class={'state ' + st}>
-        {s && (st !== 'idle' || s.live) && <StatusDot state={st} live={s.live} background={busyTasks(s).length > 0} />}
-        {s && (busy ? (s.activity || stateLabel(st)) : stateLabel(st))}
-      </div>
-      {s?.live && (
-        <Button compact class="no-drag" help={tr('Stop the process (the session stays)')} onClick={() => void ctl.stop()}>
-          {tr('Stop Process')}
-        </Button>
-      )}
-    </header>
+    <div class="loading-view">
+      <Spinner />
+      <span>{tr('Loading…')}</span>
+    </div>
   );
 }
 
