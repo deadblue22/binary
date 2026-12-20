@@ -55,9 +55,10 @@ function pack(view: number, v: View, ops: ItemOp[]): void {
     const items = op.op === 'update' ? [op.item] : op.items;
     const rows = rowsOf(items.map((it) => prepareItem(it, v.colWidth, ctx)));
     pending.push({ rows, start });
-    if (op.op === 'update') packedOps.push({ op: 'update', index: op.index, rows });
-    else if (op.op === 'append') packedOps.push({ op: 'append', rows });
-    else packedOps.push({ op: op.op, rows, hasMore: op.hasMore });
+    const pos = items[0]?.pos ?? (op.op === 'prepend' ? v.model.items[0]?.pos ?? 0 : 0);
+    if (op.op === 'update') packedOps.push({ op: 'update', pos: op.pos, rows });
+    else if (op.op === 'append') packedOps.push({ op: 'append', rows, pos });
+    else packedOps.push({ op: op.op, rows, hasMore: op.hasMore, pos });
   }
   let bytes = 0;
   for (const b of bodies) bytes += b.length * 3;
@@ -117,6 +118,9 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
       }
       case 'outgoingDrop':
         v.outgoing.remove(m.id);
+        break;
+      case 'find':
+        post({ type: 'found', view: m.view, req: m.req, ids: v.model.find(m.query, m.options) });
         break;
       case 'fixture': {
         const res = await fetch(m.url);

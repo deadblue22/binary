@@ -9,6 +9,11 @@
 // orphan result row whose call arrived with an older page). Item lookups
 // are by Map and binary search, so a live update costs the same in a
 // 20,000-row transcript as in a 20-row one.
+//
+// Every item has a position that never changes: a snapshot numbers its rows
+// from 0, appended rows continue upwards and older pages count downwards
+// from the first. The view keys its rows by position, so a page of history
+// never renumbers the rows already shown.
 
 import type { Block, Entry } from '../../shared/wire.ts';
 import { tr } from '../../shared/i18n.ts';
@@ -25,8 +30,14 @@ export type ItemOp =
   | { op: 'reset'; items: Item[]; hasMore: boolean }
   | { op: 'append'; items: Item[] }
   | { op: 'prepend'; items: Item[]; hasMore: boolean }
-  | { op: 'update'; index: number; item: Item }
-  | { op: 'remove'; index: number };
+  | { op: 'update'; pos: number; item: Item }
+  | { op: 'remove'; pos: number };
+
+/** What find (⌘F) looks in besides messages (TranscriptSearch.Options). */
+export interface FindOptions {
+  tools: boolean;
+  thinking: boolean;
+}
 
 type ItemDraft = Item extends infer T ? (T extends Item ? Omit<T, 'pos'> : never) : never;
 
@@ -68,7 +79,7 @@ export class TranscriptModel {
       entries,
       added,
       (item) => {
-        if (!pending.has(item)) ops.push({ op: 'update', index: this.indexOf(item), item });
+        if (!pending.has(item)) ops.push({ op: 'update', pos: item.pos, item });
       },
       () => this.nextPos++,
       pending,
@@ -106,7 +117,7 @@ export class TranscriptModel {
         const index = this.indexOf(orphan);
         if (index >= 0) {
           this.items.splice(index, 1);
-          ops.push({ op: 'remove', index });
+          ops.push({ op: 'remove', pos: orphan.pos });
         }
       }
     }
@@ -117,6 +128,24 @@ export class TranscriptModel {
     if (page.length) this.items = page.concat(this.items);
     ops.push({ op: 'prepend', items: page, hasMore });
     return ops;
+  }
+
+  /**
+   * Ids of the rows containing `query` (case-insensitive), newest first, one
+   * per row (TranscriptSearch.matches): user and assistant text, thinking and
+   * tool calls (name, input as pretty JSON, result) when asked, system rows
+   * as subtype + text, result rows' text.
+   */
+  find(query: string, options: FindOptions): string[] {
+    if (!query) return [];
+    const q = query.toLowerCase();
+    const out: string[] = [];
+    for (let i = this.items.length - 1; i >= 0; i--) {
+      const it = this.items[i];
+      const text = searchText(it, options);
+      if (text !== null && text.toLowerCase().includes(q)) out.push(it.id);
+    }
+    return out;
   }
 
   /** Index of an item, by binary search on its position (positions only grow downwards). */
@@ -189,5 +218,42 @@ export class TranscriptModel {
           break;
       }
     }
+  }
+}
+
+/** Keys sorted at every level, two-space indent: the Swift client's `JSONValue.pretty`. */
+export function prettyJSON(v: unknown): string {
+  const sort = (x: unknown): unknown => {
+    if (Array.isArray(x)) return x.map(sort);
+    if (x && typeof x === 'object') {
+      const o: Record<string, unknown> = {};
+      for (const k of Object.keys(x as object).sort()) o[k] = sort((x as Record<string, unknown>)[k]);
+      return o;
+    }
+    return x;
+  };
+  return v === undefined ? '' : JSON.stringify(sort(v), null, 2);
+}
+
+/** The text find looks in for one row, or null when the options leave the row out. */
+export function searchText(it: Item, options: FindOptions): string | null {
+  switch (it.kind) {
+    case 'user':
+    case 'assistant':
+      return it.text;
+    case 'thinking':
+      return options.thinking ? it.text : null;
+    case 'tool': {
+      if (!options.tools) return null;
+      const parts: string[] = [];
+      if (it.use.name != null) parts.push(it.use.name);
+      if (it.use.input !== undefined) parts.push(prettyJSON(it.use.input));
+      if (it.result?.text != null) parts.push(it.result.text);
+      return parts.join('\n');
+    }
+    case 'system':
+      return it.subtype + '\n' + it.text;
+    case 'result':
+      return it.entry.text ?? '';
   }
 }

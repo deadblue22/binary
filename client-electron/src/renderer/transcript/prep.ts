@@ -1,33 +1,52 @@
-// Row preparation, run in the transcript worker (and for the streaming row
-// on the main thread): Markdown to HTML (parsed once per row), one-line
-// summaries, and a height estimate for rows not laid out yet. Heavy text
-// (HTML, tool input and result, thinking) goes in `body`, which the worker
-// packs into one transferable buffer per batch.
+// Row preparation, run in the transcript worker: Markdown to HTML (parsed
+// once per row), one-line summaries, and a height estimate for rows not laid
+// out yet. Heavy text goes in `body`, which the worker packs into one
+// transferable buffer per batch:
+//   user       the trimmed message text (set as textContent, never HTML)
+//   assistant  rendered Markdown
+//   thinking   the trimmed text
+//   tool       JSON {input, result}: the card body is built from it on the
+//              main thread when the row opens (tools/registry.ts)
+//   system     rendered Markdown of a notification's body, or a pill's text
+//   result     nothing
 
-import MarkdownIt from 'markdown-it';
 import { tr } from '../../shared/i18n.ts';
+import { cost, duration } from '../ui/format.ts';
+import { esc } from '../ui/html.ts';
 import type { Item } from './items.ts';
-import { monoSummary, toolIcon, toolSummary, toolTint, toolTitle } from './tool-info.ts';
+import { parseMarkdown, renderMarkdown, renderTokens, type MarkdownToken } from './markdown.ts';
+import { toolInputHtml as renderToolInput } from './tools/registry.ts';
+import { lineSummary, monoSummary, toolIcon, toolSummary, toolTint, toolTitle } from './tool-info.ts';
 
-export const md = new MarkdownIt({ html: false, linkify: false, typographer: false });
+export { esc };
+export { md } from './markdown.ts';
 
-/** Layout constants; they must match transcript.css. */
+/**
+ * A call's input as a tool card shows it (tools/registry.ts), for views
+ * outside the transcript (permission cards): put it in an element with the
+ * class `tool-input`, which brings its styles.
+ */
+export function toolInputHtml(name: string, input: unknown, cwd?: string, home?: string): string {
+  return renderToolInput({ name, input, cwd, home });
+}
+
+/** Layout constants of the estimates; the real heights come from layout (transcript.css). */
 export const L = {
-  textLine: 22, // 14.5 px body, 22 px line
+  textLine: 22, // 14.5 px body on 22 px lines (Theme lineSpacing 0.8)
   codeLine: 19, // 13 px monospace
-  lineRow: 24, // collapsed tool / thinking / system / result line
-  gapTight: 2, // between consecutive collapsed tool/thinking lines
-  gap: 16,
+  lineRow: 21, // a collapsed tool / thinking line (NativeLine.height at 14.5 pt)
   textCharW: 7.3, // average advance of the 14.5 px system font, Latin text
   cjkCharW: 14.5,
-  codeCharW: 7.8,
-  bubblePadY: 22, // 11 + 11
+  bubblePadY: 24, // 11 + 11 + borders
   bubblePadX: 32, // 15 + 15 + borders
   bubbleSpace: 48, // the bubble leaves at least this much on its left
   userTop: 4,
-  userTime: 20, // 6 px spacing + 14 px line of the time under the bubble
+  userTime: 19, // 6 px spacing + 13 px line of the time under the bubble
   paraGap: 10,
 };
+
+/** A user message longer than this shows its start and "Show all" (UserMessageView). */
+export const LONG_TEXT = 1600;
 
 export const KIND = { user: 0, assistant: 1, thinking: 2, tool: 3, system: 4, result: 5 } as const;
 export type Kind = (typeof KIND)[keyof typeof KIND];
@@ -35,31 +54,43 @@ export type Kind = (typeof KIND)[keyof typeof KIND];
 /** Tool row status. */
 export const ST = { ok: 0, err: 1, pending: 2 } as const;
 
+/** System row variants (SystemRow). */
+export type SystemVariant = 'task' | 'event' | 'restart' | 'summary' | 'pill';
+
 /** Everything about a row except its heavy text. */
 export interface RowMeta {
   k: Kind;
   /** Stable id (entry uuid, or uuid-blockIndex). */
   id: string;
   est: number;
-  /** One-line text of collapsed rows. */
+  /** Tools: the summary; system: a notification's summary; result: the text. */
   line?: string;
-  /** Tools: title, icon, tint, status, mono summary. */
+  /** Tools: the tool's name as sent (the card registry's key), title, icon (SF Symbol name), tint, status. */
+  tool?: string;
   name?: string;
   icon?: string;
   tint?: string;
   status?: number;
   mono?: boolean;
-  /** System rows: a modifier class (error, dim, center, left). */
-  cls?: string;
-  /** Whether a collapsed line opens into a card. */
+  /** TodoWrite: never collapsed, always a card with its list. */
+  card?: boolean;
+  /** Whether the row opens (a card, a notification body, a summary). */
   open?: boolean;
-  /** Assistant text: the API message it belongs to (ends a stream showing it). */
+  /** Assistant text, thinking, tool calls: the API message (ends a stream showing it). */
   msg?: string;
-  /** User rows: time under the bubble, image count. */
+  /** User rows: the wire time, image keys, a text longer than LONG_TEXT. */
   time?: string;
-  images?: number;
-  /** User rows: each image's server key (null when the server gave none), for its app://app/image/… URL. */
-  imageKeys?: (string | null)[];
+  images?: (string | null)[];
+  long?: boolean;
+  /** System rows. */
+  v?: SystemVariant;
+  err?: boolean;
+  /** task_notification: the task whose output "View output" opens. */
+  task?: string;
+  /** local_command pills sit on the left. */
+  left?: boolean;
+  /** Result rows: nothing to draw (no duration, no cost). */
+  empty?: boolean;
 }
 
 export interface PreparedRow {
@@ -67,8 +98,11 @@ export interface PreparedRow {
   body: string;
 }
 
-const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-export const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ESC[c]);
+/** A tool row's body as prepared below. */
+export interface ToolBody {
+  input?: unknown;
+  result: { text: string; isError: boolean; truncated: boolean } | null;
+}
 
 const CJK_RE = /[\u2e80-\u9fff\uac00-\ud7af\uff00-\uffef\u3000-\u303f]/g;
 
@@ -84,10 +118,8 @@ function wrapLines(s: string, width: number): number {
   return lines;
 }
 
-type Token = ReturnType<typeof md.parse>[number];
-
 /** Height estimate of rendered Markdown from markdown-it's block tokens. */
-export function estimateMarkdown(tokens: Token[], width: number): number {
+export function estimateMarkdown(tokens: MarkdownToken[], width: number): number {
   let h = 0;
   let indent = 0;
   let blocks = 0;
@@ -161,159 +193,134 @@ export function estimateMarkdown(tokens: Token[], width: number): number {
   return Math.round(h + Math.max(0, blocks - 1) * L.paraGap);
 }
 
+/** Height estimate of a user row (UserMessageView), collapsed. */
 export function estimateUser(text: string, colWidth: number, hasTime: boolean, images = 0): number {
   const inner = colWidth - L.bubbleSpace - L.bubblePadX;
-  // Image strip: 240 tall for one image, 150 for several, 6 above the bubble.
-  const strip = images ? (images === 1 ? 240 : 150) + 6 : 0;
-  return L.userTop + strip + (text ? wrapLines(text, inner) * L.textLine + L.bubblePadY : 0) + (hasTime ? L.userTime : 0);
+  const long = text.length > LONG_TEXT;
+  const shown = long ? text.slice(0, LONG_TEXT) : text;
+  let h = L.userTop;
+  if (images) h += (images === 1 ? 240 : 150) + 6;
+  if (text) h += wrapLines(shown, inner) * L.textLine + L.bubblePadY + (long ? 8 + 22 : 0);
+  if (hasTime) h += (text || images ? 6 : 0) + 13;
+  return Math.round(h);
 }
 
-function short(s: string, n = 240): string {
-  const nl = s.indexOf('\n');
-  if (nl >= 0) s = s.slice(0, nl) + ' …';
-  return s.length > n ? s.slice(0, n) + '…' : s;
+function firstLines(s: string, width: number, max: number): number {
+  return Math.min(max, wrapLines(s, width));
 }
 
-const squash = (s: string) => s.split(/\s+/).filter(Boolean).join(' ');
-
-/** "14:05" today, "Oct 18, 14:05" otherwise (Format.clock). */
-export function clock(wire: string | undefined, now = new Date()): string | undefined {
-  if (!wire) return undefined;
-  const d = new Date(wire);
-  if (Number.isNaN(d.getTime())) return undefined;
-  const hm = d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
-  if (d.toDateString() === now.toDateString()) return hm;
-  return `${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}, ${hm}`;
+/** Splits a notification into its summary and body (TaskNotificationRow.parts). */
+export function notificationParts(text: string): { summary: string; body: string } {
+  const t = text.trim();
+  const cut = t.indexOf('\n\n');
+  if (cut < 0) {
+    const nl = t.indexOf('\n');
+    return nl < 0 ? { summary: t, body: '' } : { summary: t.slice(0, nl), body: t.slice(nl + 1) };
+  }
+  return { summary: t.slice(0, cut), body: t.slice(cut + 2).trim() };
 }
 
-/** "5.0s", "2m5s" (Format.duration). */
-export function duration(ms: number | undefined): string | undefined {
-  if (!ms || ms <= 0) return undefined;
-  const s = ms / 1000;
-  if (s < 60) return `${s.toFixed(1)}s`;
-  return `${Math.floor(s / 60)}m${Math.floor(s) % 60}s`;
-}
-
-export function cost(usd: number | undefined): string | undefined {
-  if (!usd || usd <= 0) return undefined;
-  return usd < 0.01 ? `$${usd.toFixed(4)}` : `$${usd.toFixed(2)}`;
-}
-
-/** The tool's input as readable monospace text, per tool (ToolInputView). */
-export function toolInputHtml(name: string, input: unknown): string {
-  const o = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
-  const s = (k: string) => (typeof o[k] === 'string' ? (o[k] as string) : '');
-  const box = (text: string, cls = '') => `<pre class="box${cls ? ' ' + cls : ''}">${esc(text)}</pre>`;
-  const diff = (oldS: string, newS: string) =>
-    (oldS ? box(oldS.split('\n').map((l) => '- ' + l).join('\n'), 'del') : '') + box(newS.split('\n').map((l) => '+ ' + l).join('\n'), 'add');
-  const path = (p: string) => `<div class="path">${esc(p)}</div>`;
-  switch (name) {
-    case 'Bash':
-      return box('$ ' + s('command'));
-    case 'Edit':
-      return path(s('file_path')) + diff(s('old_string'), s('new_string'));
-    case 'MultiEdit': {
-      const edits = Array.isArray(o.edits) ? (o.edits as Record<string, string>[]) : [];
-      return path(s('file_path')) + edits.map((e) => diff(e.old_string ?? '', e.new_string ?? '')).join('');
-    }
-    case 'Write':
-      return path(s('file_path')) + box(s('content'), 'add');
-    case 'Read':
-      return path(s('file_path'));
-    case 'TodoWrite': {
-      const todos = Array.isArray(o.todos) ? (o.todos as { content?: string; status?: string }[]) : [];
-      return `<ul class="todos">${todos
-        .map((t) => `<li class="${esc(t.status ?? '')}">${t.status === 'completed' ? '☑' : t.status === 'in_progress' ? '◐' : '☐'} ${esc(t.content ?? '')}</li>`)
-        .join('')}</ul>`;
-    }
-    case 'Task':
-    case 'Agent':
-      return (s('subagent_type') ? `<div class="label">${esc(tr('Subagent: {0}', s('subagent_type')))}</div>` : '') + `<div class="md">${md.render(s('prompt'))}</div>`;
-    case 'ExitPlanMode':
-      return `<div class="md">${md.render(s('plan'))}</div>`;
-    default: {
-      const lines: string[] = [];
-      for (const [k, v] of Object.entries(o)) {
-        if (typeof v === 'string') lines.push(v.includes('\n') ? `${k}:\n${v}` : `${k}: ${v}`);
-        else lines.push(`${k}: ${JSON.stringify(v)}`);
-      }
-      return box(typeof input === 'string' ? input : lines.join('\n'));
-    }
+/** The icon of an app_event row, by its event (SystemRow.eventIcon). */
+export function eventIcon(event: string | undefined): string {
+  switch (event) {
+    case 'side-sessions-event': return 'rectangle.stack';
+    case 'cross-session-message': return 'bubble.left.and.text.bubble.right';
+    case 'ci-monitor-event': return 'checkmark.seal';
+    case 'scheduled-task': return 'clock';
+    default: return 'app.badge';
   }
 }
 
-const SYSTEM_ICON: Record<string, string> = {
-  compact_boundary: 'compress',
-  interrupted: 'stop',
-  local_command: 'terminal',
-  api_error: 'warn',
-  task_notification: 'bell',
-  app_event: 'app',
-  binary_restart: 'restart',
-  compact_summary: 'compress',
-};
+/** The icon of a system pill, by its subtype. */
+export function pillIcon(subtype: string): string {
+  switch (subtype) {
+    case 'compact_boundary': return 'arrow.down.right.and.arrow.up.left';
+    case 'interrupted': return 'stop.circle';
+    case 'local_command': return 'terminal';
+    case 'api_error': return 'exclamationmark.triangle';
+    default: return 'info.circle';
+  }
+}
 
 /** Prepares one item for the view. `cwd` and `home` shorten paths in summaries. */
 export function prepareItem(it: Item, colWidth: number, ctx: { cwd?: string; home?: string } = {}): PreparedRow {
   switch (it.kind) {
     case 'user': {
-      const time = clock(it.time);
       const text = it.text.trim();
       return {
         meta: {
-          k: KIND.user, id: it.id, est: estimateUser(text, colWidth, !!time, it.images.length), time, images: it.images.length,
-          ...(it.images.length && { imageKeys: it.images }),
+          k: KIND.user, id: it.id, est: estimateUser(text, colWidth, !!it.time, it.images.length),
+          time: it.time, images: it.images.length ? it.images : undefined, long: text.length > LONG_TEXT || undefined,
         },
-        body: esc(text),
+        body: text,
       };
     }
     case 'assistant': {
-      const tokens = md.parse(it.text, {});
-      return { meta: { k: KIND.assistant, id: it.id, est: estimateMarkdown(tokens, colWidth), msg: it.messageId }, body: md.renderer.render(tokens, md.options, {}) };
+      const tokens = parseMarkdown(it.text);
+      return { meta: { k: KIND.assistant, id: it.id, est: estimateMarkdown(tokens, colWidth), msg: it.messageId }, body: renderTokens(tokens) };
     }
     case 'thinking':
-      return { meta: { k: KIND.thinking, id: it.id, est: L.lineRow, line: short(squash(it.text), 200), open: true, msg: it.messageId }, body: esc(it.text.trim()) };
+      return { meta: { k: KIND.thinking, id: it.id, est: L.lineRow, open: true, msg: it.messageId }, body: it.text.trim() };
     case 'tool': {
-      const name = it.use.name ?? '';
+      const name = it.use.name ?? tr('Tool');
       const r = it.result;
       const status = r == null ? ST.pending : r.isError ? ST.err : ST.ok;
-      const input = it.orphan ? '' : toolInputHtml(name, it.use.input);
-      const result = r == null
-        ? ''
-        : `<div class="label${r.isError ? ' err' : ''}">${esc(r.isError ? tr('Error') : tr('Result'))}</div>` +
-          `<pre class="box result${r.isError ? ' err' : ''}">${esc((r.text ?? '') + (r.truncated ? tr('\n… (truncated)') : ''))}</pre>`;
+      const card = name === 'TodoWrite';
+      const body: ToolBody = {
+        input: it.orphan ? undefined : it.use.input,
+        result: r == null ? null : { text: r.text ?? '', isError: !!r.isError, truncated: !!r.truncated },
+      };
+      const todos = card ? ((it.use.input as { todos?: unknown[] } | undefined)?.todos?.length ?? 0) : 0;
       return {
         meta: {
-          k: KIND.tool, id: it.id, est: L.lineRow, name: toolTitle(name), icon: toolIcon(name), tint: toolTint(name), status,
-          line: short(squash(toolSummary(name, it.use.input, ctx.cwd, ctx.home))), mono: monoSummary(name), open: true, msg: it.messageId,
+          k: KIND.tool, id: it.id, est: card ? 44 + todos * 26 : L.lineRow, tool: name, name: toolTitle(name), icon: toolIcon(name),
+          tint: toolTint(name), status, line: lineSummary(toolSummary(name, it.use.input, ctx.cwd, ctx.home)),
+          mono: monoSummary(name) || undefined, open: true, card: card || undefined, msg: it.messageId,
         },
-        body: input + '\u0000' + result,
+        body: JSON.stringify(body),
       };
     }
     case 'system': {
-      const t = it.text.trim();
-      // Notifications: the first line is a summary, the rest (after a blank line) a Markdown body.
-      const cut = t.indexOf('\n\n');
-      const card = it.subtype === 'task_notification' || it.subtype === 'app_event' || it.subtype === 'binary_restart' || it.subtype === 'compact_summary';
-      let line = cut >= 0 ? t.slice(0, cut) : t.split('\n')[0];
-      let rest = cut >= 0 ? t.slice(cut + 2).trim() : t.split('\n').slice(1).join('\n').trim();
-      if (it.subtype === 'compact_summary') {
-        line = tr('Conversation summary (continued after compaction)');
-        rest = t;
+      const text = it.text;
+      const width = Math.max(100, colWidth - 60);
+      switch (it.subtype) {
+        case 'task_notification':
+        case 'app_event':
+        case 'binary_restart': {
+          const v: SystemVariant = it.subtype === 'task_notification' ? 'task' : it.subtype === 'app_event' ? 'event' : 'restart';
+          const err = v !== 'restart' && it.isError;
+          const p = notificationParts(text);
+          const icon = err ? 'exclamationmark.octagon' : v === 'task' ? 'bell' : v === 'event' ? eventIcon(it.event) : 'arrow.clockwise.circle';
+          const lines = firstLines(p.summary, width, p.body ? 1 : 2);
+          return {
+            meta: {
+              k: KIND.system, id: it.id, est: Math.round(Math.max(24.5, lines * 18) + 16), v, line: p.summary, icon,
+              err: err || undefined, open: !!p.body || undefined, task: v === 'task' ? it.outputTaskId : undefined,
+            },
+            body: p.body ? renderMarkdown(p.body) : '',
+          };
+        }
+        case 'compact_summary':
+          return { meta: { k: KIND.system, id: it.id, est: 24, v: 'summary', icon: 'rectangle.compress.vertical', open: true }, body: renderMarkdown(text) };
+        default:
+          return {
+            meta: {
+              k: KIND.system, id: it.id, est: 10 + firstLines(text, width, 4) * 15, v: 'pill', icon: pillIcon(it.subtype),
+              err: it.isError || undefined, left: it.subtype === 'local_command' || undefined,
+            },
+            body: text,
+          };
       }
-      const cls = [it.isError ? 'error' : '', it.subtype === 'app_event' || it.subtype === 'binary_restart' ? 'dim' : '', !card && it.subtype !== 'local_command' ? 'center' : '', card ? 'card' : '']
-        .filter(Boolean).join(' ');
-      return {
-        meta: { k: KIND.system, id: it.id, est: L.lineRow, line: squash(line), icon: it.isError ? 'error' : SYSTEM_ICON[it.subtype] ?? 'info', cls, open: !!rest },
-        body: rest ? (card ? md.render(rest) : `<div class="plain">${esc(rest)}</div>`) : '',
-      };
     }
     case 'result': {
       const e = it.entry;
-      if (e.isError && e.text) return { meta: { k: KIND.result, id: it.id, est: L.lineRow, line: squash(e.text), cls: 'error', open: false }, body: '' };
+      if (e.isError && e.text) {
+        return { meta: { k: KIND.result, id: it.id, est: firstLines(e.text, colWidth - 20, 50) * 15, line: e.text, err: true }, body: '' };
+      }
       const c = cost(e.costUsd);
       const parts = [duration(e.durationMs), c ? tr('total ') + c : undefined].filter(Boolean);
-      return { meta: { k: KIND.result, id: it.id, est: L.lineRow, line: parts.join(' · ') }, body: '' };
+      if (!parts.length) return { meta: { k: KIND.result, id: it.id, est: 0, empty: true }, body: '' };
+      return { meta: { k: KIND.result, id: it.id, est: 14, line: tr('Turn finished · ') + parts.join(' · ') }, body: '' };
     }
   }
 }

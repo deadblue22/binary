@@ -179,13 +179,6 @@
 .perm-card .k-fb-buttons { flex: 1 1 auto; justify-content: flex-end; }
 .perm-row { display: flex; align-items: center; gap: 8px; }
 .perm-input { font-size: var(--callout); }
-.perm-input .box { box-sizing: border-box; max-height: 320px; overflow: auto; margin: 2px 0 8px; padding: 6px 9px; background: var(--code); border-radius: 8px; font: var(--mono) / 19px var(--font-mono); white-space: pre; color: var(--text); }
-.perm-input .box:last-child { margin-bottom: 0; }
-.perm-input .box.add { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--success) 60%, transparent); }
-.perm-input .box.del { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--danger) 60%, transparent); }
-.perm-input .path { font: var(--mono-small) / 18px var(--font-mono); color: var(--text-muted); margin-bottom: 4px; }
-.perm-input .label { font-size: 11px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; }
-.perm-input .todos { list-style: none; margin: 0; padding: 0; }
 .question { display: flex; flex-direction: column; gap: 6px; }
 .question-head { display: flex; align-items: baseline; gap: 6px; }
 .question-text { flex: 1 1 auto; font-weight: 500; font-size: var(--body); }

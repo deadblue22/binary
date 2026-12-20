@@ -102,3 +102,76 @@ export class Fenwick {
     return this.v.slice(0, this.n);
   }
 }
+
+/**
+ * Slots keyed by a position that can grow downwards (older pages) and
+ * upwards (live rows) without renumbering: position p lives at index
+ * p - base of a Fenwick tree with free room at both ends. Running out of
+ * room at either end doubles the tree, so inserting k rows costs O(k log n)
+ * amortized; unused slots are 0.
+ */
+export class SlotTree {
+  /** Position of index 0. */
+  base = 0;
+  private f: Fenwick;
+  private cap: number;
+
+  constructor(cap = 256) {
+    this.cap = cap;
+    this.f = new Fenwick(cap);
+    this.f.n = cap;
+  }
+
+  /** Empties the tree; positions [lo, hi) are about to be used. */
+  reset(lo: number, hi: number): void {
+    const room = Math.max(256, (hi - lo) * 2);
+    this.cap = hi - lo + 2 * room;
+    this.base = lo - room;
+    this.f = new Fenwick(this.cap);
+    this.f.n = this.cap;
+  }
+
+  /** Makes room for positions [lo, hi). Returns true when the tree was rebuilt. */
+  ensure(lo: number, hi: number): boolean {
+    if (lo >= this.base && hi <= this.base + this.cap) return false;
+    const old = this.f.values();
+    const oldBase = this.base;
+    const usedLo = Math.min(lo, oldBase);
+    const usedHi = Math.max(hi, oldBase + this.cap);
+    const size = usedHi - usedLo;
+    const room = Math.max(256, size);
+    // Room on the side that ran out (and some on the other).
+    const below = lo < oldBase ? room : Math.max(64, room >> 2);
+    const above = hi > oldBase + this.cap ? room : Math.max(64, room >> 2);
+    this.base = usedLo - below;
+    this.cap = size + below + above;
+    const v = new Float64Array(this.cap);
+    v.set(old, oldBase - this.base);
+    this.f = new Fenwick(this.cap);
+    this.f.build(v);
+    return true;
+  }
+
+  get(p: number): number {
+    return this.f.get(p - this.base);
+  }
+
+  /** Sets the slot at position p; returns the change. */
+  set(p: number, value: number): number {
+    return this.f.set(p - this.base, value);
+  }
+
+  /** Sum of the slots of positions below p. */
+  prefix(p: number): number {
+    return this.f.prefix(p - this.base);
+  }
+
+  total(): number {
+    return this.f.prefix(this.cap);
+  }
+
+  /** The position whose slot contains offset y, before clamping to the used range. */
+  find(y: number): number {
+    return this.f.find(y) + this.base;
+  }
+}

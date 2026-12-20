@@ -52,7 +52,7 @@ export class Checker {
     const hs = this.hs;
     tops.length = 0;
     hs.length = 0;
-    const lastIndex = tr.rows.length - (tr.tail ? 0 : 1);
+    const lastIndex = tr.total - 1;
     for (let i = a; i <= b + 1 && i <= lastIndex; i++) {
       const el = tr.row(i)?.el;
       if (!el) {
@@ -69,7 +69,7 @@ export class Checker {
       const j = i - a;
       const row = tr.row(i)!;
       const slot = tr.slotOf(i);
-      const gap = i < tr.rows.length ? tr.gapAfter(i) : 0;
+      const gap = tr.gapAfter(i);
       const bookTop = tr.rowTop(i) - scroll;
       const top = tops[j];
       if (Number.isNaN(top)) {

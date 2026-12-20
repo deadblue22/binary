@@ -114,7 +114,7 @@ function ToolCard({ req, ctl, busy, respond, setDefault }: { req: PermissionRequ
       )}
       <CardHeader icon="hand.raised.fill" title={c.title} date={req.createdAt} />
       {c.line && <div class="perm-line">{c.line}</div>}
-      <div class="perm-input" dangerouslySetInnerHTML={{ __html: input }} />
+      <div class="perm-input tool-input" dangerouslySetInnerHTML={{ __html: input }} />
       {!!req.decisionReason && <div class="perm-note">{req.decisionReason}</div>}
       {!!req.blockedPath && <div class="perm-note"><Icon name="folder.badge.minus" /> {req.blockedPath}</div>}
       <FieldAndButtons field={c.reasonField

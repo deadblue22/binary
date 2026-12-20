@@ -134,8 +134,8 @@ function onFrame(ts: number) {
   frameWork.push(st.ms);
   maybeRequestPage();
 
-  const lastRow = tr.rows[tr.rows.length - 1];
-  if (openMs == null && lastRow?.el && lastRow.measured && Math.abs(tr.top - tr.maxTop()) < 1) {
+  const lastRow = tr.lastItem();
+  if (openMs == null && lastRow?.el && tr.isMeasured(lastRow) && Math.abs(tr.top - tr.maxTop()) < 1) {
     openMs = tAfter - openStart;
     if (all) void loadAllRest();
   }
@@ -322,7 +322,7 @@ function fullyInView(r: Row) {
 
 async function clickRow(row: Row, s: Seg) {
   if (!fullyInView(row)) {
-    const want = tr.rowTop(row.i) + 24 - tr.vh + 24;
+    const want = tr.rowTop(tr.indexOf(row)) + 24 - tr.vh + 24;
     tr.follow = false;
     driver = { desired: () => want };
     await nextFrame();
@@ -355,7 +355,7 @@ async function stepToggle(step: Step) {
   const targets: Row[] = [];
   for (let i = b; i >= a && targets.length < step.count!; i--) {
     const r = tr.row(i);
-    if (r && r.meta.k === KIND.tool && !r.expanded && fullyInView(r)) targets.push(r);
+    if (r && r.meta.k === KIND.tool && !r.meta.card && !r.expanded && fullyInView(r)) targets.push(r);
   }
   if (targets.length < step.count!) extra.notes.push(`toggle: only ${targets.length} collapsed tool rows in view`);
   const t0 = performance.now();
@@ -388,7 +388,7 @@ async function stepStream(step: Step) {
   const end = Math.min(text.length, streamPos + step.chars!);
   const begin = streamPos;
   const t0 = performance.now();
-  if (!tr.tail) tr.stream('text', text.slice(0, streamPos));
+  if (!tr.streaming) tr.stream('text', text.slice(0, streamPos));
   while (streamPos < end) {
     await sleep(step.chunkMs!);
     const target = Math.min(end, begin + Math.round(((performance.now() - t0) * step.charsPerSecond!) / 1000));
@@ -399,7 +399,7 @@ async function stepStream(step: Step) {
   }
   await nextFrame();
   await nextFrame();
-  if (seg) seg.extra = { streamParseMs: r1(tr.tail?.stream?.parseMs ?? 0) };
+  if (seg) seg.extra = { streamParseMs: r1(tr.streamParseMs) };
 }
 
 async function stepResize(step: Step) {
@@ -438,7 +438,7 @@ for (const [n, step] of sc.steps.entries()) {
       await stepResize(step);
       break;
     case 'toBottom':
-      tr.follow = true;
+      tr.toBottom();
       await nextFrame();
       break;
     default:

@@ -1,29 +1,55 @@
-// The virtualized transcript (after bench/prototypes/electron). Only rows
-// near the viewport exist as DOM; every row has a slot (its height plus the
-// gap below it) in a Fenwick tree, so offsets and "row at offset" are
-// O(log n). A slot holds an estimate until the row is laid out, then the
-// measured height (kept until the column width changes).
+// The virtualized transcript (after bench/prototypes/electron and the Swift
+// TableTranscript). Only rows near the viewport exist as DOM.
+//
+// Rows, top to bottom (TableTranscript's TableRow): a loading row while older
+// pages exist, "No messages yet", the transcript's items, messages being sent,
+// then the streaming block or the session's activity. Items are keyed by a
+// position that never changes (items.ts), and each has a slot (its height
+// plus the gap below it) in a tree with room at both ends (SlotTree), so
+// offsets, "row at offset" and a page of history are O(log n) per row and
+// nothing is renumbered. The few rows around the items (head, foot) are
+// summed directly.
 //
 // All DOM work happens once per frame in `frame()`: structural changes from
-// the worker (reset, append, prepend, update, remove), requested changes
-// (toggle, stream), one batched read of the heights that need measuring, a
-// correction that keeps the anchor row (the row at the top of the view)
-// where it was, then the writes of positions and scrollTop. Idle time
-// measures rows ahead of the view in an invisible container, so scrolling
-// rarely measures anything. There is no ResizeObserver feedback loop.
+// the worker, requested changes (open / close, stream, search marks), one
+// batched read of the heights that need measuring, a correction that keeps
+// the reader's place (the anchor row keeps its offset from the top of the
+// view; following the end keeps the end in view), then the writes of
+// positions and scrollTop. Idle time measures rows ahead of the view in an
+// invisible container, so a row is laid out before it is shown and nothing
+// on screen moves when it is measured. There is no ResizeObserver loop.
 //
-// A streaming block (text, thinking or a tool call being written) is a tail
-// row after the loaded rows; it is outside the Fenwick tree so appending
-// rows before it stays O(log n).
+// Index space (for callers and the benchmark): i in [0, count()) is head
+// rows, then items, then foot rows.
 
-import { Fenwick } from './fenwick.ts';
-import { esc, KIND, L, ST, type RowMeta } from './prep.ts';
+import { tr } from '../../shared/i18n.ts';
+import { SlotTree } from './fenwick.ts';
+import { fillThumb, loadImage } from './images.ts';
+import { closeImageViewer, showImageViewer } from './image-viewer.tsx';
+import { KIND, ST, type Kind, type RowMeta, type ToolBody } from './prep.ts';
+import { activityHtml, buildRowEl, installIconStyles, emptyHtml, fillUserText, highlight, isLineMeta, loadingHtml, partialLabel, skipsHighlight, toolLineHtml, userHtml } from './rows.ts';
 import { StreamingMarkdown } from './stream.ts';
 import type { PackedOp, PackedRows } from './worker-protocol.ts';
-import { tr } from '../../shared/i18n.ts';
 
-export const PAD = 16; // above the first and below the last row
 const decoder = new TextDecoder();
+
+/** Space above the first row and below the last (TableTranscript.layout). */
+export const TOP = 22;
+export const BOTTOM = 23;
+/** Within this much of the end counts as "at the bottom" (TableTranscriptModel.atBottom). */
+export const AT_BOTTOM = 40;
+
+/** The kind of rows around the items. */
+export const EXTRA = 9 as Kind;
+
+type RowEl = HTMLElement & { _row?: Row };
+
+export type Extra =
+  | { t: 'loading' }
+  | { t: 'empty' }
+  | { t: 'outgoing'; id: string; text: string; sent: boolean; images?: string[] }
+  | { t: 'partial'; kind: StreamKind; text: string; name?: string; size: number; msg?: string }
+  | { t: 'activity'; text: string; waiting: boolean };
 
 export interface Row {
   meta: RowMeta;
@@ -31,17 +57,25 @@ export interface Row {
   start: number;
   end: number;
   h: number;
-  measured: boolean;
+  /** The width generation the height was measured at; -1: not measured. Collapsed lines need none. */
+  mg: number;
   expanded: boolean;
-  el: (HTMLElement & { _row?: Row }) | null;
+  el: RowEl | null;
   /** Position written to the element (translateY). */
   y: number;
-  /** Index in `rows` (the tail row: rows.length). */
-  i: number;
-  /** Streaming tail only. */
+  /** Items: the position (items.ts); head and foot rows: NaN. */
+  pos: number;
+  /** 0 head, 1 item, 2 foot. */
+  zone: 0 | 1 | 2;
+  /** An item removed from the transcript (its slot is 0 until the next reset). */
+  hidden?: boolean;
+  extra?: Extra;
+  /** The streaming text row's renderer (its element lives as long as the stream). */
   stream?: StreamingMarkdown;
-  streamKind?: 'text' | 'thinking' | 'tool_use';
 }
+
+/** Opens with a stream: the kinds a partial block can be. */
+export type StreamKind = 'text' | 'thinking' | 'tool_use';
 
 export interface TranscriptOptions {
   overscan?: number;
@@ -59,10 +93,34 @@ export interface FrameStats {
   ms: number;
 }
 
-const isLineKind = (k: number) => k !== KIND.user && k !== KIND.assistant;
+/** Search marks (TableMarks): matching rows show the query highlighted; the selected one is marked too. */
+export interface Marks {
+  query: string;
+  matches: ReadonlySet<string>;
+  selected: string | null;
+}
 
-/** Opens with a stream: the kinds a partial block can be. */
-export type StreamKind = 'text' | 'thinking' | 'tool_use';
+/** Older pages, for jumps and find (the session; a read-only source has none). */
+export interface Pager {
+  readonly hasMore: boolean;
+  readonly loadingOlder: boolean;
+  loadOlder(): Promise<void>;
+}
+
+/** What the transcript asks of the views around it. Every hook is optional. */
+export interface TranscriptHooks {
+  /** A link in a message was clicked (default: http(s) opens externally, others do nothing). */
+  link?: (href: string, e: MouseEvent, row: Row) => void;
+  /** "View output" of a task notification. */
+  viewOutput?: (taskId: string, title: string) => void;
+  /** Whether a Task / Agent call has a subagent conversation to open, and opening it. */
+  hasSubagent?: (input: unknown) => boolean;
+  openSubagent?: (input: unknown) => void;
+}
+
+const isQuietKind = (k: number) => k === KIND.tool || k === KIND.thinking;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class Transcript {
   readonly scroller: HTMLElement;
@@ -72,27 +130,52 @@ export class Transcript {
   colWidth: number;
   /** The scroll offset of the model. */
   top = 0;
-  /** Pinned to the end. */
+  /** Following the end: changes keep the end in view (the reader is within 40 pt of it). */
   follow = true;
   hasMore = false;
-  rows: Row[] = [];
-  tail: Row | null = null;
-  fen = new Fenwick(256);
+  /** Session cwd and the server's home, for paths in card bodies. */
+  cwd?: string;
+  home?: string;
+  /** The URL of a user message's image by its server key (the session sets it; shared/protocol.ts imageUrl). */
+  imageUrl: ((key: string) => string) | null = null;
+  hooks: TranscriptHooks = {};
+  pager: Pager | null = null;
   stats: FrameStats = { mounted: 0, measured: 0, shift: 0, ms: 0 };
-  /** User-requested size changes in the last frame: rows below `i` moved by `d`. */
+  /** User-requested size changes in the last frame: rows below index `i` moved by `d`. */
   expectedMoves: { i: number; d: number }[] = [];
   /** Content above the view grew by d (scroll drivers move their start with it). */
   onShift: ((d: number) => void) | null = null;
   /** The view came within a viewport of the top of the loaded rows and more exist. */
   onNearTop: (() => void) | null = null;
+  /** The end came into view or left it ("Latest" button). */
+  onAtBottom: ((atBottom: boolean) => void) | null = null;
+  /** Rows came from the worker (find re-runs on them). */
+  onItemsChanged: (() => void) | null = null;
   clickHook: ((row: Row, e: MouseEvent) => void) | null = null;
-  /** The URL of a user message's image by its server key (state/session.ts sets it per session; see shared/protocol.ts imageUrl). */
-  imageUrl: ((key: string) => string) | null = null;
+  /** Collapsed line height and the gap between rows, from the stylesheet (Theme sizes). */
+  lineH = 21;
+  gap = 16;
+  /** Streaming Markdown parse time of the current stream (benchmark). */
+  streamParseMs = 0;
 
+  // Items: rows by position in [lo, hi), slots in a tree with room at both ends.
+  private tree = new SlotTree();
+  private slots: (Row | undefined)[] = [];
+  private slotBase = 0;
+  private lo = 0;
+  private hi = 0;
+  private head: Row[] = [];
+  private foot: Row[] = [];
+  private ids = new Map<string, Row>();
+  /** Open disclosures by row id, for the life of the view (ExpansionStore). */
+  private expansion = new Map<string, boolean>();
+  private wgen = 0;
   private written = -1;
   private maxTopWritten = 0;
   private lastCh = -1;
-  private pool: HTMLElement[] = [];
+  private lastVh = -1;
+  private pinNow = true;
+  private atBottomShown = true;
   private mounted = new Set<Row>();
   private dirty = new Set<Row>();
   private toggled: Row[] = [];
@@ -100,15 +183,19 @@ export class Transcript {
   private idleHeights = new Map<Row, number>();
   private measurer: HTMLElement | null = null;
   private resized = false;
-  private streamTarget: { kind: StreamKind; text: string; name?: string; msg?: string } | null = null;
-  private streamEnd = false;
   private frameRequested = false;
   private raf: (() => void) | null = null;
-  /** Messages sent from here that the rows do not show yet: drawn after the rows, before the streaming tail. */
-  private outgoing: { id: string; text: string; sent: boolean }[] = [];
-  private outEl: HTMLElement | null = null;
-  private outH = 0;
-  private outDirty = false;
+  private busy = false;
+  private loaded = false;
+  private outgoing: Extra[] = [];
+  private partial: Extra | null = null;
+  private activity: Extra | null = null;
+  private extrasDirty = true;
+  private marks: Marks = { query: '', matches: new Set(), selected: null };
+  private flashId: string | null = null;
+  private flashTimer: ReturnType<typeof setTimeout> | null = null;
+  private reveal: { row: Row } | null = null;
+  private itemsChanged = false;
 
   constructor(scroller: HTMLElement, opts: TranscriptOptions = {}) {
     this.scroller = scroller;
@@ -116,12 +203,9 @@ export class Transcript {
     this.opts = { overscan: 1.0, keep: 2.0, premeasureRange: 30000, fault: null, ...opts };
     this.vh = scroller.clientHeight;
     this.colWidth = this.column.clientWidth;
+    this.readMetrics();
+    installIconStyles();
     this.column.addEventListener('click', (e) => this.onClick(e));
-    // An image the server no longer has: the strip keeps its height, so the row does not move.
-    this.column.addEventListener('error', (e) => {
-      const img = e.target;
-      if (img instanceof HTMLImageElement && img.parentElement?.classList.contains('images')) img.replaceWith(missingImage());
-    }, true);
   }
 
   /** Drives frames itself (the app); the benchmark calls frame() from its own loop instead. */
@@ -142,11 +226,127 @@ export class Transcript {
     this.raf?.();
   }
 
-  get count(): number {
-    return this.rows.length;
+  /**
+   * Sizes that follow the theme's text size: the row gap (16 × min(scale,
+   * 1.2)) and the collapsed line's height (the caption font's line height,
+   * at least size + 2, rounded up, plus 3 above and below: NativeLine.height),
+   * which the stylesheet takes back as --line-row.
+   */
+  readMetrics(): void {
+    const cs = getComputedStyle(this.scroller);
+    const base = parseFloat(cs.getPropertyValue('--base')) || 14.5;
+    const caption = parseFloat(cs.getPropertyValue('--caption')) || Math.max(10.5, base - 2.5);
+    this.gap = 16 * Math.min(base / 13, 1.2);
+    this.lineH = Math.ceil(Math.max(caption * 1.19, caption + 2)) + 6;
+    this.scroller.style.setProperty('--line-row', this.lineH + 'px');
   }
 
-  // ---- input from the worker / session --------------------------------------
+  /**
+   * The text size or style changed: every row is measured again (collapsed
+   * lines take the new line height at once, others as they come near the
+   * view). A walk over the rows, once per settings change.
+   */
+  restyle(): void {
+    this.readMetrics();
+    this.wgen++;
+    this.idleHeights.clear();
+    for (let p = this.lo; p < this.hi; p++) {
+      const r = this.itemAt(p)!;
+      if (this.isFixed(r)) r.h = this.lineH;
+      this.tree.set(p, this.slotValue(r));
+    }
+    for (const r of [...this.head, ...this.foot]) r.mg = -1;
+    this.pinNow = this.follow;
+    this.request();
+  }
+
+  // ---- counts and lookup ----------------------------------------------------------------
+
+  /** Loaded items (including removed ones, which take no space). */
+  get itemCount(): number {
+    return this.hi - this.lo;
+  }
+
+  /** Items loaded (what tests and callers mean by the transcript's rows). */
+  get count(): number {
+    return this.hi - this.lo;
+  }
+
+  /** All rows: head, items, foot. */
+  get total(): number {
+    return this.head.length + this.hi - this.lo + this.foot.length;
+  }
+
+  row(i: number): Row | null {
+    const h = this.head.length;
+    if (i < 0) return null;
+    if (i < h) return this.head[i];
+    const p = this.lo + i - h;
+    if (p < this.hi) return this.slots[p - this.slotBase] ?? null;
+    return this.foot[p - this.hi] ?? null;
+  }
+
+  indexOf(r: Row): number {
+    if (r.zone === 1) return this.head.length + r.pos - this.lo;
+    if (r.zone === 0) return this.head.indexOf(r);
+    const j = this.foot.indexOf(r);
+    return j < 0 ? -1 : this.head.length + this.hi - this.lo + j;
+  }
+
+  private present(r: Row): boolean {
+    if (r.zone === 1) return r.pos >= this.lo && r.pos < this.hi && this.slots[r.pos - this.slotBase] === r;
+    return (r.zone === 0 ? this.head : this.foot).includes(r);
+  }
+
+  /** The item with this id. */
+  rowById(id: string): Row | undefined {
+    return this.ids.get(id);
+  }
+
+  /** The first item of an entry: its uuid, or uuid-<block> (Swift: id == uuid || id.hasPrefix(uuid + "-")). */
+  rowForEntry(uuid: string): Row | undefined {
+    const r = this.ids.get(uuid);
+    if (r && !r.hidden) return r;
+    for (let b = 0; b < 128; b++) {
+      const x = this.ids.get(`${uuid}-${b}`);
+      if (x && !x.hidden) return x;
+    }
+    return undefined;
+  }
+
+  /** Every loaded item, oldest first: O(n), for tests and debugging only. */
+  items(): Row[] {
+    const out: Row[] = [];
+    for (let p = this.lo; p < this.hi; p++) {
+      const r = this.itemAt(p)!;
+      if (!r.hidden) out.push(r);
+    }
+    return out;
+  }
+
+  /** The oldest loaded item's id (find stops paging when a page adds nothing). */
+  firstItemId(): string | undefined {
+    for (let p = this.lo; p < this.hi; p++) {
+      const r = this.slots[p - this.slotBase];
+      if (r && !r.hidden) return r.meta.id;
+    }
+    return undefined;
+  }
+
+  /** The last item (the benchmark waits for it to be laid out). */
+  lastItem(): Row | null {
+    return this.hi > this.lo ? (this.slots[this.hi - 1 - this.slotBase] ?? null) : null;
+  }
+
+  isMeasured(r: Row): boolean {
+    return this.isFixed(r) || r.mg === this.wgen;
+  }
+
+  body(r: Row): string {
+    return decoder.decode(r.buf.subarray(r.start, r.end));
+  }
+
+  // ---- input from the worker / session ----------------------------------------------------
 
   /** Rows from the worker; applied at the next frame. */
   apply(ops: PackedOp[], buf: ArrayBuffer): void {
@@ -155,28 +355,53 @@ export class Transcript {
   }
 
   /** Shows a streaming block; `text` is the whole block so far. */
-  stream(kind: StreamKind, text: string, name?: string, msg?: string): void {
-    this.streamTarget = { kind, text, name, msg };
-    this.streamEnd = false;
+  stream(kind: StreamKind, text: string, name?: string, msg?: string, size = 0): void {
+    this.partial = { t: 'partial', kind, text, name, size, msg };
+    this.extrasDirty = true;
     this.request();
   }
 
   /** The streaming block is gone (finished, or replaced by its final row). */
   endStream(): void {
-    this.streamTarget = null;
-    this.streamEnd = true;
+    if (!this.partial) return;
+    this.partial = null;
+    this.extrasDirty = true;
     this.request();
   }
 
-  /** The outgoing messages to show (in order), applied at the next frame. */
-  setOutgoing(list: { id: string; text: string; sent: boolean }[]): void {
-    this.outgoing = list;
-    this.outDirty = true;
+  /** Whether a streaming block is shown. */
+  get streaming(): boolean {
+    return !!this.partial;
+  }
+
+  /** The session is busy (tool calls without a result spin) and what it is doing (the activity row). */
+  setBusy(busy: boolean, activity?: string | null, waiting = false): void {
+    if (busy !== this.busy) {
+      this.busy = busy;
+      this.column.classList.toggle('busy', busy);
+    }
+    const a: Extra | null = busy && activity ? { t: 'activity', text: activity, waiting } : null;
+    const old = this.activity;
+    if ((a === null) !== (old === null) || (a && old && a.t === 'activity' && old.t === 'activity' && (a.text !== old.text || a.waiting !== old.waiting))) {
+      this.activity = a;
+      this.extrasDirty = true;
+      this.request();
+    }
+  }
+
+  /** The first snapshot arrived: "No messages yet" may show. */
+  setLoaded(loaded: boolean): void {
+    if (loaded === this.loaded) return;
+    this.loaded = loaded;
+    this.extrasDirty = true;
     this.request();
   }
 
-  setBusy(busy: boolean): void {
-    this.column.classList.toggle('busy', busy);
+  /** Messages sent from here that the transcript does not show yet ("Sending…", "Sent"). */
+  setOutgoing(list: { id: string; text: string; sent: boolean; images?: string[] }[]): void {
+    this.outgoing = list.map((m) => ({ t: 'outgoing', ...m }));
+    this.extrasDirty = true;
+    this.request();
   }
 
   markResized(): void {
@@ -184,225 +409,213 @@ export class Transcript {
     this.request();
   }
 
+  /** Jumps to the end and follows new content again ("Latest"). */
   toBottom(): void {
     this.follow = true;
+    this.pinNow = true;
+    this.reveal = null;
     this.request();
   }
 
-  // ---- geometry ---------------------------------------------------------------
+  /** Whether the end is in view (within 40 pt). */
+  get atBottom(): boolean {
+    return this.maxTop() - this.top <= AT_BOTTOM;
+  }
 
-  private isLine(r: Row): boolean {
-    const k = r.meta.k;
-    return (k === KIND.tool || k === KIND.thinking) && !r.expanded;
+  // ---- geometry ------------------------------------------------------------------------------
+
+  private isFixed(r: Row): boolean {
+    return r.zone === 1 && !r.expanded && isLineMeta(r.meta);
+  }
+
+  private itemAt(p: number): Row | undefined {
+    return this.slots[p - this.slotBase];
+  }
+
+  /** The gap below a row: 2 between two quiet rows (tool calls, thinking), else 16 × min(scale, 1.2), none below the last. */
+  private gapBelow(r: Row): number {
+    if (r.zone === 1) {
+      if (r.hidden) return 0;
+      for (let p = r.pos + 1; p < this.hi; p++) {
+        const n = this.itemAt(p)!;
+        if (n.hidden) continue;
+        return isQuietKind(r.meta.k) && isQuietKind(n.meta.k) ? 2 : this.gap;
+      }
+      return this.foot.length ? this.gap : 0;
+    }
+    if (r.zone === 0) {
+      const i = this.head.indexOf(r);
+      return i < this.head.length - 1 || this.hi > this.lo || this.foot.length ? this.gap : 0;
+    }
+    return this.foot.indexOf(r) < this.foot.length - 1 ? this.gap : 0;
   }
 
   gapAfter(i: number): number {
-    const n = this.rows.length;
-    if (i + 1 > n) return 0;
-    if (i + 1 === n) return this.tail || this.outH ? L.gap : 0;
-    // Tight below a collapsed tool/thinking line when the next row is one too,
-    // opened or not: opening a row does not move its own header.
-    const k = this.rows[i + 1].meta.k;
-    return this.isLine(this.rows[i]) && (k === KIND.tool || k === KIND.thinking) ? L.gapTight : L.gap;
+    const r = this.row(i);
+    return r ? this.gapBelow(r) : 0;
   }
 
-  private slot(i: number): number {
-    return this.rows[i].h + this.gapAfter(i);
+  private slotValue(r: Row): number {
+    return r.hidden ? 0 : r.h + this.gapBelow(r);
   }
 
-  /** The space row i takes: its slot in the tree, or the tail's height. */
+  /** Updates an item's slot; returns the change. */
+  private updateSlot(p: number): number {
+    if (p < this.lo || p >= this.hi) return 0;
+    const r = this.itemAt(p)!;
+    return this.tree.set(p, this.slotValue(r));
+  }
+
+  /** The last item that takes space (its gap depends on what follows). */
+  private lastVisiblePos(): number {
+    for (let p = this.hi - 1; p >= this.lo; p--) if (!this.itemAt(p)!.hidden) return p;
+    return -1;
+  }
+
+  private sum(rows: Row[], n = rows.length): number {
+    let s = 0;
+    for (let j = 0; j < n; j++) s += rows[j].h + this.gapBelow(rows[j]);
+    return s;
+  }
+
+  /** The space row i takes (its height and the gap below it). */
   slotOf(i: number): number {
-    return i < this.rows.length ? this.fen.get(i) : this.tail ? this.tail.h : 0;
-  }
-
-  private updateSlot(i: number): number {
-    if (i < 0 || i >= this.rows.length) return 0;
-    return this.fen.set(i, this.slot(i));
-  }
-
-  private rebuildSlots(): void {
-    const n = this.rows.length;
-    const v = new Float64Array(n);
-    for (let i = 0; i < n; i++) {
-      this.rows[i].i = i;
-      v[i] = this.slot(i);
-    }
-    this.fen.build(v);
-    if (this.tail) this.tail.i = n;
+    const r = this.row(i);
+    if (!r) return 0;
+    return r.zone === 1 ? this.tree.get(r.pos) : r.h + this.gapBelow(r);
   }
 
   rowTop(i: number): number {
-    return PAD + this.fen.prefix(Math.min(i, this.rows.length));
+    const h = this.head.length;
+    if (i < h) return TOP + this.sum(this.head, Math.max(0, i));
+    const headH = this.sum(this.head);
+    const p = this.lo + i - h;
+    if (p <= this.hi) return TOP + headH + this.tree.prefix(Math.min(p, this.hi));
+    return TOP + headH + this.tree.total() + this.sum(this.foot, p - this.hi);
+  }
+
+  private topOf(r: Row): number {
+    if (r.zone === 1) return TOP + this.sum(this.head) + this.tree.prefix(r.pos);
+    return this.rowTop(this.indexOf(r));
   }
 
   contentHeight(): number {
-    return PAD + this.fen.total() + this.outSlot() + (this.tail ? this.tail.h : 0) + PAD;
+    return TOP + this.sum(this.head) + this.tree.total() + this.sum(this.foot) + BOTTOM;
   }
 
   maxTop(): number {
     return Math.max(0, this.contentHeight() - this.vh);
   }
 
-  /** Row index at offset y (the tail's index when past the loaded rows and a tail exists). */
+  /** Index of the row at offset y. */
   rowAt(y: number): number {
-    const n = this.rows.length;
-    if (!n) return this.tail ? 0 : -1;
-    if (this.tail && y >= PAD + this.fen.total() + this.outSlot()) return n;
-    return this.fen.find(Math.max(0, y - PAD));
-  }
-
-  row(i: number): Row | null {
-    return i < this.rows.length ? this.rows[i] ?? null : i === this.rows.length ? this.tail : null;
-  }
-
-  private get last(): number {
-    return this.rows.length - (this.tail ? 0 : 1);
-  }
-
-  body(r: Row): string {
-    return decoder.decode(r.buf.subarray(r.start, r.end));
-  }
-
-  // ---- row DOM --------------------------------------------------------------------
-
-  private lineEl(): HTMLElement {
-    const el = this.pool.pop();
-    if (el) return el;
-    const row = document.createElement('div');
-    const hdr = document.createElement('div');
-    hdr.className = 'hdr';
-    hdr.dataset.t = '1';
-    hdr.innerHTML = '<span class="ic"></span><span class="nm"></span><span class="sm"></span><span class="st"></span>';
-    row.appendChild(hdr);
-    return row;
-  }
-
-  private build(r: Row): HTMLElement & { _row?: Row } {
-    const m = r.meta;
-    const k = m.k;
-    let el: HTMLElement;
-    if (r.stream) return r.el!;
-    if (r.streamKind) {
-      el = this.lineEl();
-      this.fillLine(el, m, true);
-      return el;
+    const n = this.total;
+    if (!n) return -1;
+    let off = y - TOP;
+    const h = this.head.length;
+    for (let j = 0; j < h; j++) {
+      const s = this.head[j].h + this.gapBelow(this.head[j]);
+      if (off < s) return j;
+      off -= s;
     }
-    if (k === KIND.tool || k === KIND.thinking || k === KIND.system || k === KIND.result) {
-      el = this.lineEl();
-      this.fillLine(el, m, false);
-      if (r.expanded) this.openCard(r, el);
-    } else if (k === KIND.assistant) {
-      el = document.createElement('div');
-      el.className = 'row md';
-      el.innerHTML = this.body(r);
-    } else {
-      el = document.createElement('div');
-      el.className = 'row user';
-      let html = '';
-      if (m.images) html += this.imagesHtml(m);
-      const text = this.body(r);
-      if (text) html += `<div class="bubble">${text}</div>`;
-      if (m.time) html += `<div class="time">${m.time}</div>`;
-      el.innerHTML = html;
+    const items = this.hi - this.lo;
+    const t = this.tree.total();
+    if (items && (off < t || !this.foot.length)) {
+      const p = Math.min(Math.max(this.tree.find(Math.max(0, off)), this.lo), this.hi - 1);
+      return h + p - this.lo;
+    }
+    off -= t;
+    for (let j = 0; j < this.foot.length; j++) {
+      const s = this.foot[j].h + this.gapBelow(this.foot[j]);
+      if (off < s || j === this.foot.length - 1) return h + items + j;
+      off -= s;
+    }
+    return n - 1;
+  }
+
+  /** The rows in the viewport by bookkeeping, as [first, last]. */
+  visibleRange(): [number, number] {
+    if (!this.total) return [0, -1];
+    return [Math.max(0, this.rowAt(this.top)), Math.min(this.total - 1, this.rowAt(this.top + this.vh - 0.01))];
+  }
+
+  // ---- row DOM -------------------------------------------------------------------------------
+
+  private build(r: Row): RowEl {
+    if (r.stream) return r.el!;
+    let el: RowEl;
+    if (r.extra) el = this.buildExtra(r.extra);
+    else {
+      el = buildRowEl(r.meta, {
+        body: this.body(r), expanded: r.expanded, cwd: this.cwd, home: this.home, subagent: this.hooks.hasSubagent,
+      });
+      if (r.meta.k === KIND.user && r.meta.images?.length) this.loadThumbs(el, r.meta.images);
+      const m = this.marks;
+      const id = r.meta.id;
+      if (m.query && m.matches.has(id) && !skipsHighlight(r.meta, r.expanded)) highlight(el, m.query, m.selected === id);
+      if (m.selected === id) el.classList.add('marked');
+      if (this.flashId === id) el.classList.add('flash');
     }
     return el;
   }
 
-  private imagesHtml(m: RowMeta): string {
-    const n = Math.min(m.images ?? 0, 20);
-    const keys = m.imageKeys;
-    let inner = '';
-    for (let j = 0; j < n; j++) {
-      const key = keys?.[j];
-      if (!keys) inner += '<span class="img-ph"></span>';
-      else if (key && this.imageUrl) inner += `<img src="${esc(this.imageUrl(key))}" alt="" draggable="false" title="${esc(tr('Click to enlarge'))}">`;
-      else inner += missingImage().outerHTML;
+  private buildExtra(x: Extra): RowEl {
+    const el = document.createElement('div');
+    switch (x.t) {
+      case 'loading':
+        el.className = 'row loading';
+        el.innerHTML = loadingHtml();
+        break;
+      case 'empty':
+        el.className = 'row empty';
+        el.innerHTML = emptyHtml();
+        break;
+      case 'outgoing':
+        el.className = 'row user outgoing';
+        el.innerHTML = userHtml(x.text.trim(), x.images, undefined, x.sent ? tr('Sent') : tr('Sending…'), this.expansion.get('outgoing:' + x.id) ?? false);
+        fillUserText(el, x.text.trim(), this.expansion.get('outgoing:' + x.id) ?? false);
+        if (x.images) {
+          el.querySelectorAll<HTMLElement>('.thumb').forEach((t, i) => {
+            const url = x.images![i];
+            const img = new Image();
+            img.src = url;
+            void img.decode().then(() => fillThumb(t, { url, width: img.naturalWidth, height: img.naturalHeight, blob: () => fetch(url).then((r) => r.blob()) }), () => fillThumb(t, null));
+          });
+        }
+        break;
+      case 'activity':
+        el.className = 'row activity-row';
+        el.innerHTML = activityHtml(x.text, x.waiting);
+        break;
+      case 'partial':
+        if (x.kind === 'thinking') {
+          el.className = 'row activity-row thinking-partial';
+          el.innerHTML = activityHtml(partialLabel('thinking', undefined, 0), false);
+          const t = x.text.trim();
+          if (t) {
+            const tail = document.createElement('div');
+            tail.className = 'ptail';
+            tail.textContent = t.length > 600 ? t.slice(-600) : t;
+            el.appendChild(tail);
+          }
+        } else {
+          el.className = 'row activity-row';
+          el.innerHTML = activityHtml(partialLabel(x.kind, x.name, x.size), false);
+        }
+        break;
     }
-    return `<div class="images${n === 1 ? ' one' : ''}">${inner}</div>`;
+    return el;
   }
 
-  /** The outgoing block's space: its height, and the gap to a streaming tail below it. */
-  private outSlot(): number {
-    return this.outH ? this.outH + (this.tail ? L.gap : 0) : 0;
-  }
-
-  /** Rebuilds and measures the outgoing block (on send and settle, not per frame). */
-  private applyOutgoing(): void {
-    this.outDirty = false;
-    const n = this.rows.length;
-    if (!this.outgoing.length) {
-      this.outEl?.remove();
-      this.outEl = null;
-      if (this.outH) {
-        this.outH = 0;
-        this.updateSlot(n - 1);
-      }
-      return;
-    }
-    if (!this.outEl) {
-      this.outEl = document.createElement('div');
-      this.outEl.className = 'outgoing';
-      this.column.appendChild(this.outEl);
-    }
-    this.outEl.innerHTML = this.outgoing
-      .map((o) => `<div class="row user out" data-out="${esc(o.id)}"><div class="bubble">${esc(o.text)}</div><div class="time">${esc(o.sent ? tr('Sent') : tr('Sending…'))}</div></div>`)
-      .join('');
-    const h = this.outEl.getBoundingClientRect().height;
-    if (h !== this.outH) {
-      const had = !!this.outH;
-      this.outH = h;
-      if (had !== !!h) this.updateSlot(n - 1);
-    }
-  }
-
-  private fillLine(el: HTMLElement, m: RowMeta, streaming: boolean): void {
-    const [ic, nm, sm, st] = Array.from(el.firstChild!.childNodes) as HTMLElement[];
-    const k = m.k;
-    nm.textContent = '';
-    st.className = 'st';
-    st.textContent = '';
-    sm.className = 'sm';
-    if (k === KIND.tool) {
-      el.className = 'row tool';
-      ic.className = `ic ic-${m.icon} t-${m.tint}`;
-      nm.textContent = m.name ?? '';
-      sm.textContent = m.line ?? '';
-      if (m.mono) sm.className = 'sm mono';
-      const status = streaming ? ST.pending : m.status;
-      st.className = 'st ' + (status === ST.ok ? 'ok' : status === ST.err ? 'err' : 'run');
-    } else if (k === KIND.thinking) {
-      el.className = 'row thinking';
-      ic.className = 'ic ic-think';
-      nm.textContent = tr('Thinking');
-      sm.textContent = m.line ?? '';
-      if (streaming) st.className = 'st run';
-    } else {
-      el.className = `row line ${k === KIND.result ? 'result' : 'system'}${m.cls ? ' ' + m.cls : ''}${m.open ? ' openable' : ''}`;
-      ic.className = k === KIND.result ? 'ic' : `ic ic-${m.icon}`;
-      sm.textContent = m.line ?? '';
-    }
-  }
-
-  private openCard(r: Row, el: HTMLElement): void {
-    el.classList.add('open');
-    if (el.childNodes.length > 1) return;
-    const card = document.createElement('div');
-    card.className = 'card';
-    const body = this.body(r);
-    if (r.meta.k === KIND.tool) {
-      const cut = body.indexOf('\u0000');
-      card.innerHTML = body.slice(0, cut) + body.slice(cut + 1);
-    } else if (r.meta.k === KIND.thinking) {
-      card.innerHTML = '<div class="think-text">' + body + '</div>';
-    } else {
-      card.innerHTML = '<div class="md">' + body + '</div>';
-    }
-    el.appendChild(card);
-  }
-
-  private closeCard(el: HTMLElement): void {
-    el.classList.remove('open');
-    while (el.childNodes.length > 1) el.lastChild!.remove();
+  /** Fills a user row's thumbnails as their images arrive (the strip's height is fixed: no re-measure). */
+  private loadThumbs(el: HTMLElement, keys: readonly (string | null)[]): void {
+    const url = this.imageUrl;
+    if (!url) return;
+    el.querySelectorAll<HTMLElement>('.thumb').forEach((t, i) => {
+      const key = keys[i];
+      if (!key) fillThumb(t, null);
+      else void loadImage(url(key)).then((img) => fillThumb(t, img));
+    });
   }
 
   private mount(r: Row): void {
@@ -410,193 +623,444 @@ export class Transcript {
     el._row = r;
     r.el = el;
     r.y = NaN;
+    this.column.insertBefore(el, this.nextMounted(r));
     this.mounted.add(r);
-    if (el.parentNode !== this.column) this.column.appendChild(el);
     this.stats.mounted++;
+  }
+
+  /**
+   * The element a new row goes before, keeping the DOM in reading order (a
+   * selection across rows follows the transcript): a mounted row just below
+   * it, the end when it is below every mounted row, else the nearest below.
+   */
+  private nextMounted(r: Row): Element | null {
+    const i = this.indexOf(r);
+    for (let j = i + 1; j <= i + 8; j++) {
+      const n = this.row(j);
+      if (!n) break;
+      if (n.el && n.el.parentNode === this.column) return n.el;
+    }
+    const end = this.measurer && this.measurer.parentNode === this.column ? this.measurer : null;
+    const lastEl = (end ? end.previousElementSibling : this.column.lastElementChild) as RowEl | null;
+    if (!lastEl?._row || this.indexOf(lastEl._row) < i) return end;
+    let next: Row | null = null;
+    let ni = Infinity;
+    for (const m of this.mounted) {
+      const j = this.indexOf(m);
+      if (j > i && j < ni && m.el?.parentNode === this.column) {
+        ni = j;
+        next = m;
+      }
+    }
+    return next?.el ?? end;
   }
 
   private unmount(r: Row): void {
     const el = r.el;
     if (!el) return;
+    if (r.stream) {
+      // The streaming row keeps its element (and its parsed blocks) until the stream ends.
+      if (this.present(r)) return;
+    }
     r.el = null;
     this.mounted.delete(r);
     el.remove();
     el._row = undefined;
-    if (!r.stream && el.firstChild && (el.firstChild as HTMLElement).dataset?.t && el.childNodes.length === 1 && this.pool.length < 300) this.pool.push(el);
   }
 
-  // ---- input ------------------------------------------------------------------------
+  /** Builds a mounted row's element again in place (new content, marks). */
+  private rebuild(r: Row): void {
+    if (!r.el || r.stream) return;
+    const old = r.el;
+    this.mounted.delete(r);
+    r.el = null;
+    const el = this.build(r);
+    el._row = r;
+    r.el = el;
+    r.y = NaN;
+    this.mounted.add(r);
+    old.replaceWith(el);
+  }
+
+  // ---- input ------------------------------------------------------------------------------------
 
   private onClick(e: MouseEvent): void {
-    const hdr = (e.target as HTMLElement).closest('[data-t]');
-    if (!hdr) return;
-    const r = (hdr.parentElement as HTMLElement & { _row?: Row })._row;
-    if (!r || r.streamKind || !r.meta.open) return;
-    // A click that ends a text selection is not a toggle.
+    const target = e.target as HTMLElement;
+    const rowEl = target.closest('.row') as RowEl | null;
+    const r = rowEl?._row;
+    if (!r || rowEl!.parentElement !== this.column) return;
+    const a = target.closest('a[href]') as HTMLAnchorElement | null;
+    if (a) {
+      e.preventDefault();
+      const href = a.getAttribute('href') ?? '';
+      if (this.hooks.link) this.hooks.link(href, e, r);
+      else if (/^https?:\/\//i.test(href)) window.open(href, '_blank');
+      return;
+    }
     const sel = window.getSelection();
-    if (sel && !sel.isCollapsed && hdr.parentElement!.contains(sel.anchorNode)) return;
+    const selecting = !!sel && !sel.isCollapsed && rowEl!.contains(sel.anchorNode);
+    const act = (target.closest('[data-act]') as HTMLElement | null)?.dataset.act;
+    if (act === 'output') {
+      if (r.meta.task) this.hooks.viewOutput?.(r.meta.task, r.meta.line ?? '');
+      return;
+    }
+    if (act === 'subagent') {
+      try {
+        this.hooks.openSubagent?.((JSON.parse(this.body(r)) as ToolBody).input);
+      } catch {
+        // not a tool row
+      }
+      return;
+    }
+    if (act === 'more' || (act === 'pill' && !selecting)) {
+      if (r.extra?.t === 'outgoing') {
+        const key = 'outgoing:' + r.extra.id;
+        this.expansion.set(key, !(this.expansion.get(key) ?? false));
+        r.mg = -1;
+        this.dirty.add(r);
+        this.toggled.push(r);
+        this.request();
+      } else this.toggle(r);
+      return;
+    }
+    const thumb = target.closest('.thumb.loaded') as HTMLElement | null;
+    if (thumb) {
+      this.openImage(r, Number(thumb.dataset.img));
+      return;
+    }
+    const hdr = target.closest('[data-t]');
+    if (!hdr || r.zone !== 1 || !r.meta.open || selecting) return;
     this.toggle(r);
     this.clickHook?.(r, e);
   }
 
-  toggle(r: Row): void {
-    r.expanded = !r.expanded;
+  private openImage(r: Row, i: number): void {
+    if (r.extra?.t === 'outgoing') {
+      const url = r.extra.images?.[i];
+      if (!url) return;
+      const img = new Image();
+      img.src = url;
+      void img.decode().then(() => showImageViewer({ url, width: img.naturalWidth, height: img.naturalHeight, blob: () => fetch(url).then((r) => r.blob()) }));
+      return;
+    }
+    const key = r.meta.images?.[i];
+    if (key && this.imageUrl) void loadImage(this.imageUrl(key)).then((img) => img && showImageViewer(img));
+  }
+
+  /** Opens or closes a row (a card, thinking, a notification's body, a long message); in the same frame. */
+  toggle(r: Row, open = !r.expanded): void {
+    if (r.zone !== 1 || open === r.expanded) return;
+    r.expanded = open;
+    this.expansion.set(r.meta.id, open);
     this.dirty.add(r);
     this.toggled.push(r);
     this.request();
   }
 
-  // ---- structural changes (inside frame) ----------------------------------------------
-
-  private newRows(p: PackedRows, buf: Uint8Array): Row[] {
-    const out: Row[] = new Array(p.metas.length);
-    for (let j = 0; j < p.metas.length; j++) {
-      const meta = p.metas[j];
-      out[j] = {
-        meta, buf, start: p.offsets[j], end: p.offsets[j + 1], h: meta.est,
-        // Collapsed lines have a fixed CSS height and are never measured.
-        measured: isLineKind(meta.k), expanded: false, el: null, y: NaN, i: 0,
-      };
+  /** Search marks; rows in view are redrawn with them, the others when they mount. */
+  setMarks(m: Marks): void {
+    const old = this.marks;
+    this.marks = m;
+    // A copy: rebuilding takes a row out of the set and puts it back.
+    for (const r of [...this.mounted]) {
+      if (r.zone !== 1) continue;
+      const id = r.meta.id;
+      const was = !!old.query && old.matches.has(id);
+      const is = !!m.query && m.matches.has(id);
+      if (was !== is || (is && old.query !== m.query) || (old.selected === id) !== (m.selected === id)) this.rebuild(r);
     }
+    this.request();
+  }
+
+  // ---- jump to a row -------------------------------------------------------------------------------
+
+  /** Centers a row in the next frame, measured (TableTranscript.reveal); stops following the end. */
+  center(r: Row): void {
+    this.follow = false;
+    this.pinNow = false;
+    this.reveal = { row: r };
+    this.request();
+  }
+
+  /** Marks a row for a moment: a focus-tinted rectangle fading in, held, fading out (2.6 s). */
+  flash(id: string): void {
+    const prev = this.flashId;
+    this.flashId = id;
+    if (prev) this.ids.get(prev)?.el?.classList.remove('flash');
+    const el = this.ids.get(id)?.el;
+    if (el) {
+      el.classList.remove('flash');
+      void el.offsetWidth;
+      el.classList.add('flash');
+    }
+    if (this.flashTimer) clearTimeout(this.flashTimer);
+    this.flashTimer = setTimeout(() => {
+      if (this.flashId === id) {
+        this.flashId = null;
+        this.ids.get(id)?.el?.classList.remove('flash');
+      }
+    }, 2600);
+  }
+
+  /** Waits until queued rows are applied (the next frame). */
+  settled(): Promise<void> {
+    return new Promise((res) => {
+      if (!this.raf) return res();
+      requestAnimationFrame(() => requestAnimationFrame(() => res()));
+    });
+  }
+
+  /**
+   * Jump to message (nav.jump): finds the first row of entry `uuid`, loading
+   * older pages (up to 40, polling every 100 ms) until it is there; then
+   * centers it, centers it again 150 ms later, and flashes it. Gives up
+   * silently. `open` opens the row (a search match).
+   */
+  async jump(uuid: string, opts: { open?: boolean; flash?: boolean; isCurrent?: () => boolean } = {}): Promise<boolean> {
+    const alive = opts.isCurrent ?? (() => true);
+    let pages = 0;
+    for (;;) {
+      if (!alive()) return false;
+      const r = this.rowForEntry(uuid) ?? this.ids.get(uuid);
+      if (r) {
+        await sleep(50);
+        if (!alive() || !this.present(r)) return false;
+        if (opts.open && r.meta.open && !r.expanded) this.toggle(r, true);
+        this.center(r);
+        if (opts.flash !== false) this.flash(r.meta.id);
+        await sleep(150);
+        if (alive() && this.present(r)) this.center(r);
+        return true;
+      }
+      const p = this.pager;
+      if (p?.loadingOlder) await sleep(100);
+      else if (p?.hasMore && pages < 40) {
+        pages++;
+        await p.loadOlder();
+        await this.settled();
+      } else return false;
+    }
+  }
+
+  // ---- structural changes (inside frame) ---------------------------------------------------------
+
+  private newRow(meta: RowMeta, buf: Uint8Array, start: number, end: number, pos: number): Row {
+    const expanded = this.expansion.get(meta.id) ?? false;
+    const r: Row = { meta, buf, start, end, h: meta.est, mg: -1, expanded, el: null, y: NaN, pos, zone: 1 };
+    if (this.isFixed(r)) r.h = this.lineH;
+    return r;
+  }
+
+  private setItem(r: Row): void {
+    this.slots[r.pos - this.slotBase] = r;
+    const old = this.ids.get(r.meta.id);
+    if (old && old !== r && old.el) this.unmount(old);
+    this.ids.set(r.meta.id, r);
+  }
+
+  /** Grows the row array and the tree to hold positions [lo, hi). */
+  private room(lo: number, hi: number): void {
+    if (this.tree.ensure(lo, hi) || this.slotBase !== this.tree.base) {
+      const base = this.tree.base;
+      const next: (Row | undefined)[] = [];
+      for (let p = this.lo; p < this.hi; p++) next[p - base] = this.slots[p - this.slotBase];
+      this.slots = next;
+      this.slotBase = base;
+    }
+  }
+
+  private rowsOf(p: PackedRows, buf: Uint8Array, pos: number): Row[] {
+    const out: Row[] = new Array(p.metas.length);
+    for (let j = 0; j < p.metas.length; j++) out[j] = this.newRow(p.metas[j], buf, p.offsets[j], p.offsets[j + 1], pos + j);
     return out;
   }
 
-  /** Applies queued worker batches. Returns rows whose content changed in place. */
   private applyQueued(changed: Set<Row>): void {
     for (const { ops, buf } of this.queued) {
       for (const op of ops) {
         switch (op.op) {
           case 'reset': {
-            for (const r of [...this.mounted]) if (r !== this.tail) this.unmount(r);
-            this.rows = this.newRows(op.rows, buf);
-            this.hasMore = op.hasMore;
+            for (const r of [...this.mounted]) if (r.zone === 1) this.unmount(r);
+            const rows = this.rowsOf(op.rows, buf, op.pos);
+            this.ids.clear();
             this.idleHeights.clear();
+            this.lo = op.pos;
+            this.hi = op.pos + rows.length;
+            this.tree.reset(this.lo, this.hi);
+            this.slots = [];
+            this.slotBase = this.tree.base;
+            for (const r of rows) this.setItem(r);
+            for (const r of rows) this.tree.set(r.pos, this.slotValue(r));
+            this.hasMore = op.hasMore;
             this.follow = true;
-            this.rebuildSlots();
+            this.pinNow = true;
+            this.reveal = null;
+            this.extrasDirty = true;
             break;
           }
           case 'prepend': {
-            const add = this.newRows(op.rows, buf);
             this.hasMore = op.hasMore;
-            if (add.length) {
-              this.rows = add.concat(this.rows);
-              this.rebuildSlots();
-            }
+            this.extrasDirty = true;
+            const rows = this.rowsOf(op.rows, buf, op.pos);
+            if (!rows.length) break;
+            const lo = op.pos;
+            this.room(lo, this.hi);
+            this.lo = lo;
+            for (const r of rows) this.setItem(r);
+            for (const r of rows) this.tree.set(r.pos, this.slotValue(r));
             break;
           }
           case 'append': {
-            const add = this.newRows(op.rows, buf);
-            const n0 = this.rows.length;
-            for (const r of add) {
-              r.i = this.rows.length;
-              this.rows.push(r);
-              this.fen.push(0);
+            const rows = this.rowsOf(op.rows, buf, op.pos);
+            if (!rows.length) break;
+            const empty = this.hi === this.lo;
+            if (empty) {
+              this.tree.reset(op.pos, op.pos + rows.length);
+              this.slots = [];
+              this.slotBase = this.tree.base;
+              this.lo = op.pos;
+            } else this.room(this.lo, op.pos + rows.length);
+            const prevLast = this.lastVisiblePos();
+            this.hi = op.pos + rows.length;
+            for (const r of rows) this.setItem(r);
+            for (const r of rows) this.tree.set(r.pos, this.slotValue(r));
+            if (prevLast >= 0) this.updateSlot(prevLast);
+            // The final row of the block being streamed has arrived: it replaces the streaming row.
+            const pt = this.partial;
+            if (pt && pt.t === 'partial' && pt.msg) {
+              const k = pt.kind === 'text' ? KIND.assistant : pt.kind === 'thinking' ? KIND.thinking : KIND.tool;
+              if (rows.some((r) => r.meta.msg === pt.msg && r.meta.k === k)) {
+                this.partial = null;
+                this.extrasDirty = true;
+              }
             }
-            for (let i = Math.max(0, n0 - 1); i < this.rows.length; i++) this.updateSlot(i);
-            if (this.tail) {
-              this.tail.i = this.rows.length;
-              // The final row of the block being streamed has arrived: it replaces the tail.
-              const t = this.tail;
-              const kindOf = (k: number) => (k === KIND.assistant ? 'text' : k === KIND.thinking ? 'thinking' : k === KIND.tool ? 'tool_use' : '');
-              if (t.meta.msg && add.some((r) => r.meta.msg === t.meta.msg && kindOf(r.meta.k) === t.streamKind)) this.dropTail();
-            }
+            this.extrasDirty ||= empty;
             break;
           }
           case 'update': {
-            const r = this.rows[op.index];
-            if (!r) break;
-            const [nr] = this.newRows(op.rows, buf);
+            const r = this.itemAt(op.pos);
+            if (!r || op.pos < this.lo || op.pos >= this.hi) break;
+            const [nr] = this.rowsOf(op.rows, buf, op.pos);
             r.meta = nr.meta;
             r.buf = buf;
             r.start = nr.start;
             r.end = nr.end;
-            if (r.el) {
-              // Rebuild the element in place.
-              const old = r.el;
-              this.mounted.delete(r);
-              r.el = null;
-              this.mount(r);
-              old.replaceWith(r.el!);
-            }
-            if (!isLineKind(r.meta.k) || r.expanded) r.measured = false;
+            if (r.el) this.rebuild(r);
+            if (this.isFixed(r)) r.h = this.lineH;
+            else r.mg = -1;
             changed.add(r);
             break;
           }
           case 'remove': {
-            const r = this.rows[op.index];
-            if (!r) break;
+            const r = this.itemAt(op.pos);
+            if (!r || r.hidden) break;
             this.unmount(r);
             this.idleHeights.delete(r);
-            this.rows.splice(op.index, 1);
-            this.rebuildSlots();
+            r.hidden = true;
+            r.h = 0;
+            if (this.ids.get(r.meta.id) === r) this.ids.delete(r.meta.id);
+            this.updateSlot(op.pos);
+            // The row above now has a different neighbor.
+            for (let p = op.pos - 1; p >= this.lo; p--) {
+              if (!this.itemAt(p)!.hidden) {
+                this.updateSlot(p);
+                break;
+              }
+            }
             break;
           }
         }
       }
     }
     this.queued.length = 0;
+    this.itemsChanged = true;
   }
 
-  private dropTail(): void {
-    const t = this.tail;
-    if (!t) return;
-    this.tail = null;
-    this.unmount(t);
-    this.updateSlot(this.rows.length - 1);
+  /** Rebuilds the head (loading, empty) and foot (outgoing, streaming or activity) rows that changed. */
+  private applyExtras(changed: Set<Row>): void {
+    this.extrasDirty = false;
+    const wantHead: Extra[] = [];
+    if (this.hasMore) wantHead.push({ t: 'loading' });
+    if (this.loaded && this.hi === this.lo && !this.partial && !this.busy) wantHead.push({ t: 'empty' });
+    const wantFoot: Extra[] = [...this.outgoing];
+    if (this.partial) wantFoot.push(this.partial);
+    else if (this.activity) wantFoot.push(this.activity);
+    const lastBefore = this.lastVisiblePos();
+    const footWas = this.foot.length;
+    this.head = this.diffExtras(this.head, wantHead, 0, changed);
+    this.foot = this.diffExtras(this.foot, wantFoot, 2, changed);
+    if (lastBefore >= 0 && (footWas === 0) !== (this.foot.length === 0)) this.updateSlot(lastBefore);
   }
 
-  /** Creates, updates or removes the streaming tail. Returns it if its content changed. */
-  private applyStream(): Row | null {
-    const target = this.streamTarget;
-    if (this.streamEnd) {
-      this.streamEnd = false;
-      this.dropTail();
-      return null;
+  private extraKey(x: Extra): string {
+    switch (x.t) {
+      case 'outgoing': return 'out:' + x.id;
+      case 'partial': return 'partial:' + x.kind;
+      default: return x.t;
     }
-    if (!target) return null;
-    let t = this.tail;
-    if (t && (t.streamKind !== target.kind || (target.kind === 'tool_use' && t.meta.name !== target.name))) {
-      this.dropTail();
-      t = null;
-    }
-    if (!t) {
-      const k = target.kind === 'text' ? KIND.assistant : target.kind === 'thinking' ? KIND.thinking : KIND.tool;
-      t = {
-        meta: { k, id: 'stream', est: L.lineRow, name: target.name, icon: 'tool', tint: 'muted', msg: target.msg },
-        buf: new Uint8Array(0), start: 0, end: 0, h: target.kind === 'text' ? 0 : L.lineRow,
-        measured: target.kind !== 'text', expanded: false, el: null, y: NaN, i: this.rows.length, streamKind: target.kind,
-      };
-      if (target.kind === 'text') {
-        // The text tail keeps its element for its whole life: it is never unmounted or pooled.
-        const el = document.createElement('div') as HTMLElement & { _row?: Row };
-        el.className = 'row md streaming';
-        t.stream = new StreamingMarkdown(el);
-        el._row = t;
-        t.el = el;
-        this.mounted.add(t);
-        this.column.appendChild(el);
+  }
+
+  private diffExtras(have: Row[], want: Extra[], zone: 0 | 2, changed: Set<Row>): Row[] {
+    const byKey = new Map(have.map((r) => [this.extraKey(r.extra!), r]));
+    const out: Row[] = [];
+    for (const x of want) {
+      const key = this.extraKey(x);
+      let r = byKey.get(key);
+      if (r) {
+        byKey.delete(key);
+        if (!sameExtra(r.extra!, x)) {
+          r.extra = x;
+          if (r.stream && x.t === 'partial') {
+            r.stream.set(x.text);
+            if (r.stream.flush()) {
+              this.streamParseMs = r.stream.parseMs;
+              r.mg = -1;
+              changed.add(r);
+            }
+          } else {
+            if (r.el) this.rebuild(r);
+            r.mg = -1;
+            changed.add(r);
+          }
+        }
+      } else {
+        r = {
+          meta: { k: EXTRA, id: key, est: 24 }, buf: new Uint8Array(0), start: 0, end: 0, h: 24, mg: -1,
+          expanded: false, el: null, y: NaN, pos: NaN, zone, extra: x,
+        };
+        if (x.t === 'partial' && x.kind === 'text') {
+          // The text stream keeps its element (and its finished blocks) for its whole life.
+          const el = document.createElement('div') as RowEl;
+          el.className = 'row md streaming';
+          r.stream = new StreamingMarkdown(el);
+          r.stream.set(x.text);
+          r.stream.flush();
+          this.streamParseMs = r.stream.parseMs;
+          el._row = r;
+          r.el = el;
+          r.h = 0;
+          this.mounted.add(r);
+          this.column.insertBefore(el, this.measurer && this.measurer.parentNode === this.column ? this.measurer : null);
+        }
+        changed.add(r);
       }
-      this.tail = t;
-      this.updateSlot(this.rows.length - 1);
+      out.push(r);
     }
-    t.meta.msg = target.msg;
-    this.streamTarget = null;
-    if (t.stream) {
-      t.stream.set(target.text);
-      if (t.stream.flush()) {
-        t.measured = false;
-        return t;
-      }
-      return null;
+    for (const r of byKey.values()) {
+      const s = r.stream;
+      r.stream = undefined;
+      if (s) {
+        // Gone: drop its element.
+        r.el?.remove();
+        if (r.el) r.el._row = undefined;
+        r.el = null;
+        this.mounted.delete(r);
+      } else this.unmount(r);
     }
-    // Thinking / tool lines show their latest text on one line.
-    t.meta.line = target.kind === 'thinking' ? lastLine(target.text) : '';
-    t.meta.name = target.name;
-    if (t.el) this.fillLine(t.el, t.meta, true);
-    return null;
+    return out;
   }
 
-  // ---- per-frame update ---------------------------------------------------------------------
+  // ---- per-frame update ---------------------------------------------------------------------------
 
   /**
    * `desired`: the scroll offset a driver asks for this frame, or null to keep
@@ -615,109 +1079,137 @@ export class Transcript {
     st.measured = 0;
     st.shift = 0;
     this.expectedMoves.length = 0;
-
     if (this.resized) this.applyResize();
 
     let top = desired ?? this.top;
+    let userTop: number | null = null;
     if (desired == null && this.written >= 0) {
-      // A scroll that did not come from us (wheel, scroll bar).
+      // A scroll that did not come from us (wheel, scroll bar, keys).
       const actual = this.scroller.scrollTop;
       if (Math.abs(actual - this.written) > 0.5) {
         top = actual;
-        this.follow = actual >= this.maxTopWritten - 1;
+        userTop = actual;
+        // Against the scroller's own end: a taller view (an approval card gone) clamps
+        // scrollTop by itself, which is not the reader leaving the end.
+        const domMax = Math.max(0, this.scroller.scrollHeight - this.scroller.clientHeight);
+        this.follow = Math.min(domMax, this.maxTopWritten) - actual <= AT_BOTTOM;
+        this.pinNow = false;
+        this.reveal = null;
       }
     }
-    if (this.follow) top = this.maxTop();
     top = Math.min(Math.max(0, top), this.maxTop());
 
-    // Anchor: the row at the top of the view, by identity (structural changes
-    // below renumber rows). Rows above a toggled row stay put.
+    // Anchor: the row at the top of the view, by identity. Rows above a toggled row stay put.
     let anchorIdx = this.rowAt(top);
-    for (const r of this.toggled) if (r.i - 1 < anchorIdx) anchorIdx = Math.max(0, r.i - 1);
+    for (const r of this.toggled) {
+      const i = this.indexOf(r);
+      if (i >= 0 && i - 1 < anchorIdx) anchorIdx = Math.max(0, i - 1);
+    }
+    // Not the loading row: older rows arrive below it, and the reader's place is the first message.
+    if (anchorIdx >= 0 && anchorIdx < this.head.length && this.hi > this.lo) anchorIdx = this.head.length;
     let anchor = anchorIdx >= 0 ? this.row(anchorIdx) : null;
-    const anchorOff = anchor ? this.rowTop(anchor.i) - top : 0;
+    const anchorOff = anchor ? this.topOf(anchor) - top : 0;
     const top0 = top;
 
-    // Structural changes from the worker, and the streaming tail.
+    // Structural changes from the worker, and the rows around the items.
     const changed = new Set<Row>();
     if (this.queued.length) this.applyQueued(changed);
-    const streamed = this.applyStream();
-    if (streamed) changed.add(streamed);
-    if (this.outDirty) this.applyOutgoing();
-    if (anchor && (anchor.i >= this.rows.length ? anchor !== this.tail : this.rows[anchor.i] !== anchor)) anchor = null;
-    if (anchor === null && !this.follow && this.rows.length) anchor = this.row(this.rowAt(top));
-    const anchorTop = () => (anchor ? this.rowTop(anchor.i) - anchorOff : top);
+    if (this.extrasDirty) this.applyExtras(changed);
+    if (anchor && (!this.present(anchor) || anchor.hidden)) anchor = null;
+    if (anchor === null && !this.follow && this.total) anchor = this.row(this.rowAt(top));
+    const anchorTop = () => (anchor ? this.topOf(anchor) - anchorOff : top);
 
     // Heights measured off-screen while idle.
     if (this.idleHeights.size) {
       for (const [r, h] of this.idleHeights) {
-        if (r.measured || r.el || r.i >= this.rows.length || this.rows[r.i] !== r) continue;
+        if (this.isMeasured(r) || r.el || !this.present(r)) continue;
         r.h = h;
-        r.measured = true;
-        this.updateSlot(r.i);
+        r.mg = this.wgen;
+        this.updateSlot(r.pos);
       }
       this.idleHeights.clear();
     }
 
-    // Requested DOM changes (toggles).
+    // Requested DOM changes (open / close).
     for (const r of this.dirty) {
-      if (r.el) {
-        if (r.expanded) this.openCard(r, r.el);
-        else this.closeCard(r.el);
-      }
-      r.measured = false;
+      if (r.el) this.rebuild(r);
+      r.mg = -1;
       changed.add(r);
     }
     this.dirty.clear();
-    if (!this.follow) top = anchorTop();
+
+    const targetTop = (): number => {
+      if (this.reveal && this.present(this.reveal.row)) {
+        const r = this.reveal.row;
+        return this.topOf(r) + r.h / 2 - this.vh / 2;
+      }
+      if (this.follow) {
+        if (userTop !== null) return userTop;
+        if (this.pinNow || this.contentHeight() !== this.lastCh || this.vh !== this.lastVh) return this.maxTop();
+        return this.top;
+      }
+      return anchorTop();
+    };
+    const revealing = !!this.reveal;
+    top = Math.min(Math.max(0, targetTop()), this.maxTop());
 
     // Mount, measure and correct until the visible range plus overscan is laid out.
     for (let pass = 0; pass < 8; pass++) {
-      if (this.last < 0) break;
+      const n = this.total;
+      if (!n) break;
       const over = this.vh * this.opts.overscan;
       const first = Math.max(0, this.rowAt(top - over));
-      const last = Math.min(this.last, this.rowAt(top + this.vh + over));
+      const last = Math.min(n - 1, this.rowAt(top + this.vh + over));
       const toMeasure: Row[] = [];
       for (let i = first; i <= last; i++) {
         const r = this.row(i)!;
+        if (r.hidden) continue;
         if (!r.el) this.mount(r);
-        if (!r.measured) toMeasure.push(r);
+        if (!this.isMeasured(r) || (changed.has(r) && pass === 0)) toMeasure.push(r);
       }
-      if (pass === 0) for (const r of changed) if (r.el && !r.measured && (r.i < first || r.i > last)) toMeasure.push(r);
+      if (pass === 0) {
+        for (const r of changed) {
+          if (!this.present(r) || toMeasure.includes(r)) continue;
+          if (r.el || this.isFixed(r)) toMeasure.push(r);
+        }
+      }
       if (!toMeasure.length) break;
       for (const r of toMeasure) {
+        const fixed = this.isFixed(r);
         // One layout for the batch.
-        const hNew = this.opts.fault === 'measure' ? r.h : r.el!.getBoundingClientRect().height;
-        r.measured = true;
+        const hNew = fixed ? this.lineH : this.opts.fault === 'measure' ? r.h : r.el!.getBoundingClientRect().height;
+        if (!fixed) r.mg = this.wgen;
         st.measured++;
         const wasChanged = changed.has(r);
         if (hNew === r.h && !wasChanged) continue;
-        const isTail = r === this.tail;
         const before = r.h;
         r.h = hNew;
-        const d = isTail ? hNew - before : this.updateSlot(r.i);
-        const dg = wasChanged && !isTail ? this.updateSlot(r.i - 1) : 0; // the gap above a toggled row
-        if (wasChanged) {
-          if (dg) this.expectedMoves.push({ i: r.i - 1, d: dg });
-          if (d) this.expectedMoves.push({ i: r.i, d });
-        }
+        const d = r.zone === 1 ? this.updateSlot(r.pos) : hNew - before;
+        if (wasChanged && d) this.expectedMoves.push({ i: this.indexOf(r), d });
       }
-      if (this.opts.fault !== 'anchor') top = this.follow ? this.maxTop() : anchorTop();
+      if (this.opts.fault !== 'anchor') top = Math.min(Math.max(0, targetTop()), this.maxTop());
     }
-    if (!this.follow && top !== top0) {
+    if (!this.follow && !revealing && top !== top0) {
       // Content above the anchor changed size: the view moved with it.
       st.shift += top - top0;
       this.onShift?.(top - top0);
     }
-    top = Math.min(Math.max(0, this.follow ? this.maxTop() : top), this.maxTop());
+    top = Math.min(Math.max(0, top), this.maxTop());
+    this.reveal = null;
+    this.pinNow = false;
 
-    // Unmount rows far away (keeping the tail and a row holding the selection).
+    // Unmount rows far away (keeping a row holding the selection).
     const keep = this.vh * this.opts.keep;
     const kFirst = this.rowAt(top - keep);
     const kLast = this.rowAt(top + this.vh + keep);
     for (const r of this.mounted) {
-      if (r === this.tail) continue;
-      if (this.rows[r.i] !== r || ((r.i < kFirst || r.i > kLast) && !this.holdsSelection(r))) this.unmount(r);
+      if (!this.present(r) || r.hidden) {
+        this.unmount(r);
+        continue;
+      }
+      if (r.stream) continue;
+      const i = this.indexOf(r);
+      if ((i < kFirst || i > kLast) && !this.holdsSelection(r)) this.unmount(r);
     }
 
     // Writes: content height, row positions, scroll offset.
@@ -726,12 +1218,9 @@ export class Transcript {
       this.column.style.height = ch + 'px';
       this.lastCh = ch;
     }
-    if (this.outEl) {
-      const y = PAD + this.fen.total();
-      this.outEl.style.transform = `translateY(${y}px)`;
-    }
+    this.lastVh = this.vh;
     for (const r of this.mounted) {
-      const y = this.rowTop(r.i) + (r === this.tail ? this.outSlot() : 0);
+      const y = this.topOf(r);
       if (y !== r.y) {
         r.y = y;
         r.el!.style.transform = `translateY(${y}px)`;
@@ -744,7 +1233,17 @@ export class Transcript {
     this.maxTopWritten = this.maxTop();
     this.top = top;
     this.toggled.length = 0;
-    if (this.hasMore && this.rows.length && top < this.vh) this.onNearTop?.();
+    const atBottom = this.maxTopWritten - top <= AT_BOTTOM;
+    if (atBottom !== this.atBottomShown) {
+      this.atBottomShown = atBottom;
+      this.onAtBottom?.(atBottom);
+    }
+    // Older pages: within a viewport of the top, not while at the bottom unless everything fits.
+    if (this.hasMore && this.hi > this.lo && top < this.vh && (!atBottom || ch <= this.vh)) this.onNearTop?.();
+    if (this.itemsChanged) {
+      this.itemsChanged = false;
+      this.onItemsChanged?.();
+    }
     st.ms = performance.now() - t0;
     return st;
   }
@@ -761,24 +1260,24 @@ export class Transcript {
    * applied by the next frame().
    */
   premeasure(deadline: IdleDeadline): number {
-    if (!this.rows.length) return 0;
+    if (this.hi === this.lo) return 0;
     if (!this.measurer) {
       this.measurer = document.createElement('div');
       this.measurer.className = 'measurer';
       this.column.appendChild(this.measurer);
     }
-    const n = this.rows.length;
-    const center = Math.min(n - 1, this.rowAt(this.top));
+    const h = this.head.length;
+    const centerPos = Math.min(this.hi - 1, Math.max(this.lo, this.lo + this.rowAt(this.top) - h));
+    const upEnd = Math.max(this.lo, this.lo + this.rowAt(this.top - this.opts.premeasureRange) - h);
+    const downEnd = Math.min(this.hi - 1, this.lo + this.rowAt(this.top + this.vh + this.opts.premeasureRange) - h);
     const picks: Row[] = [];
-    let up = center;
-    let down = center + 1;
-    const upEnd = Math.min(n - 1, this.rowAt(this.top - this.opts.premeasureRange));
-    const downEnd = Math.min(n - 1, this.rowAt(this.top + this.vh + this.opts.premeasureRange));
+    let up = centerPos;
+    let down = centerPos + 1;
     while ((up >= upEnd || down <= downEnd) && picks.length < 64) {
-      for (const i of [up--, down++]) {
-        if (i < upEnd || i > downEnd || i < 0 || i >= n) continue;
-        const r = this.rows[i];
-        if (!r.measured && !r.el && !this.idleHeights.has(r)) picks.push(r);
+      for (const p of [up--, down++]) {
+        if (p < upEnd || p > downEnd || p < this.lo || p >= this.hi) continue;
+        const r = this.itemAt(p)!;
+        if (!r.hidden && !this.isMeasured(r) && !r.el && !this.idleHeights.has(r)) picks.push(r);
       }
     }
     if (!picks.length) return 0;
@@ -802,54 +1301,71 @@ export class Transcript {
     const cw = this.column.clientWidth;
     if (cw !== this.colWidth) {
       this.colWidth = cw;
-      if (this.outgoing.length) this.outDirty = true;
       // Width-dependent rows keep their old height as the estimate and are
-      // measured again when they come near the view.
-      for (const r of this.rows) if (!isLineKind(r.meta.k) || r.expanded) r.measured = false;
-      if (this.tail?.stream) this.tail.measured = false;
+      // measured again when they come near the view: one counter, not a walk over the rows.
+      this.wgen++;
+      this.idleHeights.clear();
     }
-  }
-
-  /** The rows in the viewport by bookkeeping, as [first, last]. */
-  visibleRange(): [number, number] {
-    if (this.last < 0) return [0, -1];
-    return [Math.max(0, this.rowAt(this.top)), Math.min(this.last, this.rowAt(this.top + this.vh - 0.01))];
   }
 
   /** Removes all rows (another session is shown). */
   clear(): void {
-    for (const r of [...this.mounted]) this.unmount(r);
-    this.rows = [];
-    this.tail = null;
-    this.streamTarget = null;
+    for (const r of [...this.mounted]) {
+      r.stream = undefined;
+      this.unmount(r);
+    }
+    this.mounted.clear();
+    this.slots = [];
+    this.lo = this.hi = 0;
+    this.tree.reset(0, 0);
+    this.slotBase = this.tree.base;
+    this.head = [];
+    this.foot = [];
+    this.ids.clear();
+    this.expansion.clear();
+    this.partial = null;
+    this.activity = null;
+    this.outgoing = [];
+    this.busy = false;
+    this.column.classList.remove('busy');
+    this.loaded = false;
     this.queued.length = 0;
     this.idleHeights.clear();
     this.dirty.clear();
     this.toggled.length = 0;
     this.hasMore = false;
-    this.outgoing = [];
-    this.outEl?.remove();
-    this.outEl = null;
-    this.outH = 0;
-    this.outDirty = false;
     this.follow = true;
+    this.pinNow = true;
+    this.reveal = null;
+    this.marks = { query: '', matches: new Set(), selected: null };
+    this.flashId = null;
     this.top = 0;
     this.written = -1;
-    this.rebuildSlots();
+    this.lastCh = -1;
+    this.extrasDirty = true;
+    closeImageViewer();
     this.request();
   }
 }
 
-function missingImage(): HTMLElement {
-  const el = document.createElement('span');
-  el.className = 'img-missing';
-  el.textContent = tr('Image unavailable');
-  return el;
+function sameExtra(a: Extra, b: Extra): boolean {
+  if (a.t !== b.t) return false;
+  switch (a.t) {
+    case 'outgoing': {
+      const o = b as typeof a;
+      return a.text === o.text && a.sent === o.sent && a.images === o.images;
+    }
+    case 'partial': {
+      const o = b as typeof a;
+      return a.text === o.text && a.name === o.name && a.size === o.size;
+    }
+    case 'activity': {
+      const o = b as typeof a;
+      return a.text === o.text && a.waiting === o.waiting;
+    }
+    default:
+      return true;
+  }
 }
 
-function lastLine(s: string): string {
-  const t = s.trimEnd();
-  const nl = t.lastIndexOf('\n');
-  const line = (nl >= 0 ? t.slice(nl + 1) : t).trim();
-  return line.length > 200 ? '…' + line.slice(-200) : line;
-}
+export { ST, toolLineHtml };

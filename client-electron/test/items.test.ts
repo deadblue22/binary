@@ -38,7 +38,7 @@ test('live entries append; a later result updates its call in place', () => {
   ]);
   assert.deepEqual(ops.map((o) => o.op), ['update', 'append']);
   const up = ops[0];
-  assert.ok(up.op === 'update' && up.index === 0 && up.item.kind === 'tool' && up.item.result?.isError);
+  assert.ok(up.op === 'update' && up.pos === 0 && up.item.kind === 'tool' && up.item.result?.isError);
   // t2's result arrived in the same batch as the call: no separate update.
   const ap = ops[1];
   assert.ok(ap.op === 'append' && ap.items.length === 1 && ap.items[0].kind === 'tool' && !!ap.items[0].result);
@@ -56,14 +56,16 @@ test('an older page pairs its calls with orphan results already shown, and remov
   assert.deepEqual(kinds(m.items), ['tool:Tool result+r', 'assistant']);
   const ops = m.prepend(older, false);
   assert.deepEqual(ops.map((o) => o.op), ['remove', 'prepend']);
+  assert.ok(ops[0].op === 'remove' && ops[0].pos === 0, 'the orphan row is removed by its position');
+  assert.ok(ops[1].op === 'prepend' && ops[1].items.map((i) => i.pos).join() === '-2,-1', 'older rows count down from the first');
   assert.deepEqual(kinds(m.items), ['user', 'tool:Grep+r', 'assistant']);
   assert.equal(m.indexOf(m.items[2]), 2);
   assert.equal(m.firstSeq, older[0].seq);
-  // Updates after a prepend address the right index.
+  // Updates after a prepend address the row by its position, which never changes.
   const late = m.append([e({ kind: 'assistant', blocks: [{ type: 'tool_use', id: 'ty', name: 'Bash', input: {} }] })]);
   assert.equal(late[0].op, 'append');
   const upd = m.append([e({ kind: 'user', blocks: [{ type: 'tool_result', toolUseId: 'ty', text: 'x' }] })]);
-  assert.ok(upd[0].op === 'update' && upd[0].index === 3);
+  assert.ok(upd[0].op === 'update' && upd[0].pos === 2);
 });
 
 test('prepared rows: tool status, summaries, result line, system notification card', () => {
@@ -71,9 +73,9 @@ test('prepared rows: tool status, summaries, result line, system notification ca
   assert.equal(tool.meta.k, KIND.tool);
   assert.equal(tool.meta.status, ST.pending);
   assert.equal(tool.meta.line, 'List files');
-  assert.ok(tool.body.includes('$ ls -la'));
+  assert.equal(JSON.parse(tool.body).input.command, 'ls -la');
   const res = prepareItem({ kind: 'result', id: 'r', pos: 0, entry: { seq: 1, uuid: 'r', kind: 'result', durationMs: 5000, costUsd: 0.5 } }, 800);
-  assert.equal(res.meta.line, '5.0s · total $0.50');
+  assert.equal(res.meta.line, 'Turn finished · 5.0s · total $0.50');
   const note = prepareItem({ kind: 'system', id: 's', pos: 0, subtype: 'task_notification', text: 'Agent finished\n\n**All** good', isError: false }, 800);
   assert.equal(note.meta.line, 'Agent finished');
   assert.ok(note.meta.open && note.body.includes('<strong>All</strong>'));
