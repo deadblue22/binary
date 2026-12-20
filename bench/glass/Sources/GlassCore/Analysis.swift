@@ -100,8 +100,29 @@ public enum Glass {
     /// Refreshes between two callbacks that the capture did not report on.
     static func missed(_ dt: Double, period: Double) -> Int { max(0, Int((dt / period).rounded()) - 1) }
 
-    public static func analyze(_ frames: [Captured], segment s: SegmentSpec, params p: Params) -> GlassSegment {
+    /// One entry per refresh: the capture can call back twice for one
+    /// refresh (seen with some apps' windows); such callbacks are merged, a
+    /// new picture in either making the refresh's picture new.
+    public static func perRefresh(_ frames: [Captured], period: Double) -> [Captured] {
+        var out: [Captured] = []
+        out.reserveCapacity(frames.count)
+        for f in frames {
+            guard let last = out.last, f.t - last.t < period / 2 else { out.append(f); continue }
+            var merged = last
+            if f.changed {
+                merged.changed = true
+                merged.complete = true
+                merged.blankRuns = f.blankRuns
+                if let a = f.shift { merged.shift = last.changed ? last.shift.map { Shift(px: $0.px + a.px, agreement: min($0.agreement, a.agreement), votes: min($0.votes, a.votes)) } : a }
+            }
+            out[out.count - 1] = merged
+        }
+        return out
+    }
+
+    public static func analyze(_ captured: [Captured], segment s: SegmentSpec, params p: Params) -> GlassSegment {
         let period = p.period
+        let frames = perRefresh(captured, period: period)
         let scroll = s.op == "scroll" && (s.velocity ?? 0) > 0
         let moveEnd = min(s.end, s.stoppedAt ?? s.end)
         // What the last callbacks of the segment asked for is shown a few

@@ -73,9 +73,9 @@ function lag(frames, targets, p) {
   return best ? best[0] * p : 2 * p;
 }
 
-// The longest time without a new picture within `ms` after t.
-function longestStill(frames, t, ms) {
-  const changed = frames.filter((f) => f.changed && f.t >= t - 0.05 && f.t <= t + ms / 1000 + 0.15).map((f) => f.t);
+// The longest time without a new picture from just before t to half a second after.
+function longestStill(frames, t) {
+  const changed = frames.filter((f) => f.changed && f.t >= t - 0.05 && f.t <= t + 0.5).map((f) => f.t);
   let worst = 0;
   for (let i = 1; i < changed.length; i++) worst = Math.max(worst, changed[i] - changed[i - 1]);
   return worst * 1000;
@@ -113,10 +113,10 @@ for (let n = 0; n < opt.runs; n++) {
   const freeze = await run(["--freeze", "50"]);
   for (const s of scrolls(freeze)) {
     const targets = s.extra.defectTargets;
-    const seen = targets.map((t) => longestStill(freeze.frames, t, 50));
-    const control = targets.map((t) => longestStill(freeze.frames, t + 0.5, 50));
+    const seen = targets.map((t) => longestStill(freeze.frames, t));
+    const control = targets.map((t) => longestStill(freeze.frames, t + 0.4));
     lines.push(`freeze 50  ${s.label.padEnd(11)} UI dropped ${s.droppedFrames}, max interval ${s.frameIntervalMs.max} ms; longest time without a new picture after each freeze: ` +
-      `${seen.map((x) => x.toFixed(0)).join(", ")} ms (0.5 s later: ${control.map((x) => x.toFixed(0)).join(", ")} ms); glass dropped ${s.glass.droppedFrames}`);
+      `${seen.map((x) => x.toFixed(0)).join(", ")} ms (0.4 s later: ${control.map((x) => x.toFixed(0)).join(", ")} ms); glass dropped ${s.glass.droppedFrames}`);
   }
 
   const blank = await run(["--blank", "200"]);
