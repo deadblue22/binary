@@ -1,0 +1,34 @@
+// Messages between the renderer's main thread and the transcript worker.
+// Entries arrive as JSON text straight from the network process; rows go
+// back as small metadata plus one transferred UTF-8 buffer of heavy text per
+// batch, decoded only when a row is mounted or opened.
+
+import type { RowMeta } from './prep.ts';
+
+export type ToWorker =
+  | { type: 'open'; view: number; colWidth: number; cwd?: string; home?: string }
+  | { type: 'close'; view: number }
+  | { type: 'snapshot'; view: number; json: string; hasMore: boolean }
+  | { type: 'entries'; view: number; json: string }
+  | { type: 'page'; view: number; json: string; hasMore: boolean }
+  /** Benchmark only: load a fixture (bench/SPEC.md) and serve it as entries. */
+  | { type: 'fixture'; view: number; url: string }
+  | { type: 'fixturePage'; view: number; from: number; to: number; reset: boolean };
+
+/** Rows of one op: metadata, and [start, end) byte ranges in the batch buffer. */
+export interface PackedRows {
+  metas: RowMeta[];
+  offsets: Uint32Array;
+}
+
+export type PackedOp =
+  | { op: 'reset'; rows: PackedRows; hasMore: boolean }
+  | { op: 'append'; rows: PackedRows }
+  | { op: 'prepend'; rows: PackedRows; hasMore: boolean }
+  | { op: 'update'; index: number; rows: PackedRows }
+  | { op: 'remove'; index: number };
+
+export type FromWorker =
+  | { type: 'ops'; view: number; ops: PackedOp[]; buf: ArrayBuffer; firstSeq: number }
+  | { type: 'fixture'; view: number; rows: number; name: string; stream: string }
+  | { type: 'error'; view: number; message: string };
