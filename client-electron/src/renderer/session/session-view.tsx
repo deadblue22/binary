@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { effect, untracked } from '@preact/signals';
 import { tr } from '../../shared/i18n.ts';
-import { selection } from '../state/navigation.ts';
+import { draft, selection } from '../state/navigation.ts';
 import { isViewOnly, servers } from '../state/servers.ts';
 import { SessionController } from '../state/session.ts';
 import { Transcript } from '../transcript/transcript.ts';
@@ -85,7 +85,8 @@ export function SessionView() {
       </div>
       {ctl && !ctl.loaded.value && <LoadingView />}
       {ctl && <SavedCopyHint ctl={ctl} />}
-      {!ctl && <EmptyDetail />}
+      {/* A new session being set up: the new-session screen's place (a later package). */}
+      {!ctl && !draft.value && <EmptyDetail />}
       {ctl && <Notice ctl={ctl} />}
       {ctl && <PermissionCards ctl={ctl} />}
       {ctl && attachments && <BottomBar ctl={ctl} attachments={attachments} />}

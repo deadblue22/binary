@@ -13,12 +13,12 @@ import type { SessionController } from '../state/session.ts';
 import { select } from '../state/navigation.ts';
 import { registerAction, withShortcut } from '../state/actions.ts';
 import { setAppearance } from '../state/appearance.ts';
-import { bridge, hasBridge } from '../ui/bridge.ts';
+import { onFlush } from '../app/lifecycle.ts';
 import { isBusy, status } from '../ui/status.ts';
 import { cx, Icon, IconButton, RoundButton, showMenu } from '../ui/kit.ts';
 import { banner, holdOf, holdShortName, placeholder, provider, queuedPreview, sendHelp } from './format.ts';
 import { toWire, type PendingAttachment } from './attachments.ts';
-import { Attachments } from './attach-state.ts';
+import { Attachments, setClipboardFiles } from './attach-state.ts';
 import { ComposerBuffer, draftKey, drafts, flushDrafts } from './drafts.ts';
 import { AttachmentStrip, MessageBox } from './input.tsx';
 import { McpModel } from './slash-menu.tsx';
@@ -26,8 +26,11 @@ import { ControlsBar, type ControlsModel } from './controls.tsx';
 import { StepHudView } from './effort.tsx';
 import { StepHud } from './steps.ts';
 
-// Drafts are written before the app quits (the main process waits for each window).
-if (hasBridge()) bridge().onQuit(flushDrafts);
+// Drafts are written before the window closes or the app quits (the main process waits for each window).
+onFlush(flushDrafts);
+
+// For end-to-end tests: where a paste looks for Finder files, and the drafts as they would be saved (no secrets here).
+if (typeof window !== 'undefined') Object.assign(window, { __binaryComposer: { setClipboardFiles, drafts: () => drafts.snapshot() } });
 
 /** A queued message stays shown this long until the summary lists it (or it has been sent). */
 export const JUST_QUEUED_MS = 5000;
