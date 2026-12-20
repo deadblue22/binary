@@ -11,7 +11,8 @@ import type { Decision, PermissionRequest } from '../../shared/wire.ts';
 import type { SessionController } from '../state/session.ts';
 import { servers } from '../state/servers.ts';
 import { theme } from '../state/appearance.ts';
-import { md, toolInputHtml } from '../transcript/prep.ts';
+import { toolInputHtml } from '../transcript/prep.ts';
+import { inlineHtml, renderMarkdown } from '../transcript/markdown.ts';
 import { AgentIcon, Button, Chip, cx, FieldAndButtons, hasLayer, Icon, IconTile, isCommandEnter, TextField } from '../ui/kit.ts';
 import { agentName, provider } from './format.ts';
 import { allow, alwaysAllow, cardKind, complete, deny, describeSuggestions, keepPlanning, noAnswers, pick, planText, questions, skipQuestions, submitAnswers, toolCard, typeOther, type Answers } from './permissions.ts';
@@ -142,7 +143,7 @@ function QuestionCard({ req, ctl, busy, respond, setDefault }: { req: Permission
         <div class="question" key={qi}>
           <div class="question-head">
             {q.header && <Chip text={q.header} tint="warning" />}
-            <div class="question-text md" dangerouslySetInnerHTML={{ __html: md.renderInline(q.question) }} />
+            <div class="question-text md" dangerouslySetInnerHTML={{ __html: `<p>${inlineHtml(q.question)}</p>` }} />
           </div>
           {q.options.map((o) => {
             const on = (a.picks[qi] ?? []).includes(o.label);
@@ -171,7 +172,7 @@ function QuestionCard({ req, ctl, busy, respond, setDefault }: { req: Permission
 
 function PlanCard({ req, busy, respond, setDefault }: { req: PermissionRequest; busy: boolean; respond: Respond; setDefault?: SetDefault }) {
   const [feedback, setFeedback] = useState('');
-  const html = useMemo(() => md.render(planText(req.input)), [req]);
+  const html = useMemo(() => renderMarkdown(planText(req.input)), [req]);
   useDefault(setDefault, () => void respond(allow()), !busy);
   return (
     <div class="perm-body">

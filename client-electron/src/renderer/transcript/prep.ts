@@ -14,7 +14,7 @@ import { tr } from '../../shared/i18n.ts';
 import { cost, duration } from '../ui/format.ts';
 import { esc } from '../ui/html.ts';
 import type { Item } from './items.ts';
-import { parseMarkdown, renderMarkdown, renderTokens, type MarkdownToken } from './markdown.ts';
+import { estimateBlocks, parseMarkdown, renderMarkdown, renderTokens, type MDBlock } from './markdown.ts';
 import { toolInputHtml as renderToolInput } from './tools/registry.ts';
 import { lineSummary, monoSummary, toolIcon, toolSummary, toolTint, toolTitle } from './tool-info.ts';
 
@@ -118,79 +118,9 @@ function wrapLines(s: string, width: number): number {
   return lines;
 }
 
-/** Height estimate of rendered Markdown from markdown-it's block tokens. */
-export function estimateMarkdown(tokens: MarkdownToken[], width: number): number {
-  let h = 0;
-  let indent = 0;
-  let blocks = 0;
-  for (let i = 0; i < tokens.length; i++) {
-    const t = tokens[i];
-    switch (t.type) {
-      case 'bullet_list_open':
-      case 'ordered_list_open':
-        indent += 24;
-        if (t.level === 0) blocks++;
-        break;
-      case 'bullet_list_close':
-      case 'ordered_list_close':
-        indent -= 24;
-        break;
-      case 'blockquote_open':
-        indent += 14;
-        if (t.level === 0) blocks++;
-        break;
-      case 'blockquote_close':
-        indent -= 14;
-        break;
-      case 'heading_open': {
-        const lvl = Number(t.tag.slice(1));
-        const lh = lvl === 1 ? 30 : lvl === 2 ? 26 : 23;
-        const scale = lvl === 1 ? 1.55 : lvl === 2 ? 1.32 : 1.15;
-        const text = tokens[i + 1]?.content ?? '';
-        h += Math.max(1, Math.ceil((textWidth(text) * scale) / Math.max(40, width - indent))) * lh + 6;
-        blocks++;
-        break;
-      }
-      case 'paragraph_open': {
-        const text = tokens[i + 1]?.content ?? '';
-        h += wrapLines(text, Math.max(40, width - indent)) * L.textLine;
-        if (t.level === 0) blocks++;
-        else h += 2;
-        break;
-      }
-      case 'fence':
-      case 'code_block': {
-        const lines = t.content.replace(/\n$/, '').split('\n').length;
-        h += lines * L.codeLine + 18;
-        if (t.level === 0) blocks++;
-        break;
-      }
-      case 'table_open': {
-        let j = i + 1;
-        let cols = 0;
-        while (j < tokens.length && tokens[j].type !== 'tr_close') {
-          if (tokens[j].type === 'th_open') cols++;
-          j++;
-        }
-        const colW = (width - indent) / Math.max(1, cols) - 16;
-        let rowLines = 0;
-        for (; j < tokens.length && tokens[j].type !== 'table_close'; j++) {
-          if (tokens[j].type === 'tr_open') rowLines = 1;
-          else if (tokens[j].type === 'inline') rowLines = Math.max(rowLines, wrapLines(tokens[j].content, Math.max(20, colW)));
-          else if (tokens[j].type === 'tr_close') h += rowLines * L.textLine + 9;
-        }
-        h += 10;
-        i = j;
-        blocks++;
-        break;
-      }
-      case 'hr':
-        h += 25;
-        blocks++;
-        break;
-    }
-  }
-  return Math.round(h + Math.max(0, blocks - 1) * L.paraGap);
+/** Height estimate of rendered Markdown from its blocks (markdown.ts). */
+export function estimateMarkdown(blocks: readonly MDBlock[], width: number): number {
+  return estimateBlocks(blocks, width);
 }
 
 /** Height estimate of a user row (UserMessageView), collapsed. */

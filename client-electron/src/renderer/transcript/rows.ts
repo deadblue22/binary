@@ -18,6 +18,8 @@ import { toolCardBodyHtml, toolHeaderSummary } from './tools/registry.ts';
 /** The SF Symbols the transcript draws. */
 const SYMBOLS = [
   'terminal', 'doc.text', 'doc', 'square.and.pencil', 'pencil.line', 'magnifyingglass', 'folder.badge.questionmark', 'globe', 'network', 'person.2', 'checklist', 'wand.and.stars', 'questionmark.bubble', 'list.bullet.clipboard', 'puzzlepiece.extension', 'wrench.and.screwdriver', 'sparkle', 'chevron.right', 'chevron.up', 'chevron.down', 'checkmark.circle.fill', 'xmark.circle.fill', 'circle.dashed', 'circle', 'circle.inset.filled', 'bell', 'exclamationmark.octagon', 'xmark.octagon', 'rectangle.stack', 'bubble.left.and.text.bubble.right', 'checkmark.seal', 'clock', 'app.badge', 'arrow.clockwise.circle', 'rectangle.compress.vertical', 'arrow.down.right.and.arrow.up.left', 'stop.circle', 'exclamationmark.triangle', 'info.circle', 'hand.raised.fill', 'photo', 'photo.badge.exclamationmark', 'arrow.down', 'line.3.horizontal.decrease.circle', 'xmark', 'bubble.left.and.bubble.right', 'text.alignleft', 'doc.on.doc', 'checkmark',
+  // Markdown code blocks, question cards (transcript/markdown.ts, tools/registry.ts).
+  'chevron.left.forwardslash.chevron.right', 'square',
 ];
 
 let iconsInstalled = false;
@@ -233,7 +235,7 @@ export function highlight(el: HTMLElement, query: string, selected: boolean): vo
   if (!query) return;
   const q = query.toLowerCase();
   const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
-    acceptNode: (n) => ((n.parentElement?.closest('.sym, .chev, button, .btn') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)),
+    acceptNode: (n) => ((n.parentElement?.closest('.sym, .chev, button, .btn, .code-hdr') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)),
   });
   const nodes: Text[] = [];
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {

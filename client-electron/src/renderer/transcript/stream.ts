@@ -1,8 +1,10 @@
 // Incremental Markdown for a streaming assistant row. Finished top-level
 // blocks are parsed and turned into DOM once and never touched again; only
-// the last (still open) block is re-parsed and replaced when text arrives.
+// the still-open end (markdown.ts stableCut: the last block, or the last two
+// when the last line can still change what the one before it holds) is
+// re-parsed and replaced when text arrives.
 
-import { md } from './prep.ts';
+import { renderBlocks, splitOpen } from './markdown.ts';
 
 export class StreamingMarkdown {
   readonly el: HTMLElement;
@@ -45,22 +47,13 @@ export class StreamingMarkdown {
     if (!this.dirty) return false;
     this.dirty = false;
     const t0 = performance.now();
-    const rest = this.text.slice(this.stable);
-    const tokens = md.parse(rest, {});
-    const starts: number[] = [];
-    for (const t of tokens) if (t.level === 0 && t.nesting !== -1 && t.map) starts.push(t.map[0]);
-    if (starts.length > 1) {
-      // All blocks but the last are final: the last can still grow or change type.
-      const lastStartLine = starts[starts.length - 1];
-      let cut = 0;
-      for (let line = 0; line < lastStartLine; line++) cut = rest.indexOf('\n', cut) + 1;
-      const finalText = rest.slice(0, cut);
-      this.tail.insertAdjacentHTML('beforebegin', md.render(finalText));
+    // One parse of the open part: the blocks that became final are drawn once, before the tail.
+    const { cut, done, open } = splitOpen(this.text.slice(this.stable));
+    if (cut > 0) {
+      this.tail.insertAdjacentHTML('beforebegin', renderBlocks(done));
       this.stable += cut;
-      this.tail.innerHTML = md.render(this.text.slice(this.stable));
-    } else {
-      this.tail.innerHTML = md.renderer.render(tokens, md.options, {});
     }
+    this.tail.innerHTML = renderBlocks(open);
     this.parseMs += performance.now() - t0;
     return true;
   }

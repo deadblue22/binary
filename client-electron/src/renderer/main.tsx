@@ -30,6 +30,7 @@ import { installSidebarProjects } from './new-session/sidebar-provider.tsx';
 import { currentNewSession } from './new-session/new-session.tsx';
 import { installInspector } from './inspector/install.ts';
 import { inspectorDebug } from './inspector/debug.ts';
+import { installCodeCopy } from './transcript/tools/copy-code.ts';
 
 function Root({ settings }: { settings: boolean }) {
   // Reading lang here re-renders (and the key rebuilds) everything on a language switch.
@@ -53,6 +54,8 @@ async function main() {
   // The usage footer, plan usage from the servers, and the inspector's stores.
   if (!settings) installInspector();
   net.listen(window);
+  // Copy on Markdown code blocks, wherever they show.
+  installCodeCopy();
   render(<Root settings={settings} />, document.getElementById('root')!);
   // The main window starts on the last selection and follows notification clicks.
   if (!settings) void followShell();

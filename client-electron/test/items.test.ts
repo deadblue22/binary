@@ -80,5 +80,5 @@ test('prepared rows: tool status, summaries, result line, system notification ca
   assert.equal(note.meta.line, 'Agent finished');
   assert.ok(note.meta.open && note.body.includes('<strong>All</strong>'));
   const md = prepareItem({ kind: 'assistant', id: 'm', pos: 0, text: '# Title\n\nSome <b>text</b>' }, 800);
-  assert.ok(md.body.includes('<h1>Title</h1>') && md.body.includes('&lt;b&gt;'), 'Markdown rendered, raw HTML escaped');
+  assert.ok(md.body.includes('<h1 class="h1">Title</h1>') && md.body.includes('&lt;b&gt;'), 'Markdown rendered, raw HTML escaped');
 });

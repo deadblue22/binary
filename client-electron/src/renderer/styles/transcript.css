@@ -276,31 +276,66 @@ html:not(.inactive) .find-bar .ib:hover:not(:disabled) { background: var(--hover
 .image-viewer .iv-size { font-size: var(--caption); color: var(--text-muted); }
 .image-viewer .sp { flex: 1 1 auto; }
 
-/* ---- Markdown ------------------------------------------------------------------------------------------- */
+/* ---- Markdown (transcript/markdown.ts; MarkdownView, FlowText, CodeBlockView, MarkdownTable) ------------
+   Sizes are in units of the text role the Markdown is drawn at (--fs: body, or callout in card bodies):
+   segments 0.75 apart; in a flow run, paragraphs 0.75, list items 0.4, headings 0.6 (h1, h2) or 0.3 above
+   and 0.45 below. Whitespace and newlines in text are kept. */
 
-.md { overflow-wrap: anywhere; color: var(--text); }
+/* Blocks are stacked with a top margin each (no flex: a streaming row lays out on every chunk). */
+.md { --fs: var(--base); display: block; overflow-wrap: anywhere; color: var(--text); }
+.md.callout, .transcript .nbody { --fs: var(--callout); }
 .md-tail { display: contents; }
-.md p, .md ul, .md ol, .md pre, .md table, .md blockquote { margin: 0 0 10px; }
-.md > :last-child, .md-tail > :last-child, .md li > :last-child, .md blockquote > :last-child { margin-bottom: 0; }
-.md li > p { margin: 0 0 2px; }
-.md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { margin: 0 0 6px; font-weight: 700; color: var(--heading); }
-.md h1 { font-size: 22px; line-height: 30px; }
-.md h2 { font-size: 19px; line-height: 26px; }
-.md h3, .md h4, .md h5, .md h6 { font-size: 17px; line-height: 23px; }
-.md ul, .md ol { padding-left: 24px; }
-.md li::marker { color: var(--list-marker); }
-.md li > ul, .md li > ol { margin: 0; }
+.md > *, .md-tail > * { margin-top: calc(var(--fs) * 0.75) !important; }
+.md > :first-child, .md > .md-tail:first-child > :first-child { margin-top: 0 !important; }
+.md .flow > * { margin: 0; padding-bottom: calc(var(--fs) * 0.75); }
+.md .flow > :last-child { padding-bottom: 0; }
+.md .flow > .list { padding-bottom: 0; }
+.md p, .md .lt, .md blockquote, .md td { white-space: pre-wrap; }
+.md :is(h1, h2, h3, h4, h5, h6) { font-weight: var(--heading-weight); color: var(--heading); padding-bottom: calc(var(--fs) * 0.45); }
+.md .flow > :is(h1, h2):not(:first-child) { padding-top: calc(var(--fs) * 0.6); }
+.md .flow > :is(h3, h4, h5, h6):not(:first-child) { padding-top: calc(var(--fs) * 0.3); }
+.md .h1 { font-size: var(--h1); line-height: calc(var(--h1) * 1.19 + var(--line-spacing, 6px) * 0.8); }
+.md .h2 { font-size: var(--h2); line-height: calc(var(--h2) * 1.19 + var(--line-spacing, 6px) * 0.8); }
+.md .h3 { font-size: var(--h3); line-height: calc(var(--h3) * 1.19 + var(--line-spacing, 6px) * 0.8); }
+.md .h4 { font-size: var(--h4); line-height: calc(var(--h4) * 1.19 + var(--line-spacing, 6px) * 0.8); }
+/* Lists: hanging indent, level x 20 + 2, the marker 1.1 (bullets) or 1.5 (numbers, tasks) wide. */
+.md .list > .li { --mw: calc(var(--fs) * 1.1); position: relative; padding: 0 0 calc(var(--fs) * 0.4) calc(var(--lvl, 0) * 20px + 2px + var(--mw)); }
+.md .list > .li.wide { --mw: calc(var(--fs) * 1.5); }
+.md .list > .li:last-child { padding-bottom: calc(var(--fs) * 0.75); }
+.md .flow > .list:last-child > .li:last-child { padding-bottom: 0; }
+.md .mk { position: absolute; left: calc(var(--lvl, 0) * 20px + 2px); font-weight: 600; color: var(--list-marker); }
+.md .li.done .mk { color: var(--success); }
+.md .li.done .lt { color: var(--text-muted); text-decoration: line-through; }
+/* Inline */
 .md a { color: var(--link); text-decoration: none; cursor: pointer; }
 .md a:hover { text-decoration: underline; }
-.md code { font: 0.9em var(--font-mono); color: var(--inline-code); background: var(--inline-code-bg); padding: 1px 4px; border-radius: 4px; }
-.md pre { padding: 9px 12px; background: var(--code); border-radius: 8px; overflow-x: auto; font: var(--mono)/19px var(--font-mono); white-space: pre; overflow-wrap: normal; }
-.md pre code { padding: 0; background: none; font: inherit; color: var(--text); }
-.md table { display: block; overflow-x: auto; border-collapse: collapse; max-width: 100%; }
-.md th, .md td { border: 1px solid var(--border); padding: 4px 8px; text-align: left; vertical-align: top; }
-.md th { background: var(--table-header); font-weight: 600; }
-.md tr:nth-child(even) td { background: var(--table-row-alt); }
-.md blockquote { padding: 0 0 0 12px; border-left: 3px solid var(--quote-bar); color: var(--text-muted); }
-.md hr { border: 0; border-top: 1px solid var(--border); margin: 12px 0; }
+.md code { font-family: var(--font-mono); font-size: calc(1em - 1px); color: var(--inline-code); background: var(--inline-code-bg); }
+.md s { text-decoration: line-through; }
+/* Quote: inline text on quoteBackground, a 3 pt bar on the left */
+.md blockquote { position: relative; margin: 0; padding: 9px 12px 9px 16px; border-radius: max(0px, var(--control-radius) - 2px); background: var(--quote-bg); color: var(--text-muted); }
+.md blockquote::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; border-radius: 1.5px; background: var(--quote-bar); }
+/* Rule */
+.md hr { margin: 0; border: 0; box-sizing: content-box; height: 1px; padding: calc(var(--fs) * 0.4) 0; background: var(--border) content-box; }
+/* Code block: header (</>, language, Copy) on codeHeader; the code scrolls sideways, never wraps */
+.md .code { min-width: 0; border-radius: var(--control-radius); background: var(--code); box-shadow: inset 0 0 0 1px var(--border); overflow: hidden; }
+.md .code-hdr { display: flex; align-items: center; gap: 6px; padding: 4px 6px 4px 12px; background: var(--code-header); border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent); color: var(--text-faint); font-size: var(--small); line-height: 20px; user-select: none; }
+.md .code-hdr > .sym { font-size: var(--small); }
+.md .code-hdr .lang { font-family: var(--font-mono); }
+.md .code-hdr .sp { flex: 1 1 auto; }
+.md .md-copy { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; border-radius: 5px; cursor: default; }
+html:not(.inactive) .md .md-copy:hover { background: var(--hover); color: var(--text); }
+.md .md-copy.copied { color: var(--success); }
+.md .code pre { margin: 0; padding: 11px 14px; overflow-x: auto; white-space: pre; overflow-wrap: normal; font: var(--mono) / calc(var(--mono) * 1.19 + var(--mono-line-spacing, 3px)) var(--font-mono); color: var(--text); user-select: text; }
+/* Table: header semibold on tableHeader, rows alternating; natural width when it fits, else the text wraps */
+.md .tbl { width: fit-content; max-width: 100%; border-radius: var(--control-radius); box-shadow: inset 0 0 0 1px var(--border); overflow: hidden; }
+.md .tbl table { width: 100%; border-collapse: collapse; font-size: var(--callout); line-height: calc(var(--callout) * 1.19 + var(--line-spacing, 6px) * 0.5); }
+.md .tbl td { padding: 7px 12px; vertical-align: top; text-align: left; color: var(--text); user-select: text; }
+.md .tbl td + td { border-left: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.md .tbl tr + tr { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.md .tbl tr.th + tr { border-top-color: var(--border); }
+.md .tbl tr.th td { background: var(--table-header); font-weight: 600; color: var(--heading); }
+.md .tbl tr.tr-row td { background: var(--table-row); }
+.md .tbl tr.tr-alt td { background: var(--table-row-alt); }
 
 /* Off-screen layout of rows measured while idle (same width as the column). */
 .transcript .measurer {

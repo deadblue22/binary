@@ -67,7 +67,7 @@ test('prepared rows: user, TodoWrite card, system variants, result', () => {
   const rs = prepareItem({ kind: 'system', id: 's', pos: 0, subtype: 'binary_restart', text: 'Resumed\nbody', isError: true }, 800);
   assert.deepEqual([rs.meta.v, rs.meta.icon, rs.meta.err], ['restart', 'arrow.clockwise.circle', undefined]);
   const sum = prepareItem({ kind: 'system', id: 's', pos: 0, subtype: 'compact_summary', text: '# S', isError: false }, 800);
-  assert.ok(sum.meta.v === 'summary' && sum.body.includes('<h1>'));
+  assert.ok(sum.meta.v === 'summary' && sum.body.includes('<h1 class="h1">'));
   const pill = prepareItem({ kind: 'system', id: 's', pos: 0, subtype: 'local_command', text: 'out', isError: true }, 800);
   assert.deepEqual([pill.meta.v, pill.meta.icon, pill.meta.left, pill.meta.err, pill.body], ['pill', 'terminal', true, true, 'out']);
   assert.equal(prepareItem({ kind: 'system', id: 's', pos: 0, subtype: 'interrupted', text: 'Interrupted', isError: false }, 800).meta.icon, 'stop.circle');
