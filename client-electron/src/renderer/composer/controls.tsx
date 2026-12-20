@@ -4,7 +4,7 @@
 // name, status text, cost), compact, then icons only. It reads a
 // ControlsModel, so an open session and the new-session screen share it.
 
-import type { Ref } from 'preact';
+import type { ComponentChildren, Ref } from 'preact';
 import { useLayoutEffect, useRef } from 'preact/hooks';
 import { tr } from '../../shared/i18n.ts';
 import type { AgentId, Summary } from '../../shared/wire.ts';
@@ -87,7 +87,12 @@ export async function pickModel(m: ControlsModel, id: string): Promise<void> {
 
 type Density = 'full' | 'compact' | 'icons';
 
-export function ControlsBar({ m }: { m: ControlsModel }) {
+/**
+ * `leading`: controls before the settings (the new-session screen's server,
+ * project, branch and group menus); they take the agent mark's place, and
+ * the settings move to the right.
+ */
+export function ControlsBar({ m, leading }: { m: ControlsModel; leading?: ComponentChildren }) {
   const wrap = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   const s = m.summary;
@@ -128,12 +133,17 @@ export function ControlsBar({ m }: { m: ControlsModel }) {
   return (
     <div class="controls-wrap" ref={wrap}>
       <div class="controls" ref={bar} data-density="full">
-        <AgentIcon kind={m.agent} size={15} class="ctl-agent" />
-        <span class="ctl-agent-name full-only">{agentName(m.agent)}</span>
-        <Icon name="lock" class="ctl-lock full-only" />
+        {leading ?? (
+          <>
+            <AgentIcon kind={m.agent} size={15} class="ctl-agent" />
+            <span class="ctl-agent-name full-only">{agentName(m.agent)}</span>
+            <Icon name="lock" class="ctl-lock full-only" />
+          </>
+        )}
+        {leading && <span class="ctl-spacer" />}
         <ControlLabel icon={risky ? 'exclamationmark.shield' : 'lock.shield'} text={modeLabel(mode, m.agent)} tint={risky ? 'var(--warning)' : undefined}
-          help={tr('Permission mode. Requests that need approval appear above the message box.')} onClick={modeMenu} class="ctl-mode" />
-        <span class="ctl-spacer" />
+          help={leading ? tr('Permission mode') : tr('Permission mode. Requests that need approval appear above the message box.')} onClick={modeMenu} class="ctl-mode" />
+        {!leading && <span class="ctl-spacer" />}
         {showStatus && s && <StatusButton s={s} onClick={m.onStatus} />}
         {c && <span class="ctl-cost full-only" title={tr('Session cost so far (list price)')}>{c}</span>}
         {ctx && (

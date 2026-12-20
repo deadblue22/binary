@@ -51,8 +51,9 @@ export interface MessageBoxProps {
   onMcp?: () => void;
   /** Buttons between the field and send (stop, the fork menu). */
   trailing?: ComponentChildren;
-  /** Focus moves to the field FOCUS_DELAY after this changes. */
+  /** Focus moves to the field FOCUS_DELAY (or `focusDelay`) ms after this changes. */
   focusKey?: unknown;
+  focusDelay?: number;
   fieldRef?: Ref<HTMLTextAreaElement>;
   /** Shows as focused (tests, and the box's look). */
   focused?: Signal<boolean>;
@@ -76,7 +77,7 @@ export function MessageBox(p: MessageBoxProps) {
   }, [p.buffer]);
 
   useEffect(() => {
-    const t = setTimeout(() => field.current?.focus({ preventScroll: true }), FOCUS_DELAY);
+    const t = setTimeout(() => field.current?.focus({ preventScroll: true }), p.focusDelay ?? FOCUS_DELAY);
     return () => clearTimeout(t);
   }, [p.focusKey]);
 
