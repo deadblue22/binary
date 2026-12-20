@@ -35,7 +35,12 @@ export function PermissionCards({ ctl }: { ctl: SessionController }) {
   useEffect(() => {
     if (!list.length) return;
     const onKey = (e: KeyboardEvent) => {
+      // A held ⌘↩ answers one card: its repeats would answer the next card as soon as the first one goes.
       if (!isCommandEnter(e) || hasLayer() || !first.current) return;
+      if (e.repeat) {
+        e.preventDefault();
+        return;
+      }
       e.preventDefault();
       first.current();
     };
