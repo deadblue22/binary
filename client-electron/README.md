@@ -113,7 +113,7 @@ Add `BINARY_ELECTRON_BACKGROUND=1` to open the window without taking focus.
 ```bash
 npm run typecheck && npm test          # unit tests (node:test, TypeScript run directly)
 npm run check:wire                     # wire types against the server's
-npm run e2e                            # sandbox binaryd + the app (test/e2e/drive.cjs), offline and back (cache.cjs), the app shell (shell.cjs)
+npm run e2e                            # sandbox binaryd + the app (test/e2e/drive.cjs), offline and back (cache.cjs), the composer twice (composer.cjs: drafts survive), the app shell (shell.cjs)
 E2E_PORT=7402 E2E_ONLY=shell node test/e2e/run.mjs                                 # the shell run alone, on another port
 BINARY_HOME=$(mktemp -d) BINARY_ELECTRON_DIR=$(mktemp -d) BINARY_ELECTRON_BACKGROUND=1 \
   BINARY_ELECTRON_E2E=$PWD/test/e2e/sidebar-perf.cjs node_modules/.bin/electron .   # list under load
@@ -140,9 +140,15 @@ node ../bench/run.mjs --stack electron-app                                      
   - History pages load automatically near the top.
   - Live entries and streaming partials appear as they arrive.
   - The view sticks to the bottom.
-  - Permission cards offer Allow, Always Allow and Deny.
-  - Interrupt and Stop Process.
-  - A send-only composer.
+  - Permission cards: tool (Allow / Always Allow / Deny with a reason; Allow once or for this turn for Codex and Antigravity), question and plan cards; ⌘↩ answers the first card.
+  - Header: window title, "Provider · project · server", the title menu (fork, rename, copy id / resume command / folder, take over, stop), the offline icon, the inspector toggle.
+  - Exactly one bottom bar: view-only, agent unavailable, handoff, or the composer.
+- Composer (`renderer/composer/`):
+  - Drafts in `drafts.json` (0600; 0.5 s then 0.8 s, flushed through `app/lifecycle.ts` `onFlush`), attachments per session in memory.
+  - Text field grows 1–12 lines (`field-sizing`), IME-safe keys, placeholder rules, slash commands and `/mcp`, queued chips with Edit, stop, Fork and Continue Here, banners.
+  - Attachments by "+", paste (Finder files, then text, then one image) and a drop anywhere on the view; images decoded, resized and re-encoded in `image-worker.js` (HEIC and TIFF through the main process's decoders).
+  - Controls bar (full / compact / icons), mode and model menus, context, cost, the effort popover; steps (`interrupt`, `lowerEffort`, `raiseEffort`, `previousModel`, `nextModel` actions) and their HUD.
+  - Reusable for the new-session screen: `MessageBox` and `AttachmentStrip` (`input.tsx`) with a `ComposerBuffer` and `Attachments`, `ControlsBar` (`controls.tsx`) over a `ControlsModel`, `SettingSteps` and `StepHud` (`steps.ts`) over a `StepSource`, `StepHudView` (`effort.tsx`); the draft key `new-session` (`drafts.ts`).
 - Cache, resume, offline (`src/net/cache.ts`, `src/net/transcript-state.ts`):
   - The network process keeps the cache under `cache/<server>/` (0700 / 0600):
     transcripts (30 per server in memory with 600 entries, 200 on disk,
