@@ -172,10 +172,14 @@ struct TableTranscript: NSViewRepresentable {
         private var idleWork = false
         /// Which way the reader last scrolled (negative: up, toward older rows).
         private var heading: CGFloat = -1
+        /// The rows on screen in the last frame.
+        private var drawn: Set<String> = []
         private var lastY: CGFloat = 0
 
-        /// SwiftUI rows kept beyond those in view.
-        private static let spareCells = 64
+        /// SwiftUI rows kept beyond those in view: rows measured ahead, and
+        /// rows scrolled away for when they come back. Each keeps its layers'
+        /// bitmaps, so not many.
+        private static let spareCells = 32
         /// Rows this far beyond the visible area have their heights before they come into view.
         private static let overscan: CGFloat = 160
 
@@ -389,15 +393,21 @@ struct TableTranscript: NSViewRepresentable {
             var anchor: (id: String, offset: CGFloat)?
             let visible = table.rows(in: clip.bounds)
             if visible.length > 0, visible.location < rows.count {
-                // The first row in view that is on screen already: rows coming
-                // into view were not drawn yet, so they may move.
-                var first = visible.location
-                for i in visible.location..<min(NSMaxRange(visible), rows.count)
-                where !changing.contains(i) && table.view(atColumn: 0, row: i, makeIfNecessary: false) != nil {
-                    first = i
-                    break
+                // The first row in view that is on screen already and keeps
+                // its height; else the first one on screen (it grows or shrinks
+                // at its bottom). Rows coming into view were not drawn yet, so
+                // they may move.
+                var first: Int?
+                var changed: Int?
+                for i in visible.location..<min(NSMaxRange(visible), rows.count) where drawn.contains(rows[i].row.id) {
+                    if !changing.contains(i) {
+                        first = i
+                        break
+                    }
+                    if changed == nil { changed = i }
                 }
-                anchor = (rows[first].row.id, table.rect(ofRow: first).minY - clip.bounds.minY)
+                let i = first ?? changed ?? visible.location
+                anchor = (rows[i].row.id, table.rect(ofRow: i).minY - clip.bounds.minY)
             }
             change()
             if let anchor, let i = rows.firstIndex(where: { $0.row.id == anchor.id }) {
@@ -524,7 +534,8 @@ struct TableTranscript: NSViewRepresentable {
 
         /// Measures the rows beyond those near the view, in small steps while
         /// the main thread has nothing else to do, so that scrolling to them
-        /// finds their views built and their heights known.
+        /// finds their views built and their heights known. Also notes which
+        /// rows the frame just committed shows (keepingPlace).
         private func scheduleIdle() {
             idleWork = true
             guard idleObserver == nil else { return }
@@ -540,7 +551,10 @@ struct TableTranscript: NSViewRepresentable {
         private static let ahead: CGFloat = 1.5
 
         private func measureAhead() {
-            guard idleWork, !settling, let table, let clip = table.enclosingScrollView?.contentView, !rows.isEmpty else { return }
+            guard let table, let clip = table.enclosingScrollView?.contentView else { return }
+            let onScreen = table.rows(in: clip.bounds)
+            drawn = Set(rows[min(onScreen.location, rows.count)..<min(NSMaxRange(onScreen), rows.count)].map(\.row.id))
+            guard idleWork, !settling, !rows.isEmpty else { return }
             idleWork = false
             let start = CACurrentMediaTime()
             let view = clip.bounds
