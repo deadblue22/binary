@@ -276,24 +276,40 @@ struct FlowText: NSViewRepresentable {
         context.coordinator.handler = links
         let text = highlight.apply(text)
         if let storage = tv.textStorage, context.coordinator.applied?.isEqual(to: text) != true {
-            if storage.string == text.string {
-                // Only the styling changed (search highlights moving from match to
-                // match): restyling in place keeps the selection, so no accessibility
-                // notice reads the row back mid-update, which froze the app.
-                storage.beginEditing()
-                text.enumerateAttributes(in: NSRange(location: 0, length: text.length)) { attrs, range, _ in
-                    storage.setAttributes(attrs, range: range)
-                }
-                storage.endEditing()
-            } else {
-                storage.setAttributedString(text)
-            }
+            Self.update(storage, to: text)
             context.coordinator.applied = text
         }
         // Setting these lays the text out again, even when they are the same.
         if tv.linkTextAttributes?[.foregroundColor] as? NSColor != linkColor {
             tv.linkTextAttributes = [.foregroundColor: linkColor, .cursor: NSCursor.pointingHand]
         }
+    }
+
+    /// Makes `storage` show `text`. Only the part that changed is replaced
+    /// and the rest restyled where it differs: the styling alone (search
+    /// highlights moving from match to match), or text added at the end (a
+    /// streaming message). A selection before the change is kept, so no
+    /// accessibility notice reads the row back mid-update, which froze the app.
+    static func update(_ storage: NSTextStorage, to text: NSAttributedString) {
+        let old = storage.string as NSString
+        let new = text.string as NSString
+        let shared = min(old.length, new.length)
+        var same = 0
+        while same < shared, old.character(at: same) == new.character(at: same) { same += 1 }
+        // Not between the halves of a surrogate pair.
+        if same > 0, same < shared, UTF16.isLeadSurrogate(new.character(at: same - 1)) { same -= 1 }
+        storage.beginEditing()
+        if same < old.length || same < new.length {
+            storage.replaceCharacters(in: NSRange(location: same, length: old.length - same),
+                                      with: text.attributedSubstring(from: NSRange(location: same, length: new.length - same)))
+        }
+        text.enumerateAttributes(in: NSRange(location: 0, length: same)) { attrs, range, _ in
+            var effective = NSRange()
+            let current = storage.attributes(at: range.location, effectiveRange: &effective)
+            if NSLocationInRange(NSMaxRange(range) - 1, effective), (current as NSDictionary).isEqual(to: attrs) { return }
+            storage.setAttributes(attrs, range: range)
+        }
+        storage.endEditing()
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView tv: FlowTextView, context: Context) -> CGSize? {
@@ -345,7 +361,6 @@ final class FlowTextView: NSTextView {
         guard selecting || (window?.firstResponder === self && NSApp.currentEvent?.type == .keyDown) else { return false }
         return super.scrollToVisible(rect)
     }
-
 
     // Moving in or out of the window asks for a redraw, which lays out all of
     // the text first; out of the window there is nothing to draw. Rows built
