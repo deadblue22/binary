@@ -422,7 +422,7 @@ struct NativeTranscript: NSViewRepresentable {
 
         /// The end is in view and new content keeps it there.
         private var following: Bool {
-            guard let scroll, let doc, model?.atBottom != false else { return false }
+            guard let scroll, let doc, pendingBottom ?? (model?.atBottom != false) else { return false }
             return scroll.contentView.bounds.maxY >= doc.frame.height - 2
         }
 
@@ -690,12 +690,35 @@ struct NativeTranscript: NSViewRepresentable {
             guard let scroll, let doc else { return }
             let clip = scroll.contentView
             let bottom = clip.bounds.maxY >= doc.frame.height - 40
-            if model?.atBottom != bottom { model?.atBottom = bottom }
+            noteBottom(bottom)
             tile()
             let near = clip.bounds.minY < clip.bounds.height
             guard near != nearTop || near else { return }
             nearTop = near
             if near, !bottom { DispatchQueue.main.async { [onNearTop] in onNearTop() } }
+        }
+
+        /// Whether the end is in view, as scrolling last found it, until it is written to the model.
+        private var pendingBottom: Bool?
+        private var bottomWrite: DispatchWorkItem?
+
+        /// Tells the model whether the end is in view once scrolling rests: the transcript's
+        /// SwiftUI parent rebuilds its rows when that changes, which took a frame or more.
+        private func noteBottom(_ bottom: Bool) {
+            bottomWrite?.cancel()
+            bottomWrite = nil
+            guard model?.atBottom != bottom else {
+                pendingBottom = nil
+                return
+            }
+            pendingBottom = bottom
+            let write = DispatchWorkItem { [weak self] in
+                guard let self, let bottom = self.pendingBottom else { return }
+                self.pendingBottom = nil
+                if self.model?.atBottom != bottom { self.model?.atBottom = bottom }
+            }
+            bottomWrite = write
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: write)
         }
 
         func scrollToEnd() {
@@ -713,6 +736,8 @@ struct NativeTranscript: NSViewRepresentable {
         func reveal(_ uuid: String) -> Bool {
             guard let i = slots.firstIndex(where: { $0.row.item.map { $0.id == uuid || $0.id.hasPrefix(uuid + "-") } ?? false }),
                   let scroll, let doc else { return false }
+            bottomWrite?.cancel()
+            pendingBottom = nil
             model?.atBottom = false
             let clip = scroll.contentView
             let mid = offsets[i] + slots[i].height / 2

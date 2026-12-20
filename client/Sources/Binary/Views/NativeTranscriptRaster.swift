@@ -359,12 +359,18 @@ final class NativeRaster {
     private func evict() {
         // Entries can share a surface (inherited); counted once per entry, which only evicts sooner.
         let sorted = cache.sorted { $0.value.used < $1.value.used }
+        var dropped: [Entry] = []
         for (key, e) in sorted {
-            guard bytes > budget * 3 / 4 else { break }
+            guard bytes > budget * 7 / 8 else { break }
             cache[key] = nil
             bytes -= e.bytes
+            dropped.append(e)
         }
+        // Freeing a surface is a call into the kernel; many at once stalled a frame.
+        Self.release.async { _ = dropped.count }
     }
+
+    private static let release = DispatchQueue(label: "binary.native-transcript.release", qos: .utility)
 
     private func receive(_ results: [NativeRasterQueue.Result]) {
         for r in results {
