@@ -288,11 +288,12 @@ built-in panel and a 144 Hz display, with `glass-test` (below):
   callbacks in between `idle`, while its UI thread got every refresh: the
   panel ran that window at 60 Hz, which only the glass numbers show.
 - **Skipped refreshes.** Under load the capture skips refreshes (no
-  callback): 0–10% for the test window, up to 15% while a heavy transcript
-  scrolls. In every Metal check the tool's count of new pictures stayed at or
-  above the drawables presented, so the skipped refreshes were ones without a
-  new picture, and they are counted so. That was checked with a light window;
-  `compare.mjs` notes segments where more than 5% were skipped.
+  callback): 0–10% for the test window, up to 20% while a heavy transcript
+  scrolls on a busy machine. In every Metal check the tool's count of new
+  pictures stayed at or above the drawables presented, so the skipped
+  refreshes were ones without a new picture, and they are counted so. That
+  was checked with a light window only; `compare.mjs` notes segments where
+  more than 5% were skipped.
 - **Pixels only.** It sees the rows' column, not the scroll bar or the rest of
   the window. A picture that differs only outside the column is not new. A
   blank band is found only while scrolling, only when a later picture shows
