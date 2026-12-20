@@ -16,6 +16,9 @@ import SwiftUI
 ///   BINARY_BENCH_FIXTURE_SHA256=<hex>  the run doesn't count unless the fixture has this hash
 ///   BENCH_CLOCK=cvdisplaylink|cadisplaylink  what clocks the frames (default cvdisplaylink, see DisplayClock)
 ///   BINARY_BENCH_FRAMES=<file.csv>     write one line per frame: timing, main-thread CPU, check cost
+///   BENCH_GLASS=<dir>                  take part in the glass handshake (SPEC "Glass"): announce the
+///                                      window in <dir>/window.json once the transcript is open, and wait
+///                                      for <dir>/ready or <dir>/failed (at most 10 s) before the first step
 /// Bench mode connects to no server and leaves the user's settings alone; it
 /// exits 0 when the run counts and 1 when it doesn't (the reason is in the result).
 struct BenchConfig {
@@ -184,6 +187,11 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
     private var idleStart: Double?
     private var settleChecks: [(segment: Int, at: Double)] = []
     private var finishing: Double?
+
+    // Glass handshake
+    private let glassDir = ProcessInfo.processInfo.environment["BENCH_GLASS"]
+    private var glassAnnounced: Double?
+    private var glassAnswered = false
 
     init(config: BenchConfig, scratch: URL) {
         self.config = config
@@ -391,6 +399,10 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
             current = FrameInfo(timestamp: now, target: target, segment: nil, expect: .none)
             return
         }
+        if !glassReady(now) {
+            current = FrameInfo(timestamp: now, target: target, segment: nil, expect: .none)
+            return
+        }
         runSettleChecks(now)
         if let end = finishing {
             if now >= end { finish() }
@@ -500,6 +512,11 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
         var cpuEnd = 0.0
         var auditStart = 0.0
         var auditEnd = 0.0
+        var appStart = 0.0
+        var appEnd = 0.0
+        var windowServerStart: Double?
+        var windowServerEnd: Double?
+        var stoppedAt: Double?
         var intervals: [Double] = []
         var checkedFrames = 0
         var rowsEntered = 0
@@ -583,8 +600,10 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
     private func begin(_ s: BenchScenario.Step, now: Double, target: Double) -> Running? {
         var run = Running(spec: s, start: now, end: nil, segment: nil, action: .wait, expect: .none)
         if let label = s.label {
-            segments.append(Segment(label: label, op: s.op, start: now, cpuStart: cpu(), auditStart: auditCPU))
-            run.segment = segments.count - 1
+            segments.append(Segment(label: label, op: s.op, start: now, cpuStart: cpu(), auditStart: auditCPU, appStart: BenchCPU.appMs()))
+            let index = segments.count - 1
+            run.segment = index
+            BenchCPU.windowServerMs { [weak self] in self?.segments[index].windowServerStart = $0 }
         }
         switch s.op {
         case "wait":
@@ -648,6 +667,7 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
             s.lastTarget = t
             let maxOffset = max(0, doc.frame.height - clip.height)
             let to = min(max(s.position, 0), maxOffset)
+            if to != s.position, let i = run.segment, segments[i].stoppedAt == nil { segments[i].stoppedAt = now }
             asked += to - here
             setOffset(to)
             s.lastSet = to
@@ -686,6 +706,8 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
             segments[index].end = now
             segments[index].cpuEnd = cpu()
             segments[index].auditEnd = auditCPU
+            segments[index].appEnd = BenchCPU.appMs()
+            BenchCPU.windowServerMs { [weak self] in self?.segments[index].windowServerEnd = $0 }
             if case .toggle(let t) = run.action, t.next < t.clicks.count { problems.append("toggle: \(t.clicks.count - t.next) clicks not made") }
             // Rows still wrong 700 ms later, or when the next step that moves
             // anything starts, if that is sooner.
@@ -792,6 +814,40 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
         }
     }
 
+    // MARK: Glass
+
+    /// False until the glass tool has answered (or 10 s have passed), when BENCH_GLASS is set.
+    private func glassReady(_ now: Double) -> Bool {
+        guard let dir = glassDir, !glassAnswered else { return true }
+        if glassAnnounced == nil {
+            let frame = window.frame, content = window.contentLayoutRect
+            let info: [String: Any] = [
+                "pid": Int(getpid()), "windowId": window.windowNumber,
+                "content": ["x": content.minX, "y": frame.height - content.maxY, "width": content.width, "height": content.height],
+                "scale": scale, "refreshHz": refreshHz,
+            ]
+            let url = URL(fileURLWithPath: dir)
+            if let data = try? JSONSerialization.data(withJSONObject: info) {
+                try? data.write(to: url.appendingPathComponent("window.json.tmp"))
+                rename(url.appendingPathComponent("window.json.tmp").path, url.appendingPathComponent("window.json").path)
+            }
+            glassAnnounced = now
+            return false
+        }
+        let base = URL(fileURLWithPath: dir)
+        let fm = FileManager.default
+        if fm.fileExists(atPath: base.appendingPathComponent("ready").path) {
+            glassAnswered = true
+        } else if let why = try? String(contentsOf: base.appendingPathComponent("failed"), encoding: .utf8) {
+            notes["glass"] = "not measured: " + why
+            glassAnswered = true
+        } else if now - glassAnnounced! > 10 {
+            notes["glass"] = "the glass tool did not answer within 10 s"
+            glassAnswered = true
+        }
+        return glassAnswered
+    }
+
     // MARK: Validity
 
     private var seen = false
@@ -874,6 +930,8 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
         notes["frameTime"] = "display link timestamps"
         notes["percentiles"] = "nearest rank"
         notes["memory"] = "phys_footprint of the app process, MiB"
+        notes["cpu"] = "appCpuMs: proc_pid_rusage of the app process (all threads) less the checks; windowServerCpuMs: ps -o time of WindowServer (10 ms resolution)"
+        notes["span"] = "CVDisplayLink times, mach_absolute_time seconds"
         notes["audit"] = config.audit ? "per frame: cached heights vs row rects; exact at settle checks" : "off"
         var result = BenchResult(variant: NativeTranscript.enabled ? "document view+appkit rows" : "table+swiftui rows", rev: config.rev, valid: valid,
                                  reason: problems.isEmpty ? nil : problems.joined(separator: "; "),
@@ -918,12 +976,17 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
         }
         let r = BenchMath.round1
         let iv = BenchMath.intervals(s.intervals)
+        var windowServer: Double?
+        if let a = s.windowServerStart, let b = s.windowServerEnd { windowServer = r(b - a) }
         return BenchResult.Segment(
-            label: s.label, durationMs: r(duration), frames: s.intervals.count,
+            label: s.label, span: .init(start: s.start, end: s.end ?? s.start, stoppedAt: s.stoppedAt),
+            durationMs: r(duration), frames: s.intervals.count,
             frameIntervalMs: .init(p50: r(iv.p50), p95: r(iv.p95), p99: r(iv.p99), max: r(iv.max)),
             droppedFrames: BenchMath.droppedFrames(s.intervals, period: p),
             hitchMsPerS: r(BenchMath.hitchMsPerS(s.intervals, period: p, durationMs: duration)),
-            mainBusyMs: r(max(0, (s.cpuEnd - s.cpuStart) * 1000 - audit)), rowsEntered: s.rowsEntered,
+            mainBusyMs: r(max(0, (s.cpuEnd - s.cpuStart) * 1000 - audit)),
+            appCpuMs: s.appEnd > 0 ? r(max(0, s.appEnd - s.appStart - audit)) : nil, windowServerCpuMs: windowServer,
+            rowsEntered: s.rowsEntered,
             overlapFrames: s.overlapFrames, worstOverlapPt: r(Double(s.worstOverlap)),
             blankFrames: s.blankFrames, worstBlankPt: r(Double(s.worstBlank)),
             jumpFrames: s.jumpFrames, worstJumpPt: r(Double(s.worstJump)),

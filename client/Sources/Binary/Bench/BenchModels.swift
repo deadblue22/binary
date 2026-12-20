@@ -160,14 +160,28 @@ struct BenchResult: Encodable {
         var max: Double
     }
 
+    /// When a segment ran, in seconds of the host's monotonic clock
+    /// (mach_absolute_time, CACurrentMediaTime), for tools outside the app.
+    struct Span: Encodable, Equatable {
+        var start: Double
+        var end: Double
+        /// A scroll that reached the end of the content and stopped there.
+        var stoppedAt: Double?
+    }
+
     struct Segment: Encodable {
         var label: String
+        var span: Span
         var durationMs: Double
         var frames: Int
         var frameIntervalMs: Intervals
         var droppedFrames: Int
         var hitchMsPerS: Double
         var mainBusyMs: Double
+        /// CPU of every thread of the app's process, the harness's checks left out.
+        var appCpuMs: Double?
+        /// CPU of the WindowServer (everything on screen, not only this app).
+        var windowServerCpuMs: Double?
         var rowsEntered: Int
         var overlapFrames: Int
         var worstOverlapPt: Double

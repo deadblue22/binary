@@ -111,4 +111,21 @@ final class BenchFixtureTests: XCTestCase {
         XCTAssertEqual(source.partial?.text, "abcdef")
     }
 }
+
+final class BenchCPUTests: XCTestCase {
+    func testPsTime() {
+        XCTAssertEqual(BenchCPU.parsePsTime(" 0:00.05\n"), 50)
+        XCTAssertEqual(BenchCPU.parsePsTime("8474:06.78")!, (8474 * 60 + 6.78) * 1000, accuracy: 0.001)
+        XCTAssertEqual(BenchCPU.parsePsTime("1-02:00:00.00"), (86400 + 7200) * 1000)
+        XCTAssertNil(BenchCPU.parsePsTime(""))
+    }
+
+    func testAppTimeGrows() {
+        let a = BenchCPU.appMs()
+        var x = 0.0
+        for i in 0..<3_000_000 { x += sqrt(Double(i)) }
+        XCTAssertGreaterThan(x, 0)
+        XCTAssertGreaterThan(BenchCPU.appMs(), a)
+    }
+}
 #endif
