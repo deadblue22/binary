@@ -12,6 +12,7 @@ import type {
   SubagentInfo, Summary, TakeoverResult, TaskOutput, UpdateResult, WireImage,
   AgentId, AgentInfo, CreateSessionRequest, DirListing, GitInfo,
 } from './wire.ts';
+import type { GitHubReference } from './github-refs.ts';
 
 /** A configured server as renderers see it (no token). */
 export interface ServerView {
@@ -51,6 +52,8 @@ export type StreamEvent =
   | { type: 'permissions'; permissions: PermissionRequest[] }
   | { type: 'permission_resolved'; id: string }
   | { type: 'notice'; level: string; text: string }
+  /** More GitHub references are known (a page of the reference history was scanned): ask `githubReferences` again. */
+  | { type: 'references' }
   /**
    * The stream connected (its first event arrived) or dropped and is
    * retrying. `apiError`: the server answered (an HTTP error, or it closed the
@@ -153,6 +156,14 @@ export interface NetCalls {
   stopTask(server: string, session: string, task: string): void;
   /** GET /sessions/{id}/tasks/{task}/output: the task's output so far (the last 64 KiB). */
   taskOutput(server: string, session: string, task: string): TaskOutput;
+
+  // ---- GitHub references (renderer/github/) ----
+  /** The GitHub references of the stream's loaded rows and of the history scanned before them, and whether earlier history is still unscanned. */
+  githubReferences(sub: number): { references: GitHubReference[]; needsHistory: boolean };
+  /** Scans the earlier history for references (pages by `beforeUuid`); `references` stream events follow each page. Fails when a page does. */
+  scanReferenceHistory(sub: number): void;
+  /** GET /github/issue?repository=&number=&kind= (servers whose info has githubIssueDetails): the issue's JSON as the server sends it. */
+  githubIssue(server: string, repository: string, number: string, kind: 'PR' | 'Issue'): unknown;
 
   // ---- new session, projects, directories, agents (renderer/new-session/) ----
   /** POST /sessions: 201 with the new session's summary (400 / 409 with the server's message). */

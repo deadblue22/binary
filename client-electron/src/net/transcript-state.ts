@@ -10,7 +10,7 @@
 // that leave the window are folded into the reference history as they go, so
 // no event costs work in proportion to the whole transcript.
 
-import { GitHubReferences, type GitHubReferenceHistory } from '../shared/github-refs.ts';
+import { GitHubReferences, type GitHubReference, type GitHubReferenceHistory } from '../shared/github-refs.ts';
 import type { Entry, EntriesPage, SessionEvent } from '../shared/wire.ts';
 import { historyBefore, keepingLast, LIMITS, type CachedTranscript } from './cache.ts';
 
@@ -49,6 +49,8 @@ export class TranscriptState {
   private dropped = new GitHubReferences();
   /** Loaded entries exist before entries[0]. */
   private trimmed = false;
+  /** Bumped whenever the rows are replaced (a saved copy, a snapshot, a delta): a reference history scan of the old rows stops. */
+  epoch = 0;
 
   /** Shows a saved copy (only while nothing else is shown). */
   showSaved(t: CachedTranscript): boolean {
@@ -61,6 +63,7 @@ export class TranscriptState {
     this.olderBySeq = false;
     this.oldest = this.entries[0] && { seq: this.entries[0].seq, uuid: this.entries[0].uuid };
     this.fromCache = true;
+    this.epoch++;
     return true;
   }
 
@@ -96,6 +99,7 @@ export class TranscriptState {
       const start = cur.entries.findIndex((e) => e.uuid === first.uuid);
       if (start >= 0) base = historyBefore(cur, start);
     }
+    this.epoch++;
     this.gen = ev.gen;
     this.entries = ev.entries.slice();
     this.lastSeq = ev.entries.length ? ev.entries[ev.entries.length - 1].seq : 0;
@@ -119,6 +123,7 @@ export class TranscriptState {
       }
     }
     let result: DeltaResult;
+    this.epoch++;
     if (i >= 0) {
       if ((this.gen ?? this.cachedGen) !== ev.gen) {
         this.refBase = undefined;
@@ -206,6 +211,49 @@ export class TranscriptState {
       ...(refs && { referenceHistory: refs }),
     };
     return keepingLast(t, LIMITS.memoryEntries);
+  }
+
+  // ---- GitHub references (the inspector's list; Swift GitHubReferenceCard.rows) ----------
+
+  /** Older history exists whose references are not known yet (Swift needsReferenceHistory). */
+  needsHistory(): boolean {
+    return this.hasMore && (!this.refBase || this.refBase.before != null);
+  }
+
+  /** References of every loaded row (oldest first), then those of the history before them. */
+  references(): GitHubReference[] {
+    const r = new GitHubReferences();
+    r.merge(this.dropped);
+    r.append(this.entries);
+    if (this.refBase) r.merge(this.refBase.references);
+    return r.values;
+  }
+
+  /**
+   * Scans the history before the loaded rows for references, a page of 300
+   * at a time by `beforeUuid` (Swift GitHubReferenceHistory.scan), keeping
+   * what it found after each page (`onPage`: save it, tell the views). Needs
+   * the server's answer (a generation). Stops quietly when the rows were
+   * replaced meanwhile or a page is of another generation; rejects when a
+   * page fails.
+   */
+  async scanHistory(pageBefore: (uuid: string) => Promise<EntriesPage>, onPage: () => void, alive: () => boolean = () => true): Promise<void> {
+    if (!this.needsHistory() || !this.gen || this.fromCache || !this.oldest) return;
+    const epoch = this.epoch;
+    const gen = this.gen;
+    let h: GitHubReferenceHistory = this.refBase ?? { before: this.oldest.uuid, references: [] };
+    while (h.before) {
+      const cursor = h.before;
+      const page = await pageBefore(cursor);
+      if (epoch !== this.epoch || !alive()) return;
+      if (page.gen && page.gen !== gen) return;
+      const refs = new GitHubReferences(h.references);
+      refs.append(page.entries);
+      const next = page.entries[0]?.uuid;
+      h = { before: page.hasMore && next && next !== cursor ? next : null, references: refs.values };
+      this.refBase = h;
+      onPage();
+    }
   }
 
   /** Keeps the window at its size, folding the references of the rows that leave it. */

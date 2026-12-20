@@ -427,6 +427,18 @@ export class NetCore {
           return [];
         }
       },
+      githubReferences: (sub) => {
+        const s = this.streams.get(sub);
+        if (!s || s.owner !== st) throw new ApiError('Session closed');
+        return { references: s.stream.state.references(), needsHistory: s.stream.state.needsHistory() };
+      },
+      scanReferenceHistory: async (sub) => {
+        const s = this.streams.get(sub);
+        if (!s || s.owner !== st) throw new ApiError('Session closed');
+        await s.stream.scanReferences();
+      },
+      githubIssue: async (server, repository, number, kind) =>
+        this.api(server).get<unknown>('/github/issue', { repository, number, kind }),
       subagents: async (server, session): Promise<SubagentInfo[]> => {
         return (await this.api(server).get<{ subagents: SubagentInfo[] }>(`/sessions/${sid(session)}/subagents`)).subagents ?? [];
       },

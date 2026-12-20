@@ -266,6 +266,8 @@ export interface ServerInfo {
   effortLevels: string[];
   permissionModes: string[];
   defaultPermissionMode: string;
+  /** The server reads GitHub issues and pull requests for clients (`GET /github/issue`). */
+  githubIssueDetails?: boolean;
 }
 
 export interface EntriesPage {

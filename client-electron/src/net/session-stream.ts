@@ -34,6 +34,7 @@ export class SessionStream {
   private attempt: AbortController | undefined;
   private wake: AbortController | undefined;
   private started = false;
+  private scanning: Promise<void> | null = null;
 
   private readonly api: ApiClient;
   private readonly tail: number;
@@ -194,5 +195,29 @@ export class SessionStream {
     if (!r) return { hasMore: this.state.hasMore, entriesJson: '[]', count: 0, ignored: true };
     this.save();
     return { hasMore: r.hasMore, entriesJson: JSON.stringify(r.entries), count: r.entries.length, gen: page.gen };
+  }
+
+  /**
+   * Scans the history before the loaded rows for GitHub references (one scan
+   * at a time; a second call joins it). The history is saved with the
+   * transcript after each page, and views hear `references`.
+   */
+  scanReferences(): Promise<void> {
+    if (this.scanning) return this.scanning;
+    const path = `/sessions/${encodeURIComponent(this.session)}/entries`;
+    const p = this.state
+      .scanHistory(
+        (uuid) => this.api.get<EntriesPage>(path, { beforeUuid: uuid, limit: 300 }),
+        () => {
+          this.save();
+          this.emit({ type: 'references' });
+        },
+        () => !!this.ctl,
+      )
+      .finally(() => {
+        this.scanning = null;
+      });
+    this.scanning = p;
+    return p;
   }
 }
