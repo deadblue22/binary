@@ -10,15 +10,17 @@
 // arrives before the server is asked, else the disk copy), marked
 // `refreshing` until the server answers with a snapshot or delta.
 
-import { signal } from '@preact/signals';
+import { computed, signal, type ReadonlySignal } from '@preact/signals';
 import { imageUrl, type StreamEvent } from '../../shared/protocol.ts';
-import type { Decision, PartialBlock, PermissionRequest, Summary, WireImage } from '../../shared/wire.ts';
+import type { Decision, McpResponse, PartialBlock, PermissionRequest, SettingsUpdate, SlashCommand, Summary, WireImage } from '../../shared/wire.ts';
 import { onLanguage, tr, translations } from '../../shared/i18n.ts';
 import type { Transcript } from '../transcript/transcript.ts';
 import type { FromWorker, ToWorker } from '../transcript/worker-protocol.ts';
 import { isBusy, isUnseen, status } from '../ui/status.ts';
 import { NetError } from './net-client.ts';
-import { checkFolder, markFolderMissing, markSeen, net, summaryOf, upsertSummary, watchSummary } from './servers.ts';
+import { checkFolder, isViewOnly, markFolderMissing, markSeen, net, servers, summaryOf, upsertSummary, watchSummary } from './servers.ts';
+import { canForkSession, levelsFor, modelSetting, provider, scoped, settingText, type ScopedInfo } from '../composer/format.ts';
+import { SettingSteps } from '../composer/steps.ts';
 
 /** Entries the first snapshot asks for (Swift: TranscriptWindow.initial). */
 export const INITIAL_TAIL = 60;
@@ -61,6 +63,8 @@ export interface Outgoing {
   text: string;
   /** The server took it. */
   sent: boolean;
+  /** Its images' thumbnails (data: URLs), to show with it. */
+  images?: string[];
 }
 
 export class SessionController {
@@ -80,6 +84,14 @@ export class SessionController {
   /** Older entries exist before the oldest row shown. */
   readonly hasMore = signal(false);
   readonly outgoing = signal<Outgoing[]>([]);
+  /** A fork is being made (the title menu's and the handoff bar's Continue in a fork). */
+  readonly forking = signal(false);
+  /** The server's info, scoped to this session's agent (ServerInfo.scoped). */
+  readonly info: ReadonlySignal<ScopedInfo>;
+  /** The effort levels the current model offers; none: no effort button. */
+  readonly effortLevels: ReadonlySignal<string[]>;
+  /** Pending effort and model steps (⌘[ / ⌘], ⌘↑ / ⌘↓, the slider). */
+  readonly steps: SettingSteps;
 
   private readonly view = nextView++;
   private sub = 0;
@@ -99,6 +111,23 @@ export class SessionController {
     this.id = id;
     this.tr = transcript;
     this.summary.value = summaryOf(server, id);
+    this.info = computed(() => {
+      const s = this.summary.value;
+      return scoped(servers.value.find((x) => x.view.id === server)?.info, provider(s), s?.agentOptions);
+    });
+    this.effortLevels = computed(() => {
+      const s = this.summary.value;
+      return levelsFor(this.info.value, s?.model || s?.lastModel);
+    });
+    this.steps = new SettingSteps({
+      effort: () => this.summary.value?.effort ?? '',
+      appliedEffort: () => this.summary.value?.appliedEffort,
+      model: () => this.summary.value?.model ?? '',
+      levels: () => this.effortLevels.peek(),
+      models: () => this.info.peek().models,
+      defaultModelName: () => settingText(modelSetting(undefined, this.summary.peek()?.lastModel, this.info.peek())),
+      apply: (u) => this.update(u),
+    });
     views.set(this.view, this);
     this.post({ type: 'open', view: this.view, colWidth: transcript.colWidth, cwd: this.summary.value?.cwd, home: ctx.home });
     transcript.clear();
@@ -318,11 +347,13 @@ export class SessionController {
    * lines above the text, as the server's copy does. A queued or failed
    * message leaves the transcript (queued ones show in the queue).
    */
-  async send(text: string, opts: { images?: WireImage[]; steer?: boolean; fileNames?: string[] } = {}): Promise<SendOutcome> {
+  async send(text: string, opts: { images?: WireImage[]; steer?: boolean; fileNames?: string[]; previews?: string[] } = {}): Promise<SendOutcome> {
     const shown = [...(opts.fileNames ?? []).map((n) => `📎 ${n}`), text.trim()].filter(Boolean).join('\n\n');
     const id = String(nextOutgoing++);
     this.post({ type: 'outgoing', view: this.view, id, text: shown });
-    this.setOutgoing([...this.outgoing.value, { id, text: shown, sent: false }]);
+    const out: Outgoing = { id, text: shown, sent: false };
+    if (opts.previews?.length) out.images = opts.previews;
+    this.setOutgoing([...this.outgoing.value, out]);
     let queued: string | undefined;
     try {
       queued = (await net.call.send(this.server, this.id, text, { images: opts.images, steer: opts.steer })).queued;
@@ -359,11 +390,98 @@ export class SessionController {
     await this.act(() => net.call.stop(this.server, this.id));
   }
 
-  async respond(req: PermissionRequest, d: Decision): Promise<void> {
-    await this.act(async () => {
+  /** Answers a permission request; the card goes on success, the notice says why not. Returns whether it went through. */
+  async respond(req: PermissionRequest, d: Decision): Promise<boolean> {
+    try {
       await net.call.respond(this.server, this.id, req.id, d);
       this.permissions.value = this.permissions.value.filter((p) => p.id !== req.id);
-    });
+      return true;
+    } catch (err) {
+      this.notice.value = (err as Error).message;
+      return false;
+    }
+  }
+
+  /** Takes a queued message back. False when it was already sent (404) or the call failed. */
+  async cancelQueued(qid: string): Promise<boolean> {
+    try {
+      await net.call.cancelQueued(this.server, this.id, qid);
+      return true;
+    } catch (err) {
+      this.notice.value = err instanceof NetError && err.status === 404 ? tr('That message was already sent.') : (err as Error).message;
+      return false;
+    }
+  }
+
+  /**
+   * Forks the session (POST /sessions/{id}/fork), sending the message to the
+   * copy, and leaves the original to whoever holds it. Returns the copy.
+   */
+  async fork(text = '', images: WireImage[] = []): Promise<Summary | null> {
+    try {
+      const s = await net.call.fork(this.server, this.id, { text: text || undefined, images: images.length ? images : undefined });
+      upsertSummary(this.server, s);
+      return s;
+    } catch (err) {
+      const st = err instanceof NetError ? err.status : 0;
+      this.notice.value = st === 404 || st === 405 ? tr("This server can't fork sessions yet (it needs a newer binaryd).") : (err as Error).message;
+      return null;
+    }
+  }
+
+  /** Whether "Continue in a fork" is offered (SessionController.canFork). Reads signals. */
+  canFork(): boolean {
+    const s = this.summary.value;
+    if (this.forking.value || !s) return false;
+    return canForkSession(servers.value.find((x) => x.view.id === this.server)?.info, s, isViewOnly(this.server, s));
+  }
+
+  /** Continue in a fork: an empty copy, then `select` shows it. */
+  async openFork(select: (session: string) => void): Promise<void> {
+    if (!this.canFork()) return;
+    this.forking.value = true;
+    try {
+      const copy = await this.fork('');
+      if (copy) select(copy.id);
+    } finally {
+      this.forking.value = false;
+    }
+  }
+
+  /** Ends the turn another program runs here and makes this client the holder, so sending no longer queues. */
+  async takeover(): Promise<void> {
+    try {
+      const r = await net.call.takeover(this.server, this.id);
+      if (r.session) this.setSummary(r.session);
+      this.notice.value = this.summary.peek()?.agent ? tr('Ready to continue here.') : tr('Took over this session from the other program.');
+    } catch (err) {
+      const st = err instanceof NetError ? err.status : 0;
+      this.notice.value = st === 404 || st === 405 ? tr("This server can't take over sessions yet (it needs a newer binaryd).") : (err as Error).message;
+    }
+  }
+
+  /** PATCH /sessions/{id}: mode, model, effort or title. Warnings (a live process that couldn't take it) show as the notice. */
+  async update(u: SettingsUpdate): Promise<void> {
+    try {
+      const r = await net.call.update(this.server, this.id, u);
+      if (r.session) this.setSummary(r.session);
+      if (r.warnings?.length) this.notice.value = r.warnings.join('\n');
+    } catch (err) {
+      this.notice.value = (err as Error).message;
+    }
+  }
+
+  /** The slash commands Claude Code offers in this session. */
+  commands(): Promise<SlashCommand[] | null> {
+    return net.call.commands(this.server, { session: this.id });
+  }
+
+  mcpServers(): Promise<McpResponse> {
+    return net.call.mcpServers(this.server, this.id);
+  }
+
+  reconnectMcp(name: string): Promise<void> {
+    return net.call.reconnectMcp(this.server, this.id, name);
   }
 
   private async act(f: () => Promise<unknown>): Promise<void> {
