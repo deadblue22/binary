@@ -12,8 +12,9 @@
 
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { crc32, deflateSync } from 'node:zlib';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -52,6 +53,43 @@ function writeTranscript(configDir, cwd, id, messages, mtime) {
   writeFileSync(file, lines.join('\n') + '\n');
   utimesSync(file, new Date(mtime), new Date(mtime));
   return file;
+}
+
+/** A 48×32 PNG (a gradient), for a message with an image. */
+function gradientPng(w = 48, h = 32) {
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(td));
+    return Buffer.concat([len, td, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr.set([8, 2, 0, 0, 0], 8); // 8-bit RGB
+  const raw = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++) {
+    raw[y * (w * 3 + 1)] = 0;
+    for (let x = 0; x < w; x++) raw.set([Math.round((x / w) * 255), Math.round((y / h) * 255), 160], y * (w * 3 + 1) + 1 + x * 3);
+  }
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]).toString('base64');
+}
+
+/** Appends messages to a transcript as Claude Code would (chained to its last line). */
+export function appendTranscript(file, messages) {
+  const lines = readFileSync(file, 'utf8').trim().split('\n');
+  const last = JSON.parse(lines[lines.length - 1]);
+  let parent = last.uuid;
+  let t = Date.now();
+  const out = messages.map((m) => {
+    const uuid = randomUUID();
+    const line = { ...last, parentUuid: parent, type: m.role, uuid, timestamp: new Date((t += 1000)).toISOString(), message: m.message };
+    parent = uuid;
+    return JSON.stringify(line);
+  });
+  appendFileSync(file, out.join('\n') + '\n');
 }
 
 const user = (content) => ({ role: 'user', message: { role: 'user', content } });
@@ -97,12 +135,17 @@ export async function startSandbox({ port = 7399, sessions = 1500, log = () => {
   const now = Date.now();
   const titles = ['Fix the login redirect', 'Speed up the sidebar', '[waiting on review] PR 1271', 'Refactor the cache', '[done] Update docs',
     'Investigate flaky test', '修复滚动时的跳动', 'Add dark mode', 'Write the migration', 'Profile startup'];
-  const ids = { long: randomUUID(), chat: randomUUID() };
+  const ids = { long: randomUUID(), chat: randomUUID(), image: randomUUID() };
+  const files = {};
   if (existsSync(FIXTURE)) {
     const rows = JSON.parse(readFileSync(FIXTURE, 'utf8')).rows;
     writeTranscript(configDir, projects[0], ids.long, fixtureMessages(rows), now - 60_000);
   } else log('no fixture; run node bench/fixtures/generate.mjs mixed-5k for a long transcript');
-  writeTranscript(configDir, projects[1], ids.chat, [user('Say hello'), asst([{ type: 'text', text: 'Hello! **How can I help?**' }])], now - 30_000);
+  files.chat = writeTranscript(configDir, projects[1], ids.chat, [user('Say hello'), asst([{ type: 'text', text: 'Hello! **How can I help?**' }])], now - 30_000);
+  writeTranscript(configDir, projects[2], ids.image, [
+    user([{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: gradientPng() } }, { type: 'text', text: 'What is in this picture?' }]),
+    asst([{ type: 'text', text: 'A small gradient.' }]),
+  ], now - 40_000);
   for (let i = 0; i < sessions; i++) {
     const cwd = projects[Math.floor(rand() * projects.length)];
     const title = titles[i % titles.length] + (i >= titles.length ? ` #${i}` : '');
@@ -111,29 +154,41 @@ export async function startSandbox({ port = 7399, sessions = 1500, log = () => {
   }
 
   const env = { PATH: process.env.PATH, HOME: userHome, CLAUDE_CONFIG_DIR: configDir, BINARY_HOME: home, LANG: 'en_US.UTF-8' };
-  const child = spawn(process.execPath, [join(SERVER, 'dist/src/main.js'), 'serve', '--home', home], { env, cwd: work, stdio: ['ignore', 'pipe', 'pipe'] });
-  child.stdout.on('data', (d) => log(String(d).trimEnd()));
-  child.stderr.on('data', (d) => log(String(d).trimEnd()));
   const url = `http://127.0.0.1:${port}`;
-  for (let i = 0; ; i++) {
-    try {
-      const r = await fetch(url + '/healthz');
-      if (r.ok) break;
-    } catch {}
-    if (child.exitCode !== null) throw new Error('sandbox binaryd exited');
-    if (i > 100) throw new Error('sandbox binaryd did not start');
-    await new Promise((r) => setTimeout(r, 100));
+  let child;
+  async function up() {
+    child = spawn(process.execPath, [join(SERVER, 'dist/src/main.js'), 'serve', '--home', home], { env, cwd: work, stdio: ['ignore', 'pipe', 'pipe'] });
+    child.stdout.on('data', (d) => log(String(d).trimEnd()));
+    child.stderr.on('data', (d) => log(String(d).trimEnd()));
+    for (let i = 0; ; i++) {
+      try {
+        const r = await fetch(url + '/healthz');
+        if (r.ok) break;
+      } catch {}
+      if (child.exitCode !== null) throw new Error('sandbox binaryd exited');
+      if (i > 100) throw new Error('sandbox binaryd did not start');
+      await new Promise((r) => setTimeout(r, 100));
+    }
   }
+  async function down() {
+    if (child.exitCode !== null) return;
+    child.kill('SIGTERM');
+    await new Promise((r) => {
+      const t = setTimeout(() => (child.kill('SIGKILL'), r()), 5000);
+      child.once('exit', () => (clearTimeout(t), r()));
+    });
+  }
+  await up();
   return {
-    url, token, root, home, pid: child.pid, ids, projects,
+    url, token, root, home, ids, projects, files,
+    get pid() {
+      return child.pid;
+    },
+    /** Stops binaryd, keeping its home and transcripts (resume() starts it again on the same port). */
+    pause: down,
+    resume: up,
     async stop(keep = false) {
-      if (child.exitCode === null) {
-        child.kill('SIGTERM');
-        await new Promise((r) => {
-          const t = setTimeout(() => (child.kill('SIGKILL'), r()), 5000);
-          child.once('exit', () => (clearTimeout(t), r()));
-        });
-      }
+      await down();
       if (!keep) rmSync(root, { recursive: true, force: true });
     },
   };
