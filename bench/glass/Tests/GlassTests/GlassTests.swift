@@ -90,9 +90,10 @@ final class GlassTests: XCTestCase {
         XCTAssertEqual(g.paceErrorFrames, 0)
     }
 
-    func testUncapturedIsNotDropped() {
-        let g = Glass.analyze(scroll(refreshes: 100, uncaptured: [20, 40, 60]), segment: segment(100), params: params)
-        XCTAssertEqual(g.droppedFrames, 0)
+    func testUncapturedCountsAsNothingNew() {
+        // The capture skips refreshes without a new picture: a skipped one counts as dropped.
+        let g = Glass.analyze(scroll(refreshes: 100, skip: [20, 40, 60], uncaptured: [20, 40, 60]), segment: segment(100), params: params)
+        XCTAssertEqual(g.droppedFrames, 3)
         XCTAssertEqual(g.uncapturedRefreshes, 3)
         XCTAssertEqual(g.paceErrorFrames, 0)
     }

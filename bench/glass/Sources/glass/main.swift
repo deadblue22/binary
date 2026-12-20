@@ -204,7 +204,12 @@ final class Collector: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
             // Calibrated on the first picture, the rows at rest before any step.
             let bg = background ?? Scan.background(base: base, bytesPerRow: bpr, height: h, x0: 0, x1: x1)
             background = bg
-            let scan = Scan.scan(base: base, bytesPerRow: bpr, height: h, x0: 0, x1: x1, background: bg)
+            // Only the pixel rows the capture says changed are read (all of
+            // them when it does not say); validate.mjs checks the result
+            // against Core Animation's presented times.
+            let dirty = (a[.dirtyRects] as? [NSDictionary])?.compactMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }
+            let rows = dirty.map { rects in rects.filter { $0.width > 0 && $0.height > 0 }.map { Int($0.minY.rounded(.down))..<Int($0.maxY.rounded(.up)) } }
+            let scan = Scan.scan(base: base, bytesPerRow: bpr, height: h, x0: 0, x1: x1, background: bg, rows: rows, previous: last)
             let changed = last.map { $0.hash != scan.hash } ?? true
             var shift: Shift?
             if changed, let prev = lastChanged { shift = Shift.estimate(from: prev, to: scan) }
@@ -250,6 +255,7 @@ final class Collector: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
 
 let collector = Collector()
 let stream = SCStream(filter: filter, configuration: config, delegate: collector)
+// At utility QoS the capture skipped more refreshes: the queue must keep up.
 let queue = DispatchQueue(label: "glass.frames", qos: .userInitiated)
 do {
     try stream.addStreamOutput(collector, type: .screen, sampleHandlerQueue: queue)

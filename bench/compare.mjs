@@ -103,12 +103,12 @@ if (!rows.length) console.log("no differences beyond the noise");
 if (base.input !== cand.input) console.log(`note: input differs (${base.input} vs ${cand.input}); the two are not comparable`);
 if (!base.glass !== !cand.glass) console.log(`note: only ${base.glass ? "the baseline" : "the candidate"} was watched on the glass`);
 if (base.env?.refreshHz !== cand.env?.refreshHz) console.log(`note: refresh rates differ (${base.env?.refreshHz} vs ${cand.env?.refreshHz} Hz); frame numbers are not comparable`);
-// Refreshes the capture did not report on: whether they showed a new picture is unknown.
+// Refreshes the capture skipped count as showing nothing new (SPEC "Glass"); many of them make that an inference.
 for (const [side, r] of [["baseline", base], ["candidate", cand]]) {
   for (const [name, sc] of Object.entries(r.scenarios ?? {})) {
     for (const s of sc.segments ?? []) {
       const u = s["glass.uncapturedRefreshes"]?.median, n = s["glass.refreshes"]?.median;
-      if (u != null && n && u > 0.05 * n) console.log(`note: ${side} ${name} / ${s.label}: the capture missed ${u} of ${n} refreshes; its glass numbers are a lower bound`);
+      if (u != null && n && u > 0.05 * n) console.log(`note: ${side} ${name} / ${s.label}: the capture skipped ${u} of ${n} refreshes (counted as showing nothing new)`);
     }
   }
 }

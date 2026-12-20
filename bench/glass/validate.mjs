@@ -129,7 +129,7 @@ for (let n = 0; n < opt.runs; n++) {
   for (const s of scrolls(metal)) {
     const m = s.extra.metal;
     lines.push(`metal      ${s.label.padEnd(11)} presented (Core Animation) ${m.presented}, refreshes without a new drawable ${m.refreshesWithoutNewDrawable}; ` +
-      `glass new pictures ${s.glass.frames}, dropped ${s.glass.droppedFrames}, uncaptured ${s.glass.uncapturedRefreshes}`);
+      `glass new pictures ${s.glass.frames}, dropped ${s.glass.droppedFrames} (of which the capture skipped ${s.glass.uncapturedRefreshes})`);
   }
 }
 for (const l of lines) console.log(l);

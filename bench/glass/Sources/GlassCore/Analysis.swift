@@ -55,10 +55,10 @@ public struct GlassSegment: Codable, Equatable {
     public var frameIntervalMs: Intervals
     /// Refreshes the capture reported on (a new picture or none) per refresh of the segment.
     public var coverage: Double
-    /// Refreshes the capture did not report on at all: whether they showed something new is unknown.
+    /// Refreshes the capture did not report on at all (they are counted as showing nothing new).
     public var uncapturedRefreshes: Int
     // Scroll segments only (nil otherwise), from the first picture that moved to the last.
-    /// Refreshes on which the capture saw nothing new although the scroll was moving.
+    /// Refreshes without a new picture between the first and the last new picture of the motion.
     public var droppedFrames: Int?
     /// Pictures that moved by more than the tolerance away from velocity × time since the previous one.
     public var paceErrorFrames: Int?
@@ -147,12 +147,17 @@ public enum Glass {
 
         // Motion: from the first picture that moved to the last one before the scroll stopped.
         let moving = changed.filter { $0.t <= moveEnd + tail }
-        guard let first = moving.first, let last = moving.last else {
+        guard !moving.isEmpty else {
             out.droppedFrames = refreshes
             return out
         }
-        let during = inWindow.filter { $0.t >= first.t && $0.t <= last.t }
-        out.droppedFrames = during.filter { !$0.changed }.count
+        // Every refresh between two new pictures showed nothing new, whether
+        // the capture reported on it (idle) or skipped it: the capture skips
+        // refreshes without a new picture, not new pictures (checked against
+        // Core Animation's presented times, validate.mjs).
+        var dropped = 0
+        for i in moving.indices.dropFirst() { dropped += missed(moving[i].t - moving[i - 1].t, period: period) }
+        out.droppedFrames = dropped
         var paceErrors = 0, worstPace = 0.0, unmatched = 0
         let tolerance = max(2, 0.3 * v * period)
         for i in moving.indices.dropFirst() {
