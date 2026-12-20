@@ -6,9 +6,13 @@ import { app, BrowserWindow, ipcMain, MessageChannelMain, nativeTheme, protocol,
 import { readFileSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { binaryHome, settingsDir } from './paths.ts';
-import { ServerList } from './servers.ts';
+import { localServer, ServerList } from './servers.ts';
 import { ClientFiles } from './files.ts';
+import { AppearanceStore } from './appearance.ts';
+import { installUiIpc } from './ui.ts';
+import { configureSettings, openSettings, type SettingsTab } from './settings-window.ts';
 import type { MainToNet, NetToMain } from '../shared/protocol.ts';
+import { acceptLanguage, tr } from '../shared/i18n.ts';
 
 const DIST = join(__dirname, '..');
 const background = process.env.BINARY_ELECTRON_BACKGROUND === '1';
@@ -27,6 +31,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: t
 
 const servers = new ServerList(join(dir, 'servers.json'));
 const files = new ClientFiles(dir);
+const appearance = new AppearanceStore(files, join(DIST, 'renderer', 'zh-Hans.json'));
 let net: UtilityProcess | undefined;
 let win: BrowserWindow | undefined;
 
@@ -35,14 +40,9 @@ const MIME: Record<string, string> = {
   '.svg': 'image/svg+xml', '.png': 'image/png', '.map': 'application/json',
 };
 
-/** The UI language from appearance.json (the language setting writes it, then calls the network process's setLanguage). */
-function uiLanguage(): string {
-  const a = files.read('appearance.json') as { language?: string } | undefined;
-  return a?.language === 'zh' ? 'zh' : 'en';
-}
-
 function sendConfig(): void {
-  net?.postMessage({ t: 'config', servers: servers.servers, lang: uiLanguage() } satisfies MainToNet);
+  // The UI language ('en' or 'zh'); a change reconnects every stream (NetCore.setLanguage).
+  net?.postMessage({ t: 'config', servers: servers.servers, lang: appearance.value.language } satisfies MainToNet);
 }
 
 // Requests to the network process that it answers over the parent port.
@@ -160,22 +160,54 @@ app.whenReady().then(async () => {
     }
   });
 
+  appearance.load();
+  appearance.install();
+  // A new language: the network process re-sends Accept-Language and reconnects every stream.
+  appearance.onChange((a, old) => {
+    if (a.language !== old.language) sendConfig();
+  });
+  installUiIpc(files);
+  configureSettings({ dist: DIST, connect: connectRenderer, background });
+  ipcMain.handle('settings:open', (_e, tab?: SettingsTab, addServer?: boolean) => {
+    openSettings(tab, { addServer });
+  });
+
   servers.load(binaryHome());
   startNet();
 
-  ipcMain.handle('servers:add', async (_e, s: { name: string; url: string; token: string }) => {
-    const check = await testServer(s.url, s.token);
-    if (!check.ok) return check;
-    const cfg = servers.add({ name: s.name || check.name || s.url, url: s.url, token: s.token });
+  // Servers (B3): the list order is the display order; an update reconnects
+  // that server, a removal has no confirmation. Tokens come in here and never go back out.
+  ipcMain.handle('servers:add', (_e, s: { name: string; url: string; token: string }) => {
+    const cfg = servers.add({ name: s.name, url: s.url, token: s.token });
     sendConfig();
     return { ok: true, id: cfg.id };
   });
-  ipcMain.handle('servers:test', (_e, s: { url: string; token: string }) => testServer(s.url, s.token));
-  ipcMain.handle('files:read', (_e, name: string) => files.read(name));
-  ipcMain.handle('files:write', (_e, name: string, value: unknown) => files.write(name, value));
+  ipcMain.handle('servers:update', (_e, id: string, s: { name: string; url: string; token?: string }) => {
+    const cfg = servers.update(id, s);
+    sendConfig();
+    return cfg ? { ok: true, id } : { ok: false, error: 'Unknown server' };
+  });
+  ipcMain.handle('servers:move', (_e, id: string, to: number) => {
+    servers.move(id, to);
+    sendConfig();
+  });
   ipcMain.handle('servers:remove', (_e, id: string) => {
     servers.remove(id);
     sendConfig();
+  });
+  // Test Connection: a typed token, or the saved one of server `id` when none was typed.
+  ipcMain.handle('servers:test', (_e, s: { url: string; token?: string; id?: string }) =>
+    testServer(s.url, s.token?.trim() || (s.id ? servers.token(s.id) ?? '' : '')));
+  ipcMain.handle('servers:local', () => {
+    const l = localServer(binaryHome());
+    return l ? { name: l.name, url: l.url } : null;
+  });
+  ipcMain.handle('servers:import-local', () => {
+    const l = localServer(binaryHome());
+    if (!l) return { ok: false, error: tr('No binaryd config found on this Mac') };
+    const cfg = servers.add({ name: l.name, url: l.url, token: l.token });
+    sendConfig();
+    return { ok: true, id: cfg.id };
   });
 
   win = createWindow();
@@ -192,7 +224,7 @@ app.whenReady().then(async () => {
           app.exit(code);
         });
       };
-      run({ win: w, evaluate: (js: string) => w.webContents.executeJavaScript(js), app }).then(
+      run({ win: w, evaluate: (js: string) => w.webContents.executeJavaScript(js), app, openSettings, appearance }).then(
         () => exit(0),
         (err: unknown) => {
           console.error('E2E FAILED:', err);
@@ -203,8 +235,8 @@ app.whenReady().then(async () => {
   }
 });
 
-/** Asks a server for /info with the given token. */
-async function testServer(url: string, token: string): Promise<{ ok: true; name: string } | { ok: false; error: string }> {
+/** Asks a server for /info with the given token: its name, and "name · os/arch · claude version" as Settings shows it. */
+async function testServer(url: string, token: string): Promise<{ ok: true; name: string; detail: string } | { ok: false; error: string }> {
   let u: URL;
   try {
     u = new URL(url.trim());
@@ -214,13 +246,20 @@ async function testServer(url: string, token: string): Promise<{ ok: true; name:
   }
   try {
     const res = await fetch(`${u.origin}${u.pathname.replace(/\/+$/, '')}/api/v1/info`, {
-      headers: { Authorization: `Bearer ${token.trim()}` },
-      signal: AbortSignal.timeout(10_000),
+      headers: { Authorization: `Bearer ${token.trim()}`, 'X-Binary-Agents': '1', 'Accept-Language': acceptLanguage(appearance.value.language) },
+      signal: AbortSignal.timeout(30_000),
     });
     if (res.status === 401) return { ok: false, error: 'Invalid token' };
-    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
-    const info = (await res.json()) as { name?: string };
-    return { ok: true, name: info.name ?? '' };
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        msg = ((await res.json()) as { error?: string }).error || msg;
+      } catch {}
+      return { ok: false, error: msg };
+    }
+    const info = (await res.json()) as { name?: string; os?: string; arch?: string; claudeVersion?: string };
+    const name = info.name ?? '';
+    return { ok: true, name, detail: `${name} · ${info.os ?? ''}/${info.arch ?? ''} · claude ${info.claudeVersion ?? ''}` };
   } catch (err) {
     return { ok: false, error: (err as Error).message };
   }

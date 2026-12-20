@@ -41,3 +41,20 @@ test('local server discovery like ServerStore.localServerConfig; first run adds 
   again.load(home);
   assert.deepEqual(again.servers.map((s) => s.name), ['This Mac', 'R']);
 });
+
+test('server list: update keeps the token when none is typed; move reorders; both persist', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'be-list2-'));
+  const list = new ServerList(join(dir, 'servers.json'));
+  list.load(mkdtempSync(join(tmpdir(), 'be-nohome-')));
+  const a = list.add({ name: 'A', url: 'http://a:1', token: 'ta' });
+  const b = list.add({ name: 'B', url: 'http://b:1', token: 'tb' });
+  list.update(a.id, { name: ' A2 ', url: 'http://a:2', token: '' });
+  assert.deepEqual({ ...list.servers[0] }, { ...a, name: 'A2', url: 'http://a:2', token: 'ta' });
+  list.update(a.id, { name: 'A2', url: 'http://a:2', token: 'new' });
+  assert.equal(list.token(a.id), 'new');
+  list.move(b.id, 0);
+  const again = new ServerList(join(dir, 'servers.json'));
+  again.load(dir);
+  assert.deepEqual(again.servers.map((s) => s.name), ['B', 'A2']);
+  assert.equal(statSync(join(dir, 'servers.json')).mode & 0o777, 0o600);
+});

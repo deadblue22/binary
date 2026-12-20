@@ -1,20 +1,42 @@
 // Preload (sandboxed, context-isolated). Exposes a few main-process calls
-// for the server list and forwards the network process's MessagePort to the
-// page. No tokens are ever readable from the page: they go in once when the
-// user adds a server and stay in the main and network processes.
+// (shared/bridge.ts) and forwards the network process's MessagePort to the
+// page. No tokens are ever readable from the page: they go in when the user
+// adds or edits a server and stay in the main and network processes.
 
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import type { Bridge } from '../shared/bridge.ts';
 
 ipcRenderer.on('net-port', (e) => {
   // MessagePorts cross from the isolated world to the page through postMessage.
   window.postMessage('binary:net-port', window.location.origin, e.ports);
 });
 
-contextBridge.exposeInMainWorld('binary', {
+function listen<A extends unknown[]>(channel: string, fn: (...a: A) => void): () => void {
+  const h = (_e: IpcRendererEvent, ...a: unknown[]) => fn(...(a as A));
+  ipcRenderer.on(channel, h);
+  return () => ipcRenderer.removeListener(channel, h);
+}
+
+const bridge: Bridge = {
   platform: process.platform,
-  addServer: (s: { name: string; url: string; token: string }) => ipcRenderer.invoke('servers:add', s),
-  testServer: (s: { url: string; token: string }) => ipcRenderer.invoke('servers:test', s),
-  removeServer: (id: string) => ipcRenderer.invoke('servers:remove', id),
-  readFile: (name: string) => ipcRenderer.invoke('files:read', name),
-  writeFile: (name: string, value: unknown) => ipcRenderer.invoke('files:write', name, value),
-});
+  addServer: (s) => ipcRenderer.invoke('servers:add', s),
+  updateServer: (id, s) => ipcRenderer.invoke('servers:update', id, s),
+  removeServer: (id) => ipcRenderer.invoke('servers:remove', id),
+  moveServer: (id, to) => ipcRenderer.invoke('servers:move', id, to),
+  testServer: (s) => ipcRenderer.invoke('servers:test', s),
+  localServer: () => ipcRenderer.invoke('servers:local'),
+  importLocalServer: () => ipcRenderer.invoke('servers:import-local'),
+  readFile: (name) => ipcRenderer.invoke('files:read', name),
+  writeFile: (name, value) => ipcRenderer.invoke('files:write', name, value),
+  patchFile: (name, patch) => ipcRenderer.invoke('files:patch', name, patch),
+  onFileChanged: (fn) => listen('files:changed', fn),
+  getAppearance: () => ipcRenderer.invoke('appearance:get'),
+  setAppearance: (patch) => ipcRenderer.invoke('appearance:set', patch),
+  onAppearance: (fn) => listen('appearance', fn),
+  showMenu: (items, at) => ipcRenderer.invoke('ui:menu', items, at),
+  messageBox: (spec) => ipcRenderer.invoke('ui:message-box', spec),
+  openSettings: (tab, addServer) => ipcRenderer.invoke('settings:open', tab, addServer),
+  onSettingsTab: (fn) => listen('settings:tab', fn),
+};
+
+contextBridge.exposeInMainWorld('binary', bridge);

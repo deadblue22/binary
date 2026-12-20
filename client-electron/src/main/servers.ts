@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { ServerConfig } from '../shared/protocol.ts';
+import { tr } from '../shared/i18n.ts';
 
 /** The local binaryd's address and token from <binaryHome>/server.json, if it has one. */
 export function localServer(binaryHome: string): ServerConfig | undefined {
@@ -26,7 +27,7 @@ export function localServer(binaryHome: string): ServerConfig | undefined {
   // A server listening on every interface is reached on loopback.
   if (listen.startsWith('0.0.0.0:') || listen.startsWith(':')) listen = '127.0.0.1:' + (listen.split(':').pop() || '7350');
   const scheme = cfg.tlsCert ? 'https' : 'http';
-  return { id: randomUUID(), name: 'This Mac', url: `${scheme}://${listen}`, token: cfg.token, local: true };
+  return { id: randomUUID(), name: tr('This Mac'), url: `${scheme}://${listen}`, token: cfg.token, local: true };
 }
 
 export class ServerList {
@@ -64,9 +65,33 @@ export class ServerList {
     return cfg;
   }
 
+  /** Changes a server's name, address or token (an empty or missing token keeps the saved one). */
+  update(id: string, s: { name: string; url: string; token?: string }): ServerConfig | undefined {
+    const i = this.servers.findIndex((x) => x.id === id);
+    if (i < 0) return undefined;
+    const old = this.servers[i];
+    const token = s.token?.trim() || old.token;
+    this.servers[i] = { ...old, name: s.name.trim(), url: s.url.trim(), token };
+    this.save();
+    return this.servers[i];
+  }
+
   remove(id: string): void {
     this.servers = this.servers.filter((s) => s.id !== id);
     this.save();
+  }
+
+  /** Moves a server to position `to` of the list (the display order). */
+  move(id: string, to: number): void {
+    const i = this.servers.findIndex((x) => x.id === id);
+    if (i < 0) return;
+    const [s] = this.servers.splice(i, 1);
+    this.servers.splice(Math.max(0, Math.min(this.servers.length, to)), 0, s);
+    this.save();
+  }
+
+  token(id: string): string | undefined {
+    return this.servers.find((x) => x.id === id)?.token;
   }
 
   save(): void {
