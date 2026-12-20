@@ -21,7 +21,7 @@ import { banner, holdOf, holdShortName, placeholder, provider, queuedPreview, se
 import { toWire, type PendingAttachment } from './attachments.ts';
 import { Attachments, setClipboardFiles } from './attach-state.ts';
 import { ComposerBuffer, draftKey, drafts, flushDrafts } from './drafts.ts';
-import { AttachmentStrip, MessageBox } from './input.tsx';
+import { AttachmentStrip, keepKeyboard, MessageBox } from './input.tsx';
 import { McpModel } from './slash-menu.tsx';
 import { ControlsBar, type ControlsModel } from './controls.tsx';
 import { StepHudView } from './effort.tsx';
@@ -182,7 +182,7 @@ export function Composer({ ctl, attachments }: { ctl: SessionController; attachm
   };
 
   return (
-    <div class="composer">
+    <div class="composer" onMouseDown={keepKeyboard(field)}>
       {b && (
         <div class={cx('composer-banner', b.kind)}>
           <Icon name={b.kind === 'hold' ? b.icon : b.kind === 'external' ? 'exclamationmark.triangle' : 'xmark.octagon'} />

@@ -28,6 +28,18 @@ import { MAX_PER_MESSAGE } from './attachments.ts';
 /** Focus is taken this long after the box appears (sessions only passed through don't pay for it). */
 export const FOCUS_DELAY = 250;
 
+/**
+ * A mousedown handler that leaves the keyboard in `field` when a button
+ * around it is clicked (send, stop, attach, the controls below), as the
+ * Swift composer's keepsKeyboard does: a clicked button would take focus,
+ * and send's goes nowhere once the button is disabled.
+ */
+export function keepKeyboard(field: { current: HTMLTextAreaElement | null }) {
+  return (e: MouseEvent) => {
+    if (field.current && document.activeElement === field.current && (e.target as Element).closest?.('button')) e.preventDefault();
+  };
+}
+
 export interface SlashSource {
   /** Changes when the session or folder changes (the list is read again). */
   key: string;
@@ -175,7 +187,7 @@ export function MessageBox(p: MessageBoxProps) {
   };
 
   return (
-    <div class="composer-box-wrap">
+    <div class="composer-box-wrap" onMouseDown={keepKeyboard(field)}>
       <PopupAnchor open={open} shown={shown} slash={slash} pick={pick} mcp={p.mcp} />
       <div class={cx('composer-box continuous', focused.value && 'focused')} onClick={(e) => {
         if ((e.target as HTMLElement).closest('button, textarea')) return;
