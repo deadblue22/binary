@@ -75,7 +75,7 @@ Add `BINARY_ELECTRON_BACKGROUND=1` to open the window without taking focus.
 ```bash
 npm run typecheck && npm test          # unit tests (node:test, TypeScript run directly)
 npm run check:wire                     # wire types against the server's
-npm run e2e                            # sandbox binaryd + the app, driven by test/e2e/drive.cjs
+npm run e2e                            # sandbox binaryd + the app (test/e2e/drive.cjs), then offline and back (cache.cjs)
 BINARY_HOME=$(mktemp -d) BINARY_ELECTRON_DIR=$(mktemp -d) BINARY_ELECTRON_BACKGROUND=1 \
   BINARY_ELECTRON_E2E=$PWD/test/e2e/sidebar-perf.cjs node_modules/.bin/electron .   # list under load
 node ../bench/run.mjs --stack electron-app                                         # transcript benchmark
@@ -104,6 +104,23 @@ node ../bench/run.mjs --stack electron-app                                      
   - Permission cards offer Allow, Always Allow and Deny.
   - Interrupt and Stop Process.
   - A send-only composer.
+- Cache, resume, offline (`src/net/cache.ts`, `src/net/transcript-state.ts`):
+  - The network process keeps the cache under `cache/<server>/` (0700 / 0600):
+    transcripts (30 per server in memory with 600 entries, 200 on disk,
+    written 2 s after the last change, on close and at quit), each server's
+    session list (shown while connecting), images; 200 MB, least recently
+    used first.
+  - Opening a session shows the saved copy at once (`refreshing`, with
+    "Updating…" or "Offline · saved copy"), then resumes with `after`
+    anchors, or `gen` and `since` on reconnects; older pages by `before` or
+    `beforeUuid`.
+  - Sent messages show at once ("Sending…", "Sent") until the server's copy
+    arrives (`state/outgoing.ts`, settled in the transcript worker).
+  - Images: `<img src={imageUrl(server, session, key)}>`
+    (`shared/protocol.ts`); the main process serves `app://app/image/…` from
+    the network process's cache, so the page needs no network access.
+  - For other views: `markSeen`, `isViewOnly` / `checkFolder`,
+    `setLanguage`, `cacheSize` / `clearCache` in `state/servers.ts`.
 - Light and dark mode follow the system, using the Swift "Binary" palette and
   type scale as CSS variables (`styles/theme.css`).
 - Strings are English through `tr()`, keyed by the same text as
