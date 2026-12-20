@@ -2,7 +2,8 @@
 
 html, body, #root { margin: 0; height: 100%; overflow: hidden; }
 body { font: var(--base)/1.45 var(--font); color: var(--text); background: var(--background); -webkit-font-smoothing: antialiased; user-select: none; }
-.app { display: grid; grid-template-columns: var(--sidebar-w, 300px) 1px 1fr; grid-template-rows: minmax(0, 1fr); height: 100%; }
+/* The detail keeps 420 px (ContentView's minWidth); the sidebar gives way down to 240 when the window is narrower than both. */
+.app { display: grid; grid-template-columns: minmax(240px, var(--sidebar-w, 320px)) 1px minmax(420px, 1fr); grid-template-rows: minmax(0, 1fr); height: 100%; }
 .app > * { min-height: 0; }
 .drag { -webkit-app-region: drag; }
 .no-drag, .drag button, .drag input { -webkit-app-region: no-drag; }
