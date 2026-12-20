@@ -1,0 +1,92 @@
+// Plan usage (renderer/inspector/usage-model.ts, state/usage.ts): which
+// agents count and in what order, the footer's server choice and rows, the
+// popover's headers, the store fed by `/info` and the usage events, and the
+// window row's formatting.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as U from '../src/renderer/inspector/usage-model.ts';
+import { planReset, planWindow } from '../src/renderer/ui/format.ts';
+import type { PlanUsage } from '../src/shared/wire.ts';
+
+Object.assign(globalThis, { requestAnimationFrame: (f: () => void) => setTimeout(f, 0) });
+const { onUsageMessage, usageByServer } = await import('../src/renderer/state/usage.ts');
+
+const NOW = Date.parse('2026-12-21T12:00:00Z');
+const plan = (o: Partial<PlanUsage> = {}): PlanUsage => ({
+  available: true, at: '2026-12-21T11:58:00Z', plan: 'max',
+  windows: [{ kind: 'five_hour', percent: 12 }, { kind: 'seven_day', percent: 85.4, resetsAt: '2026-12-24T09:00:00Z' }], ...o,
+});
+
+test('only usage that is available and has windows counts; Claude, then Codex, then Antigravity', () => {
+  assert.deepEqual(U.usages(undefined), []);
+  const u = { usage: plan(), agentUsage: { agy: plan({ plan: undefined }), codex: plan({ available: false }) } };
+  assert.deepEqual(U.usages(u).map((x) => x.agent), ['claude', 'agy']);
+  const all = { usage: plan(), agentUsage: { agy: plan(), codex: plan() } };
+  assert.deepEqual(U.usages(all).map((x) => x.agent), ['claude', 'codex', 'agy']);
+  assert.deepEqual(U.usages({ usage: plan({ windows: [] }), agentUsage: {} }), []);
+});
+
+test('footer server: the pinned one, else the selected session\'s, else the first with usage', () => {
+  assert.equal(U.footerServer(['a', 'b'], 'b', 'a'), 'b');
+  assert.equal(U.footerServer(['a', 'b'], '', 'b'), 'b');
+  assert.equal(U.footerServer(['a', 'b'], 'gone', 'c'), 'a', 'a pinned server without usage, a selection elsewhere');
+  assert.equal(U.footerServer([], '', 'a'), undefined);
+});
+
+test('footer rows: the week per agent; the 5-hour window only with one agent', () => {
+  const one = U.usages({ usage: plan(), agentUsage: {} });
+  assert.deepEqual(U.footerRows(one).map((r) => `${r.agent} ${r.label} ${r.window.percent}`), ['claude Week 85.4', 'claude 5 hours 12']);
+  const two = U.usages({ usage: plan(), agentUsage: { codex: plan() } });
+  assert.deepEqual(U.footerRows(two).map((r) => `${r.agent} ${r.label}`), ['claude Week', 'codex Week']);
+  const noWeek = U.usages({ usage: plan({ windows: [{ kind: 'five_hour', percent: 3 }] }), agentUsage: {} });
+  assert.deepEqual(U.footerRows(noWeek).map((r) => r.label), ['5 hours']);
+});
+
+test('popover: agent headers with several agents or one that is not Claude; plan names; "as of"', () => {
+  const one = U.usages({ usage: plan(), agentUsage: {} });
+  assert.equal(U.showsAgentHeader(one, 'claude'), false);
+  assert.equal(U.showsAgentHeader(U.usages({ agentUsage: { codex: plan() } }), 'codex'), true);
+  assert.equal(U.showsAgentHeader(U.usages({ usage: plan(), agentUsage: { codex: plan() } }), 'claude'), true);
+  assert.equal(U.planName('max'), 'Max');
+  assert.equal(U.planName('team plan'), 'Team Plan');
+  assert.equal(U.usageAt({ usage: plan({ at: 'x' }), agentUsage: {} }), 'x');
+  assert.equal(U.usageAt({ agentUsage: { codex: plan({ at: 'y' }) } }), 'y');
+  assert.equal(U.noUsageText(), 'No plan usage (API key, or not read yet)');
+});
+
+test('window row: percent rounded, warning from 80%, the bar never empty', () => {
+  assert.equal(U.percentText(59.6), '60%');
+  assert.equal(U.usageWarns(79.9), false);
+  assert.equal(U.usageWarns(80), true);
+  assert.equal(U.barFraction(-3), 0);
+  assert.equal(U.barFraction(130), 1);
+  assert.equal(U.barFraction(37), 0.37);
+});
+
+test('plan window formatting: "resets" with a time within a day, a date beyond; the countdown until then', () => {
+  const soon = new Date(NOW + (3 * 60 + 12) * 60_000).toISOString();
+  assert.match(planReset({ percent: 1, resetsAt: soon }, NOW)!, /^resets \d{1,2}:\d{2}\s(AM|PM) · in 3 h 12 min$/);
+  assert.match(planReset({ percent: 1, resetsAt: new Date(NOW + 2 * 86_400_000).toISOString() }, NOW)!, /^resets \d{1,2}\/\d{1,2}, \d{1,2}:\d{2}\s(AM|PM) · in 2 d 0 h$/);
+  assert.equal(planReset({ percent: 1 }, NOW), undefined);
+  assert.match(planReset({ percent: 1, resetsAt: new Date(NOW - 60_000).toISOString() }, NOW)!, /^resets [^·]+$/, 'no countdown once passed');
+  assert.match(planWindow({ percent: 85.4, resetsAt: new Date(NOW + 2 * 86_400_000).toISOString() }, NOW), /^85% · resets \d{1,2}\/\d{1,2} · in 2 d 0 h$/);
+});
+
+test('the store: /info usage, then usage and agentUsage events; other values are ignored', () => {
+  const info = { name: 'S', hostname: 'h', os: 'darwin', arch: 'arm64', version: '1', claudeVersion: '1', home: '/h', models: [], effortLevels: [], permissionModes: [], defaultPermissionMode: 'default' };
+  onUsageMessage({ t: 'status', server: 's1', status: { kind: 'online' }, info: { ...info, usage: plan({ plan: 'pro' }), agentUsage: { codex: plan() } } });
+  assert.equal(usageByServer.value.get('s1')?.usage?.plan, 'pro');
+  assert.ok(usageByServer.value.get('s1')?.agentUsage.codex);
+  onUsageMessage({ t: 'global', server: 's1', ev: { type: 'usage', usage: plan({ plan: 'max' }) } });
+  assert.equal(usageByServer.value.get('s1')?.usage?.plan, 'max');
+  onUsageMessage({ t: 'global', server: 's1', ev: { type: 'agentUsage', agent: 'agy', usage: plan() } });
+  assert.deepEqual(Object.keys(usageByServer.value.get('s1')!.agentUsage).sort(), ['agy', 'codex']);
+  const before = usageByServer.value;
+  onUsageMessage({ t: 'global', server: 's1', ev: { type: 'usage', usage: null } });
+  onUsageMessage({ t: 'status', server: 's1', status: { kind: 'online' }, info });
+  assert.equal(usageByServer.value, before, 'nothing to change');
+  // A server removed from the list takes its usage with it.
+  onUsageMessage({ t: 'servers', servers: [] });
+  assert.equal(usageByServer.value.size, 0);
+});
