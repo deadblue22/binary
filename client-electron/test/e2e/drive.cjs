@@ -87,11 +87,15 @@ exports.run = async ({ win, evaluate, openSettings }) => {
   wc.sendInputEvent({ type: 'keyDown', keyCode: 'F', modifiers: ['meta'] });
   wc.sendInputEvent({ type: 'keyUp', keyCode: 'F', modifiers: ['meta'] });
   await until('find bar', `return B.pane().find.isOpen && document.activeElement === document.querySelector('.find-bar input')`);
+  // Frames 40 ms late, as on a busy machine: the last page's rows are still queued for the next frame
+  // when find reports the match, and the jump must wait for them (it used to give up, leaving the match unseen).
+  await js(`window.__raf = window.requestAnimationFrame.bind(window); window.requestAnimationFrame = (f) => window.__raf((t) => setTimeout(() => f(t), 40)); return 1`);
   await js(`B.pane().find.setQuery(${JSON.stringify(oldest)}); return 1`);
   await until('every older page loaded', `const f = B.pane().find; return !B.transcript().hasMore && !f.finding && f.matches.length > 0`, 60000);
   const fnd = await js(`const f = B.pane().find; return { n: f.matches.length, sel: f.selected, first: f.matches[0], count: document.querySelector('.find-bar .count').textContent, note: !!document.querySelector('.find-bar .note') }`);
   if (fnd.sel !== fnd.first || fnd.count !== `1 / ${fnd.n}` || fnd.note) throw new Error('find state ' + JSON.stringify(fnd));
   await until('selected match revealed and marked', `const r = B.transcript().rowById(B.pane().find.selected); if (!r || !r.el) return false; const b = r.el.getBoundingClientRect(), v = B.transcript().scroller.getBoundingClientRect(); return r.el.classList.contains('marked') && b.bottom > v.top && b.top < v.bottom && !!r.el.querySelector('mark.hl.sel')`, 10000);
+  await js(`window.requestAnimationFrame = window.__raf; return 1`);
   if (fnd.n > 1) {
     wc.sendInputEvent({ type: 'keyDown', keyCode: 'G', modifiers: ['meta'] });
     wc.sendInputEvent({ type: 'keyUp', keyCode: 'G', modifiers: ['meta'] });

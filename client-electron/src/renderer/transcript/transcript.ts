@@ -832,6 +832,11 @@ export class Transcript {
    * older pages (up to 40, polling every 100 ms) until it is there; then
    * centers it, centers it again 150 ms later, and flashes it. Gives up
    * silently. `open` opens the row (a search match).
+   *
+   * Rows from the worker are applied in the next frame (`apply` queues them),
+   * so a row that find already reports can still be missing here: with rows
+   * queued, the jump waits for them rather than giving up (it did when that
+   * was the last page, and the match was then never shown).
    */
   async jump(uuid: string, opts: { open?: boolean; flash?: boolean; isCurrent?: () => boolean } = {}): Promise<boolean> {
     const alive = opts.isCurrent ?? (() => true);
@@ -850,7 +855,8 @@ export class Transcript {
         return true;
       }
       const p = this.pager;
-      if (p?.loadingOlder) await sleep(100);
+      if (this.queued.length) await this.settled();
+      else if (p?.loadingOlder) await sleep(100);
       else if (p?.hasMore && pages < 40) {
         pages++;
         await p.loadOlder();
