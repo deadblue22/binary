@@ -19,6 +19,10 @@
 //
 // The inspector run (inspector.cjs) drives the inspector column, subagents,
 // task output and plan usage against the same sandbox.
+//
+// E2E_APP=<path to Binary Electron.app> runs the same drivers against the
+// packaged app (scripts/package-mac.mjs) instead of `electron .`:
+//   OUT=$PWD/out node scripts/package-mac.mjs && E2E_APP="$PWD/out/Binary Electron.app" E2E_PORT=7430 node test/e2e/run.mjs
 
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -29,6 +33,10 @@ import { appendTranscript, startSandbox } from './sandbox.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const APP = resolve(HERE, '../..');
 const port = Number(process.env.E2E_PORT ?? 7398);
+// The app to start: the packaged one, or this folder with the electron in node_modules.
+const PACKAGED = process.env.E2E_APP ? resolve(process.env.E2E_APP) : '';
+const appCommand = PACKAGED ? [join(PACKAGED, 'Contents/MacOS/Binary Electron'), []] : [join(APP, 'node_modules/.bin/electron'), [APP]];
+if (PACKAGED && !existsSync(appCommand[0])) throw new Error(`no packaged app at ${PACKAGED}`);
 const sb = await startSandbox({ port, sessions: Number(process.env.E2E_SESSIONS ?? 1500), log: process.env.E2E_VERBOSE ? (s) => console.log('[binaryd]', s) : () => {} });
 console.log(`sandbox binaryd pid ${sb.pid} on ${sb.url}`);
 const clientDir = join(sb.root, 'client');
@@ -38,7 +46,7 @@ mkdirSync(signals, { recursive: true });
 
 function runApp(driver, onSignal, extra = {}) {
   return new Promise((res) => {
-    const child = spawn(join(APP, 'node_modules/.bin/electron'), [APP], {
+    const child = spawn(appCommand[0], appCommand[1], {
       env: {
         ...process.env,
         BINARY_HOME: sb.home,
@@ -52,6 +60,7 @@ function runApp(driver, onSignal, extra = {}) {
         E2E_CLIENT_DIR: clientDir,
         E2E_SIGNALS: signals,
         E2E_SHOTS: process.env.E2E_SHOTS ?? '',
+        E2E_PACKAGED: PACKAGED ? '1' : '',
         ...extra,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -113,7 +122,7 @@ try {
     code = await runApp('shell.cjs', () => {
       if (second || !existsSync(join(signals, 'second'))) return;
       second = true;
-      const child = spawn(join(APP, 'node_modules/.bin/electron'), [APP], {
+      const child = spawn(appCommand[0], appCommand[1], {
         env: { ...process.env, BINARY_HOME: sb.home, BINARY_ELECTRON_DIR: clientDir, BINARY_ELECTRON_BACKGROUND: '1' },
         stdio: 'ignore',
       });
