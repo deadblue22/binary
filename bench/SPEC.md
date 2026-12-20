@@ -102,7 +102,15 @@ results of the two are not compared with each other.
 Per measured segment. A "frame" is one display refresh callback on the UI
 thread (`CADisplayLink`, `requestAnimationFrame`). `period` is 1000 / refresh rate.
 The callback must fire on every refresh for the whole run, also while nothing
-changes; an engine that skips callbacks when idle has to be kept awake.
+changes; an engine that skips callbacks when idle has to be kept awake. It must
+follow the display the window is on: an app that is not active can be handed
+the main display's clock instead, which reads as dropped frames on any other
+display.
+
+These frames are what the UI thread delivered, not what reached the glass:
+work in other threads and processes (rasterizing, compositing, the window
+server) is not seen, and neither is its CPU time. Compare stacks with that in
+mind.
 
 | Field | Definition |
 |---|---|
