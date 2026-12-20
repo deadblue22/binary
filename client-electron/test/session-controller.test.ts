@@ -131,6 +131,20 @@ test('permissions, partial, notice, session', async () => {
   c.close();
 });
 
+test('answering a permission another client already answered (409): the card goes, no notice; other failures keep it and say why', async () => {
+  const { c, ev } = await open();
+  ev({ type: 'snapshot', gen: 'g', hasMore: false, session: summary(), partial: null, permissions: [perm('a'), perm('b')], entriesJson: '[]', count: 0 });
+  answer = (m) => (m === 'respond' ? { ok: false, error: 'The permission request no longer exists', status: 409 } : { ok: true, value: null });
+  assert.equal(await c.respond(perm('a'), { behavior: 'allow' }), true);
+  assert.deepEqual(c.permissions.value.map((p) => p.id), ['b']);
+  assert.equal(c.notice.value, null);
+  answer = (m) => (m === 'respond' ? { ok: false, error: 'Connection refused' } : { ok: true, value: null });
+  assert.equal(await c.respond(perm('b'), { behavior: 'allow' }), false);
+  assert.deepEqual(c.permissions.value.map((p) => p.id), ['b']);
+  assert.equal(c.notice.value, 'Connection refused');
+  c.close();
+});
+
 test("a server error before the first load of another agent's session; 404", async () => {
   const { c, ev } = await open({ agent: 'codex' });
   ev({ type: 'link', connected: false, error: 'HTTP 502', apiError: true });

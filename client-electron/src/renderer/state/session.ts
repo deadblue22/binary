@@ -415,16 +415,24 @@ export class SessionController {
     await this.act(() => net.call.stop(this.server, this.id));
   }
 
-  /** Answers a permission request; the card goes on success, the notice says why not. Returns whether it went through. */
+  /**
+   * Answers a permission request; the card goes on success, the notice says
+   * why not. A 409 means the request is already settled (another client,
+   * say the native app, answered it first, or the turn ended): the card goes
+   * without an error, as `permission_resolved` would take it away. Returns
+   * whether the card is gone.
+   */
   async respond(req: PermissionRequest, d: Decision): Promise<boolean> {
     try {
       await net.call.respond(this.server, this.id, req.id, d);
-      this.permissions.value = this.permissions.value.filter((p) => p.id !== req.id);
-      return true;
     } catch (err) {
-      this.notice.value = (err as Error).message;
-      return false;
+      if (!(err instanceof NetError && err.status === 409)) {
+        this.notice.value = (err as Error).message;
+        return false;
+      }
     }
+    this.permissions.value = this.permissions.value.filter((p) => p.id !== req.id);
+    return true;
   }
 
   /** Takes a queued message back. False when it was already sent (404) or the call failed. */
