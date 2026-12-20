@@ -1,11 +1,10 @@
 // The Settings → Servers cache row's view of the local cache
-// (LocalCache.size / clear). The cache package implements it (the cache
-// lives next to the network process) and installs it with
-// provideLocalCache() in the renderer entry, for every window:
+// (LocalCache.size / clear). The cache lives in the network process; the
+// renderer entry installs it for every window:
 //
-//   provideLocalCache({ size: () => net.call.cacheSize(), clear: () => net.call.cacheClear() });
+//   provideLocalCache({ size: cacheSize, clear: clearCache });   // state/servers.ts
 //
-// Until then the row shows "Local cache" with no size and Clear Cache is disabled.
+// Without one the row shows "Local cache" with no size and Clear Cache is disabled.
 
 import { signal } from '@preact/signals';
 

@@ -6,7 +6,8 @@
 
 import { render } from 'preact';
 import { App } from './app/app.tsx';
-import { list, net, servers, startServers } from './state/servers.ts';
+import { cacheSize, clearCache, list, net, servers, startServers } from './state/servers.ts';
+import { provideLocalCache } from './settings/local-cache.ts';
 import { select, selection } from './state/navigation.ts';
 import { initAppearance, lang, registerTextSizeActions } from './state/appearance.ts';
 import { initServerVisibility } from './state/server-visibility.ts';
@@ -26,6 +27,8 @@ async function main() {
   const settings = new URLSearchParams(location.search).get('view') === 'settings';
   await Promise.all([initAppearance(), initServerVisibility()]);
   registerTextSizeActions();
+  // Settings → Servers: the cache row (the network process keeps the cache).
+  provideLocalCache({ size: cacheSize, clear: clearCache });
   startServers({ sessions: !settings });
   net.listen(window);
   render(<Root settings={settings} />, document.getElementById('root')!);

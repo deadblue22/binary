@@ -229,5 +229,5 @@ script's map and regenerate. Agent marks (`agentIcon('claude'|'codex'|'agy')`,
 ### Settings window mount points
 
 - `registerSettingsTab({ id, title: () => tr('Agents'), icon: 'cpu', order: 30, render })` (`settings/settings.tsx`); import the registering module from `settings/slots.ts`. Ids `agents` (30) and `shortcuts` (40) show a placeholder until registered.
-- Cache row: the cache package calls `provideLocalCache({ size, clear })` (`settings/local-cache.ts`) in every window (from `settings/slots.ts`).
+- Cache row: `provideLocalCache({ size, clear })` (`settings/local-cache.ts`), installed in `main.tsx` with `cacheSize` / `clearCache` from `state/servers.ts`.
 - Open Settings from a renderer with `bridge().openSettings('servers', addServer?)`, from the main process with `openSettings(tab)`.
