@@ -87,7 +87,7 @@ An implementation may not render less than this, or its numbers do not count.
 |---|---|---|
 | `wait` | `ms` | Idle. |
 | `scroll` | `direction` (`up` toward older rows, `down`), `velocity` (pt/s), `durationMs` | The scroll offset follows the clock: at time `t` into the step it is `start ± velocity × t`, clamped to the content. A late frame therefore moves further; the step always takes `durationMs`. Content that grows above the view (history, measured heights) shifts `start` by the same amount, so the motion continues from where the rows are. |
-| `toggle` | `count`, `intervalMs`, `close` (bool) | Click, one every `intervalMs`, the first `count` collapsed tool rows that are fully in view, from the bottom one up (rows above a clicked row do not move, so the others stay in view), with real pointer events at the row. With `close`, then click the header of each opened row in the reverse order, top one first (closing a card brings the ones below it back into view). A target that is out of view when its turn comes is scrolled into view first and counted in `extra.toggleScrolledIntoView`. |
+| `toggle` | `count`, `intervalMs`, `close` (bool) | Click, one every `intervalMs`, the first `count` collapsed tool rows that are fully in view, from the bottom one up (rows above a clicked row do not move, so the others stay in view), with real pointer events at the row. With `close`, then click the header of each opened row in the reverse order, top one first (closing a card brings the ones below it back into view). A target that is out of view when its turn comes is scrolled into view first and counted in `extra.toggleScrolledIntoView`. The step lasts one `intervalMs` per click. |
 | `resize` | `dw` (pt), `settleMs` | Change the viewport width by `dw`, then idle for `settleMs`. |
 | `stream` | `chars`, `charsPerSecond`, `chunkMs` | Append the next `chars` characters of the fixture's `stream` text to a streaming assistant row at the end, a chunk every `chunkMs`. The row keeps its place in `stream` between steps. |
 | `toBottom` | | Jump to the end and follow new content again. |
@@ -108,14 +108,14 @@ changes; an engine that skips callbacks when idle has to be kept awake.
 |---|---|
 | `durationMs`, `frames` | Wall time of the segment and the callbacks in it |
 | `frameIntervalMs` | `p50`, `p95`, `p99`, `max` of the time between callbacks |
-| `droppedFrames` | Sum over intervals of `round(interval / period) - 1` |
+| `droppedFrames` | Sum over intervals of `max(0, round(interval / period) - 1)` |
 | `hitchMsPerS` | Sum of `interval - period` over intervals longer than `1.5 × period`, divided by the segment's seconds |
 | `mainBusyMs` | CPU time of the UI thread during the segment |
 | `rowsEntered` | Rows that came into the viewport during the segment |
 | `overlapFrames`, `worstOverlapPt` | Frames in which a visible row's content was taller than the space it had (it covers its neighbors or is cut off), and the largest excess |
 | `blankFrames`, `worstBlankPt` | Frames in which a visible row had no content, or content shorter than its space by more than 2 pt, and the largest gap |
-| `jumpFrames`, `worstJumpPt` | Frames in which a row that stayed in view moved on screen by more than 2 pt beyond the change of the scroll offset in that frame (not counting the shift applied on purpose when content grew above the view). During `stream` while scrolled away from the end, and during `toggle` for rows above the clicked one, that means no movement |
-| `settledBad` | Rows still overlapping or blank 700 ms after the segment ended. Must be 0 |
+| `jumpFrames`, `worstJumpPt` | Frames in which a row that stayed in view moved on screen by more than 2 pt beyond the change of the scroll offset in that frame (not counting the shift applied on purpose when content grew above the view). During `stream` while scrolled away from the end, and during `toggle` for rows above the clicked one, that means no movement; during `stream` while following the end, rows move up by what the content grew. Not checked during `resize`, where every row reflows |
+| `settledBad` | Rows still overlapping or blank 700 ms after the segment ended, or just before the next step that is not a `wait` if that comes sooner. Checked by measuring the rows in view afresh. Must be 0 |
 | `clickToSettledMs` | `toggle` only: `p50` and `max` time from a click to the first frame after which the clicked row's height no longer changes |
 
 Per run: `openMs` (from starting to load the fixture to the first frame with the
