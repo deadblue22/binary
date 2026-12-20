@@ -1,7 +1,10 @@
-// A live connection to one binaryd: server info plus the global event stream
-// (session list, layout, models), reconnecting with backoff.
+// A live connection to one binaryd (the Swift client's ServerConnection.start):
+// GET /info, then a plan-usage poll every 300 s, then the global event stream
+// (session list, layout, models). A failure shows `offline(message)`; retries
+// wait 1, 2, 4, 8, then 15 s without showing `connecting` again, and the wait
+// starts over once /info answers.
 
-import { ApiClient, ApiError, Backoff } from './api.ts';
+import { ApiClient, ApiError, Backoff, sleep } from './api.ts';
 import type { ConnStatus, ServerConfig } from '../shared/protocol.ts';
 import type { GlobalEvent, ServerInfo } from '../shared/wire.ts';
 
@@ -10,13 +13,16 @@ export interface ConnectionHooks {
   event(ev: GlobalEvent): void;
 }
 
+export const USAGE_POLL_MS = 300_000;
+
 export class ServerConnection {
   readonly config: ServerConfig;
   readonly api: ApiClient | undefined;
   status: ConnStatus = { kind: 'connecting' };
   info: ServerInfo | undefined;
   private ctl: AbortController | undefined;
-  private wake: (() => void) | undefined;
+  private usageCtl: AbortController | undefined;
+  private refreshingUsage = false;
 
   private readonly hooks: ConnectionHooks;
 
@@ -39,16 +45,22 @@ export class ServerConnection {
   }
 
   stop(): void {
+    this.usageCtl?.abort();
+    this.usageCtl = undefined;
     this.ctl?.abort();
     this.ctl = undefined;
-    this.wake?.();
   }
 
-  /** Drops the current attempt and connects again now. */
+  /** Drops the current attempt and connects again now (the server header's Reconnect, a language switch). */
   reconnect(): void {
+    if (!this.api) return;
     this.stop();
     this.setStatus({ kind: 'connecting' });
     this.start();
+  }
+
+  setLanguage(lang: string): void {
+    this.api?.setLanguage(lang);
   }
 
   private setStatus(s: ConnStatus, info?: ServerInfo): void {
@@ -64,6 +76,7 @@ export class ServerConnection {
         if (signal.aborted) return;
         this.info = info;
         this.setStatus({ kind: 'online' }, info);
+        this.startUsagePoll(api);
         backoff.reset();
         await api.stream('/events', {}, signal, (m) => {
           let ev: GlobalEvent;
@@ -78,17 +91,38 @@ export class ServerConnection {
         });
       } catch (err) {
         if (signal.aborted) return;
-        this.setStatus({ kind: 'offline', message: err instanceof ApiError || err instanceof Error ? err.message : String(err) });
+        this.setStatus({ kind: 'offline', message: err instanceof Error ? err.message : String(err) });
       }
       if (signal.aborted) return;
-      await new Promise<void>((r) => {
-        const t = setTimeout(r, backoff.next());
-        this.wake = () => {
-          clearTimeout(t);
-          r();
-        };
-      });
-      this.wake = undefined;
+      await sleep(backoff.next(), signal);
+    }
+  }
+
+  private startUsagePoll(api: ApiClient): void {
+    this.usageCtl?.abort();
+    const ctl = new AbortController();
+    this.usageCtl = ctl;
+    void (async () => {
+      // Plan usage moves slowly; the server caches it for a few minutes too.
+      while (!ctl.signal.aborted) {
+        await this.refreshUsage(false, api);
+        await sleep(USAGE_POLL_MS, ctl.signal);
+      }
+    })();
+  }
+
+  /** GET /usage (`refresh=1&probe=1` when forced); the result goes out as `usage` / `agentUsage` events. */
+  async refreshUsage(force = false, api = this.api): Promise<void> {
+    if (!api || this.refreshingUsage) return;
+    if (force) this.refreshingUsage = true;
+    try {
+      const r = await api.get<{ usage?: unknown; agentUsage?: Record<string, unknown> }>('/usage', force ? { refresh: '1', probe: '1' } : {});
+      if (r.usage != null) this.hooks.event({ type: 'usage', usage: r.usage });
+      for (const [agent, usage] of Object.entries(r.agentUsage ?? {})) this.hooks.event({ type: 'agentUsage', agent, usage });
+    } catch (err) {
+      if (!(err instanceof ApiError)) throw err;
+    } finally {
+      if (force) this.refreshingUsage = false;
     }
   }
 }

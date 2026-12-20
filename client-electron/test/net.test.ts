@@ -54,7 +54,8 @@ test('API client: headers, JSON, errors with the server message, gzip', async ()
   assert.equal(h['accept-language'], 'en');
   await assert.rejects(api.post('/sessions/a%2Fb/messages', { text: 'hi' }), (e: ApiError) => e.status === 409 && e.message === 'Folder missing');
   assert.equal(s.seen[1].body, '{"text":"hi"}');
-  await assert.rejects(api.get('/other'), (e: ApiError) => e.status === 401 && e.message === 'Invalid token');
+  // REST errors carry the server's message (its own "Invalid token" for a 401), else the status text.
+  await assert.rejects(api.get('/other'), (e: ApiError) => e.status === 401 && e.message === 'nope');
   assert.throws(() => new ApiClient('ftp://x', 't'), /Invalid URL/);
   await s.close();
 });
