@@ -1,0 +1,41 @@
+// Compile-time check (npm run check:wire): the wire types in
+// src/shared/wire.ts against the server's own types. Needs the server's
+// dependencies installed (cd ../server && npm ci) for its imports to resolve.
+// Nothing here runs.
+
+import type { Summary as S, SubagentInfo as _Sub } from '../../server/src/manager.js';
+import type { Entry as E, Block as B } from '../../server/src/normalize.js';
+import type { PermissionRequest as P, PartialBlock as PB, Decision as D, BackgroundTask as BT } from '../../server/src/session.js';
+import type { Layout as L } from '../../server/src/store.js';
+import type { Text } from '../../server/src/i18n.js';
+import type * as W from '../src/shared/wire.ts';
+
+/** What JSON.stringify makes of a server value: Text rendered to a string. */
+type Rendered<T> = T extends Text
+  ? string
+  : T extends (infer U)[]
+    ? Rendered<U>[]
+    : T extends object
+      ? { [K in keyof T]: Rendered<T[K]> }
+      : T;
+
+/** The server's value fits the client's type, and both name the same fields. */
+type Fits<Server, Client> = [Rendered<Server>] extends [Client]
+  ? [Exclude<keyof Server, keyof Client>, Exclude<keyof Client, keyof Server>] extends [never, never]
+    ? true
+    : { missingOrExtra: [Exclude<keyof Server, keyof Client>, Exclude<keyof Client, keyof Server>] }
+  : { notAssignable: Rendered<Server> };
+
+const ok = <T extends true>(): T => true as T;
+
+ok<Fits<S, W.Summary>>();
+ok<Fits<E, W.Entry>>();
+ok<Fits<B, W.Block>>();
+ok<Fits<PB, W.PartialBlock>>();
+ok<Fits<BT, W.BackgroundTask>>();
+ok<Fits<L, W.Layout>>();
+// Requests the client sends must be what the server reads.
+ok<[W.Decision] extends [D] ? true : false>();
+ok<[D] extends [W.Decision] ? true : false>();
+// PermissionRequest.suggestions are the SDK's PermissionUpdate objects, kept opaque here.
+ok<Fits<Omit<P, 'suggestions'>, Omit<W.PermissionRequest, 'suggestions'>>>();

@@ -1,0 +1,234 @@
+// binaryd's JSON wire format, as clients receive it (docs/DESIGN.md 3.5).
+//
+// These mirror the server's own TypeScript types (server/src/manager.ts
+// Summary, normalize.ts Entry/Block, session.ts PermissionRequest/PartialBlock
+// /Decision, store.ts Layout) with the server's localizable `Msg` (string or
+// Text) already rendered to a string, which is what JSON carries. They are
+// written out here instead of imported so this package builds without the
+// server's dependencies; `npm run check:wire` (tsconfig.wire.json,
+// test/wire-compat.ts) type-checks them against the server's sources so the
+// two cannot drift apart unnoticed.
+
+export type AgentId = 'claude' | 'codex' | 'agy';
+
+export type SessionState = 'idle' | 'starting' | 'running' | 'waiting' | 'error' | 'external';
+
+export type Holder = 'desktop' | 'tmux' | 'terminal' | 'ide' | 'other';
+
+export interface BackgroundTask {
+  id: string;
+  /** shell, subagent, monitor, workflow… */
+  type: string;
+  description: string;
+  agentType?: string;
+  /** Housekeeping (watchers and the like), not activity. */
+  ambient?: boolean;
+  startedAt: string;
+  endsAt?: string;
+}
+
+export interface QueuedSummary {
+  id: string;
+  text: string;
+  images: number;
+  at: string;
+}
+
+export interface ContextUsage {
+  percent: number;
+  tokens: number;
+  max: number;
+  at: string;
+}
+
+export interface AgentModel {
+  value: string;
+  displayName: string;
+  description?: string;
+  supportedEffortLevels?: string[];
+  defaultEffort?: string;
+  isDefault?: boolean;
+}
+
+export interface AgentInfo {
+  id: AgentId;
+  status: 'ready' | 'checking' | 'disabled' | 'missing' | 'login' | 'error';
+  version?: string;
+  models: AgentModel[];
+  effortLevels: string[];
+  permissionModes: string[];
+  canFork: boolean;
+  upgrade?: unknown;
+}
+
+/** GET /sessions, `sessions` / `session` events. */
+export interface Summary {
+  agent?: AgentId;
+  agentSource?: string;
+  requiresHandoff?: boolean;
+  agentOptions?: Partial<AgentInfo>;
+  id: string;
+  title: string;
+  cwd: string;
+  project: string;
+  gitBranch?: string;
+  createdAt: string;
+  updatedAt: string;
+  /** A SessionState; kept as string because older servers send others. */
+  state: string;
+  live: boolean;
+  activity?: string;
+  lastSummary?: string;
+  preview?: string;
+  model?: string;
+  effort?: string;
+  appliedEffort?: string;
+  context?: ContextUsage;
+  tasks?: BackgroundTask[];
+  closesAt?: string;
+  permissionMode: string;
+  lastModel?: string;
+  pending: number;
+  costUsd?: number;
+  messages: number;
+  managed: boolean;
+  error?: string;
+  tag?: string;
+  parentId?: string;
+  subagentCount?: number;
+  worktree?: string;
+  sshHost?: string;
+  external?: { busy: boolean; background?: boolean; holder: Holder };
+  queued?: QueuedSummary[];
+  cwdExists?: boolean;
+  mainDir?: string;
+  seenAt?: string;
+}
+
+export type BlockType = 'text' | 'thinking' | 'tool_use' | 'tool_result' | 'image';
+
+export interface Block {
+  type: BlockType;
+  text?: string;
+  id?: string;
+  name?: string;
+  input?: unknown;
+  toolUseId?: string;
+  isError?: boolean;
+  truncated?: boolean;
+  /** For images: key for /sessions/{id}/images/{key}. */
+  image?: string;
+}
+
+export type EntryKind = 'user' | 'assistant' | 'system' | 'result';
+
+export interface Entry {
+  seq: number;
+  uuid: string;
+  kind: EntryKind;
+  time?: string;
+  model?: string;
+  messageId?: string;
+  blocks?: Block[];
+  subtype?: string;
+  event?: string;
+  outputTaskId?: string;
+  text?: string;
+  isError?: boolean;
+  costUsd?: number;
+  durationMs?: number;
+  numTurns?: number;
+}
+
+/** The block being streamed (`partial` events carry the whole block so far). */
+export interface PartialBlock {
+  messageId: string;
+  index: number;
+  type: 'text' | 'thinking' | 'tool_use';
+  name?: string;
+  text?: string;
+  size: number;
+}
+
+export interface PermissionRequest {
+  id: string;
+  toolName: string;
+  displayName?: string;
+  title?: string;
+  description?: string;
+  input: unknown;
+  suggestions?: unknown[];
+  blockedPath?: string;
+  decisionReason?: string;
+  toolUseId?: string;
+  createdAt: string;
+}
+
+export interface Decision {
+  behavior: 'allow' | 'deny';
+  message?: string;
+  updatedInput?: Record<string, unknown>;
+  remember?: boolean;
+  interrupt?: boolean;
+}
+
+export interface Layout {
+  pinned: string[];
+  archived: string[];
+  groupOrder: string[];
+  projects: Record<string, unknown>[];
+  at: { pinned: number; archived: number; groupOrder: number; projects: number };
+}
+
+/** GET /info (fields this client reads; the server sends more). */
+export interface ServerInfo {
+  agents?: AgentInfo[];
+  name: string;
+  hostname: string;
+  os: string;
+  arch: string;
+  version: string;
+  claudeVersion: string;
+  home: string;
+  models: AgentModel[];
+  effortLevels: string[];
+  permissionModes: string[];
+  defaultPermissionMode: string;
+}
+
+export interface EntriesPage {
+  entries: Entry[];
+  hasMore: boolean;
+  gen: string;
+}
+
+/** POST /sessions/{id}/messages: 202, with `queued` when the server holds it. */
+export interface SendResult {
+  ok: boolean;
+  queued?: string;
+}
+
+// ---- events -----------------------------------------------------------------
+
+/** GET /events */
+export type GlobalEvent =
+  | { type: 'sessions'; sessions: Summary[] }
+  | { type: 'session'; session: Summary }
+  | { type: 'removed'; id: string }
+  | { type: 'layout'; layout: Layout }
+  | { type: 'models'; models: AgentModel[] }
+  | { type: 'agents'; agents: AgentInfo[] }
+  | { type: 'usage'; usage: unknown }
+  | { type: 'agentUsage'; agent: string; usage: unknown };
+
+/** GET /sessions/{id}/events */
+export type SessionEvent =
+  | { type: 'snapshot'; gen: string; entries: Entry[]; hasMore: boolean; session: Summary; partial: PartialBlock | null; permissions: PermissionRequest[] }
+  | { type: 'delta'; gen: string; anchor: string; anchorSeq: number; entries: Entry[]; session: Summary; partial: PartialBlock | null; permissions: PermissionRequest[] }
+  | { type: 'entries'; gen: string; entries: Entry[] }
+  | { type: 'partial'; partial: PartialBlock | null }
+  | { type: 'session'; session: Summary }
+  | { type: 'permission'; permission: PermissionRequest }
+  | { type: 'permissions'; permissions: PermissionRequest[] }
+  | { type: 'permission_resolved'; id: string }
+  | { type: 'notice'; level: string; text: string };

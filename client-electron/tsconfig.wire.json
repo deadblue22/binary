@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "noUnusedLocals": false, "erasableSyntaxOnly": false, "verbatimModuleSyntax": false, "noUnusedParameters": false },
+  "include": ["test/wire-compat.ts", "src/shared/wire.ts"],
+  "exclude": []
+}

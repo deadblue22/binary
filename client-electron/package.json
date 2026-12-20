@@ -1,0 +1,28 @@
+{
+  "name": "binary-electron",
+  "productName": "Binary Electron",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Electron client for binaryd (port of the native macOS client)",
+  "license": "MIT",
+  "type": "module",
+  "main": "dist/main/main.cjs",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "electron .",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "check:wire": "tsc -p tsconfig.wire.json --noEmit",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "e2e": "node build.mjs && node test/e2e/run.mjs"
+  },
+  "devDependencies": {
+    "@preact/signals": "2.12.0",
+    "@types/markdown-it": "14.2.0",
+    "@types/node": "22.20.8",
+    "electron": "45.8.2",
+    "esbuild": "0.28.2",
+    "markdown-it": "15.1.1",
+    "preact": "11.3.0",
+    "typescript": "7.0.2"
+  }
+}
