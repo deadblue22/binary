@@ -656,7 +656,8 @@ struct TableTranscript: NSViewRepresentable {
             if let item = shown.row.item { shownOpen[item.id] = isOpen(item) }
             if let line = nativeLine(shown) {
                 let cell = (tableView.makeView(withIdentifier: NativeLineCell.reuse, owner: nil) as? NativeLineCell) ?? NativeLineCell()
-                cell.configure(line, shown: shown, theme: environment.theme, inner: inner, marks: marks) { [weak self] in
+                cell.configure(line, height: lineHeight(mono: lineKind(shown) ?? false), shown: shown, theme: environment.theme,
+                               inner: inner, marks: marks) { [weak self] in
                     guard let self, let id = shown.row.item?.id else { return }
                     self.expansion.open[id] = true
                 }
@@ -1141,13 +1142,18 @@ final class NativeLineCell: TranscriptCell {
         spinner.controlSize = .mini
         spinner.isDisplayedWhenStopped = false
         [icon, label, status, spinner, chevron].forEach(addSubview)
+        // Follows the visible part of the line by itself: not added again each
+        // time the table moves the line.
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                       owner: self, userInfo: nil))
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func configure(_ line: NativeLine, shown: TableTranscript.Coordinator.Shown, theme: Theme, inner: CGFloat,
+    /// `height` is the line's (NativeLine.height), which the coordinator keeps.
+    func configure(_ line: NativeLine, height: CGFloat, shown: TableTranscript.Coordinator.Shown, theme: Theme, inner: CGFloat,
                    marks: TableMarks, onOpen: @escaping () -> Void) {
         let id = shown.row.id
         rowID = id
@@ -1155,15 +1161,14 @@ final class NativeLineCell: TranscriptCell {
         self.top = shown.top
         self.inner = inner
         self.onOpen = onOpen
-        lineHeight = line.height(theme: theme) - 2 * NativeLine.inset
+        lineHeight = height - 2 * NativeLine.inset
         hoverColor = NSColor(theme.c.hover)
         hoverTextColor = NSColor(theme.c.textMuted)
         let size = theme.size(.caption)
 
         switch line {
         case .tool(let name, let input, let result, let busy, let cwd):
-            icon.image = Self.symbol(ToolInfo.icon(name), size: size - 1)
-            icon.contentTintColor = NSColor(ToolInfo.tint(name, theme)).withAlphaComponent(0.8)
+            symbols[0] = (NativeSymbols.image(ToolInfo.icon(name), size: size - 1), NSColor(ToolInfo.tint(name, theme)).withAlphaComponent(0.8))
             let text = NSMutableAttributedString(string: ToolInfo.title(name) + "  ", attributes: [
                 .font: theme.nsText(size, weight: .medium), .foregroundColor: NSColor(theme.c.textMuted),
             ])
@@ -1181,29 +1186,30 @@ final class NativeLineCell: TranscriptCell {
             spinner.stopAnimation(nil)
             if let result {
                 let error = result.isError == true
-                status.image = Self.symbol(error ? "xmark.circle.fill" : "checkmark.circle.fill", size: size - 1)
-                status.contentTintColor = error ? NSColor(theme.c.danger) : NSColor(theme.c.success).withAlphaComponent(0.85)
+                symbols[1] = (NativeSymbols.image(error ? "xmark.circle.fill" : "checkmark.circle.fill", size: size - 1),
+                              error ? NSColor(theme.c.danger) : NSColor(theme.c.success).withAlphaComponent(0.85))
             } else if busy {
                 status.isHidden = true
+                symbols[1] = (nil, .clear)
                 spinner.startAnimation(nil)
             } else {
-                status.image = Self.symbol("circle.dashed", size: size - 1)
-                status.contentTintColor = NSColor(theme.c.textFaint)
+                symbols[1] = (NativeSymbols.image("circle.dashed", size: size - 1), NSColor(theme.c.textFaint))
             }
             setAccessibilityLabel(ToolInfo.title(name) + " " + summary)
         case .thinking:
             restingToolText = nil
-            icon.image = Self.symbol("sparkle", size: size)
-            icon.contentTintColor = NSColor(theme.c.textFaint)
+            symbols[0] = (NativeSymbols.image("sparkle", size: size), NSColor(theme.c.textFaint))
             label.attributedStringValue = NSAttributedString(string: tr("Thinking"), attributes: [
                 .font: theme.nsText(size), .foregroundColor: NSColor(theme.c.textFaint),
             ])
             status.isHidden = true
+            symbols[1] = (nil, .clear)
             spinner.stopAnimation(nil)
             setAccessibilityLabel(tr("Thinking"))
         }
-        chevron.image = Self.symbol("chevron.right", size: max(9, theme.size(.small) - 1), weight: .semibold)
-        chevron.contentTintColor = isTool ? hoverTextColor : NSColor(theme.c.textFaint)
+        symbols[2] = (NativeSymbols.image("chevron.right", size: max(9, theme.size(.small) - 1), weight: .semibold),
+                      isTool ? hoverTextColor : NSColor(theme.c.textFaint))
+        applySymbols()
         markLayer.backgroundColor = marks.marked(id) ? NSColor(theme.c.focus).withAlphaComponent(0.14).cgColor : nil
         hover = false
         updateHover()
@@ -1217,15 +1223,23 @@ final class NativeLineCell: TranscriptCell {
         return p
     }()
 
-    private static var symbols: [String: NSImage] = [:]
+    /// Icon, status and chevron, with their colors.
+    private var symbols: [(image: NSImage?, color: NSColor)] = Array(repeating: (nil, .clear), count: 3)
 
-    private static func symbol(_ name: String, size: CGFloat, weight: NSFont.Weight = .regular) -> NSImage? {
-        let key = "\(name) \(size) \(weight.rawValue)"
-        if let image = symbols[key] { return image }
-        let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: size, weight: weight))
-        symbols[key] = image
-        return image
+    /// Symbols as bitmaps tinted once per color, appearance and scale: an
+    /// image view tinting a symbol rendered it again each time it was shown.
+    private func applySymbols() {
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            for (view, symbol) in zip([icon, status, chevron], symbols) {
+                view.image = symbol.image.map { NativeSymbols.tint($0, symbol.color, scale: scale) }
+            }
+        }
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        applySymbols()
     }
 
     private var isTool: Bool {
@@ -1275,11 +1289,10 @@ final class NativeLineCell: TranscriptCell {
 
     // MARK: Pointer
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-                                       owner: self, userInfo: nil))
+    // The parts are drawn, not controls: a click anywhere is the line's (an
+    // image view kept a click on the icon to itself).
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        frame.contains(point) ? self : nil
     }
 
     override func mouseEntered(with event: NSEvent) {
@@ -1303,6 +1316,7 @@ final class NativeLineCell: TranscriptCell {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        applySymbols()
         updateHover()
     }
 
