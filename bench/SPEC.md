@@ -15,6 +15,7 @@ Spec version: 1.
 | `stacks/<stack>.json` | How to build and run one implementation (written by that implementation) |
 | `run.mjs` | Runs scenarios for a stack several times and writes the medians to `results/` |
 | `compare.mjs` | Compares two result files and fails on regressions |
+| `glass/` | Watches the window from outside the app and adds what reached the screen to a run's result ("Glass") |
 
 Fixtures are synthetic. Never put real transcripts in this folder.
 
@@ -109,8 +110,9 @@ display.
 
 These frames are what the UI thread delivered, not what reached the glass:
 work in other threads and processes (rasterizing, compositing, the window
-server) is not seen, and neither is its CPU time. Compare stacks with that in
-mind.
+server) is not seen here. "Glass" below measures what was shown, the same way
+for every stack; `appCpuMs` and `windowServerCpuMs` count the CPU time beyond
+the UI thread.
 
 | Field | Definition |
 |---|---|
@@ -118,7 +120,10 @@ mind.
 | `frameIntervalMs` | `p50`, `p95`, `p99`, `max` of the time between callbacks |
 | `droppedFrames` | Sum over intervals of `max(0, round(interval / period) - 1)` |
 | `hitchMsPerS` | Sum of `interval - period` over intervals longer than `1.5 × period`, divided by the segment's seconds |
+| `span` | `start`, `end` of the segment in seconds of the host's monotonic clock (`mach_absolute_time`, the clock of CVDisplayLink, `CACurrentMediaTime` and Chromium's `TimeTicks`), for tools outside the app; `stoppedAt` when a `scroll` reached the end of the content and stopped |
 | `mainBusyMs` | CPU time of the UI thread during the segment |
+| `appCpuMs` | CPU time of all threads of all of the app's processes during the segment (an Electron app's browser, renderer, GPU and utility processes: `app.getAppMetrics()` `cumulativeCPUUsage`; a single-process app: `proc_pid_rusage`). A harness that leaves its own per-frame checks out of `mainBusyMs` leaves them out here too, so `appCpuMs - mainBusyMs` is the work off the UI thread |
+| `windowServerCpuMs` | CPU time of the WindowServer process during the segment. A native app's compositing lands there, but so does everything else on screen (other apps, the glass capture): context, not the app's cost alone. The WindowServer runs as another user, whose `proc_pid_rusage` is refused without privileges, so harnesses read it with `ps -o time= -p <pid>` (setuid root) at the segment's start and end, off the UI thread: 10 ms resolution, and the two readings land within a few ms of the boundaries |
 | `rowsEntered` | Rows that came into the viewport during the segment |
 | `overlapFrames`, `worstOverlapPt` | Frames in which a visible row's content was taller than the space it had (it covers its neighbors or is cut off), and the largest excess |
 | `blankFrames`, `worstBlankPt` | Frames in which a visible row had no content, or content shorter than its space by more than 2 pt, and the largest gap |
@@ -169,17 +174,169 @@ same refresh rate.
   "openMs": 180,
   "memoryMb": 410,
   "segments": [
-    {"label": "first visit", "durationMs": 12000, "frames": 1432,
+    {"label": "first visit", "span": {"start": 2351601.3148, "end": 2351613.3152}, "durationMs": 12000, "frames": 1432,
      "frameIntervalMs": {"p50": 8.3, "p95": 9.1, "p99": 16.7, "max": 41.6},
-     "droppedFrames": 12, "hitchMsPerS": 3.1, "mainBusyMs": 5210, "rowsEntered": 2100,
+     "droppedFrames": 12, "hitchMsPerS": 3.1, "mainBusyMs": 5210, "appCpuMs": 6420, "windowServerCpuMs": 4100,
+     "rowsEntered": 2100,
      "overlapFrames": 0, "worstOverlapPt": 0, "blankFrames": 0, "worstBlankPt": 0,
-     "jumpFrames": 0, "worstJumpPt": 0, "settledBad": 0}
+     "jumpFrames": 0, "worstJumpPt": 0, "settledBad": 0,
+     "glass": {"refreshes": 1440, "frames": 1391, "frameIntervalMs": {"p50": 8.3, "p95": 16.7, "p99": 16.7, "max": 33.3},
+               "coverage": 0.99, "uncapturedRefreshes": 9, "droppedFrames": 38, "paceErrorFrames": 4, "worstPaceErrorPt": 25,
+               "unmatchedFrames": 0, "blankFrames": 0, "worstBlankPt": 0}}
   ],
+  "glass": {"measured": true, "api": "…", "refreshHz": 120, "scale": 2, "toolCpuMsPerS": 95, "…": "…"},
   "extra": {}
 }
 ```
 
-Anything an implementation measures beyond this goes under `extra`.
+Anything an implementation measures beyond this goes under `extra`. The
+`glass` objects are added by the glass tool, not by the implementation.
+
+## Glass
+
+What reached the screen, refresh by refresh, measured from outside the app
+and the same way for every stack: `glass/` (Swift, ScreenCaptureKit, no other
+dependencies). `run.mjs` starts it next to each run when the process may
+record the screen (`CGPreflightScreenCaptureAccess()`; it never asks), and
+`--no-glass` skips it.
+
+### How it captures
+
+- **Handshake.** The runner sets `BENCH_GLASS=<dir>` for the run command and
+  starts `glass --dir <dir> --scenario <file> --result <out>`. Once the
+  transcript has opened, the harness writes `<dir>/window.json`: `pid`,
+  `windowId` (CGWindowID), `content` (the transcript's visible area in points
+  from the window's top left corner, title bar included), `scale`,
+  `refreshHz`. The tool starts capturing and writes `<dir>/ready`, or
+  `<dir>/failed` with the reason; the harness waits for one of the two, at
+  most 10 s, before its first step. Every harness must do this.
+- **Stream.** An `SCStream` of the window's display with a content filter that
+  includes only the benchmark's window (nothing else on screen is drawn into
+  it), cropped (`sourceRect`) to the rows' column: at most 820 pt wide,
+  centered, clear of an overlay scroll bar, the viewport's height, at the
+  display's scale; `minimumFrameInterval` half a refresh period, BGRA. A
+  display stream calls back on the display's refreshes with each frame's
+  `displayTime` (mach time of the refresh) and status: `complete` with the
+  composited picture, or `idle` when nothing changed. Under load it skips
+  some refreshes; the ones it skips are refreshes without a new picture (see
+  below). (A desktop-independent window filter was tried and dropped: its
+  frames come on the capture's own clock, 4–17 ms apart, so pictures that
+  were on screen are skipped or repeated.)
+- **Reduced as it arrives.** Each picture is reduced to a 64-bit hash per pixel
+  row and a flag per pixel row that is exactly the background color (the most
+  common pixel of the first picture, the opened transcript at rest), and then
+  dropped. Only the pixel rows inside the frame's dirty rectangles are read;
+  the others keep the previous picture's values. A picture is new when its
+  hash differs from the previous one's. The vertical movement between two new
+  pictures is the most common offset between rows whose hashes occur once in
+  both (at least 12 rows agreeing).
+- **Segments** are taken from the result: a segment's pictures are those with
+  a display time in its `span` (plus four refreshes at the end, for what the
+  last callbacks asked for); `op`, `velocity` and `direction` come from the
+  scenario.
+
+### Fields
+
+Added to each segment with a `span` as `glass`:
+
+| Field | Definition |
+|---|---|
+| `refreshes` | Refreshes of the display in the segment, `durationMs / period` |
+| `frames` | New pictures of the rows' column shown in the segment |
+| `frameIntervalMs` | `p50`, `p95`, `p99`, `max` of the time between new pictures |
+| `coverage` | Callbacks per refresh in the segment |
+| `uncapturedRefreshes` | Refreshes the capture skipped (no callback). They are counted as refreshes without a new picture |
+| `droppedFrames` | `scroll` only: refreshes without a new picture between the first and the last new picture of the motion, `Σ max(0, round(interval / period) - 1)` over the intervals between new pictures, although the scroll asks for a new position on every refresh |
+| `paceErrorFrames`, `worstPaceErrorPt` | `scroll` only: new pictures that moved by more than `max(2 pt, 0.3 × velocity × period)` away from `velocity × (time since the previous new picture)`, and the largest such error. The scroll follows the clock, so a picture that comes late but shows where the rows should be is not one; a picture that shows an old position (no movement, then a double step at the next refresh), or one that moved the wrong amount, is |
+| `unmatchedFrames` | `scroll` only: new pictures whose movement could not be measured (too few distinctive rows in common: blank, or a different picture) |
+| `blankFrames`, `worstBlankPt` | `scroll` only: new pictures with a band of rows of the column, at least 24 pt tall, that are all exactly the background color while a later picture (within 1 s) shows content at the same place in the transcript (followed by the measured movement), and the tallest such band |
+
+The result also gets a top-level `glass`: `measured` (false with a `reason`
+when there was no permission, the window was not found or the capture could
+not start), the capture's settings, `restLongestBlankPt` (the tallest band of
+background in the pictures before the first segment, for calibrating what a
+natural gap is), `toolCpuMsPerS` and `scanMs` (the tool's own cost).
+
+### How it relates to the UI-thread frames
+
+`frames`, `droppedFrames` and `frameIntervalMs` of a segment count callbacks
+the UI thread got; `glass.frames` and `glass.droppedFrames` count pictures that
+reached the screen. A UI thread that is on time every refresh can still show
+fewer pictures: the commit to the render server, rasterizing or compositing in
+another process can miss a refresh. A stack whose callbacks are late usually
+also drops on the glass. Glass numbers depend on everything else the window
+server composites, so take them from a quiet machine.
+
+### What it cannot see, and what it costs
+
+Measured on an M4 Pro (macOS 26.0.1) with a 100 Hz main display, the 120 Hz
+built-in panel and a 144 Hz display, with `glass-test` (below):
+
+- **Rates.** Callbacks arrive on every refresh at 100, 120 and 144 Hz while
+  nothing changes. Against a Metal layer that records when each drawable was
+  presented (Core Animation's presented handler), the new pictures the tool
+  counted matched the drawables presented within 1–4 per segment of 300–430
+  refreshes, and
+  its `droppedFrames` matched the refreshes without a new drawable (33/31,
+  37/37, 5/5, 4/4 at 100 Hz), skipped refreshes included; individual
+  pictures are placed one refresh away from the presented time in about 10%
+  of cases. That check could only go as high as the compositor actually
+  went: about 96, 110 and 103 new pictures per second at 100, 120 and 144 Hz
+  (the window server did not show more of this window on that machine). On
+  the 120 Hz built-in panel a scroll view moved by its main thread on a
+  CVDisplayLink showed a new picture only on every other refresh, the
+  callbacks in between `idle`, while its UI thread got every refresh: the
+  panel ran that window at 60 Hz, which only the glass numbers show.
+- **Skipped refreshes.** Under load the capture skips refreshes (no
+  callback): 0–10% for the test window, up to 15% while a heavy transcript
+  scrolls. In every Metal check the tool's count of new pictures stayed at or
+  above the drawables presented, so the skipped refreshes were ones without a
+  new picture, and they are counted so. That was checked with a light window;
+  `compare.mjs` notes segments where more than 5% were skipped.
+- **Pixels only.** It sees the rows' column, not the scroll bar or the rest of
+  the window. A picture that differs only outside the column is not new. A
+  blank band is found only while scrolling, only when a later picture shows
+  content at that place, and only at least 24 pt tall: a gap that the content
+  really has, a row that is drawn late but never blank, or a band at the end
+  of the motion are not counted. Content that changes while scrolling (a
+  height estimate replaced by a measurement) can make a place look blank and
+  then filled.
+- **Movement** is measured to the pixel from rows whose hash occurs once in a
+  picture; pictures with few such rows are `unmatched` and their movement is
+  taken from the velocity for the blank check.
+- **Cost.** The tool itself uses 70–130 ms of CPU per second at 100 Hz
+  (`toolCpuMsPerS`); capturing adds about 50 ms/s to the WindowServer and
+  20 ms/s to `replayd`, and no GPU time measurable in the WindowServer's
+  accumulated GPU time (the test window scrolling, with and without the tool,
+  three runs each).
+- **Watching changes the app's CPU numbers.** In interleaved runs with and
+  without the tool (Electron `fling`, 14 runs without, 17 with; Binary native
+  `stream` and `fling`, 3 pairs) `appCpuMs` and `mainBusyMs` were 15–25%
+  higher while the window was captured, in almost every pair. It is the
+  capture, not the tool's work: it stays with the scanning turned off, with a
+  60 pt strip instead of the column and with a shorter queue, and a process
+  burning as much CPU as the tool does not cause it. Frame intervals and the
+  UI thread's dropped frames did not change beyond the noise. So compare CPU
+  numbers only between results with the same setting (`compare.mjs` notes
+  when one side was watched and the other not), and take CPU numbers from
+  `--no-glass` runs when they matter.
+
+`glass-test --scenario glass/test-scenario.json --out <file>` is a window with
+known defects for checking the tool: `--drop <n>` skips the scroll update on
+every n-th refresh (the UI thread stays on time), `--freeze <ms>` blocks the
+main thread once a second, `--blank <pt>` covers a band with background for
+six refreshes once a second, `--metal` draws with Metal and records presented
+times, `--reference` scrolls with a Core Animation animation. `glass/validate.mjs`
+runs it with each defect and compares what the tool reports with where the
+defects were, against a control at times between the defects. On a busy
+machine (100 Hz, two runs): of the refreshes whose update was skipped, the
+tool saw nothing new on 69–87% within a refresh (control 0–21%); after each
+50 ms freeze its longest time without a new picture equalled the UI thread's
+longest interval (110–200 ms; control 10–30 ms); a 200 pt band shown for 6
+refreshes three times gave 12–18 blank pictures of at most 18 (clean runs:
+0–1); and the Metal check above. The defects in the UI thread's own numbers
+show only the freeze: the skipped updates and the blank band are invisible
+to them.
 
 ## Running a stack
 
@@ -199,9 +356,14 @@ need the app to be frontmost.
 
 ```
 node bench/fixtures/generate.mjs
-node bench/run.mjs --stack binary-macos [--scenario history-scroll] [--runs 3]
+node bench/run.mjs --stack binary-macos [--scenario history-scroll] [--runs 3] [--no-glass]
 node bench/compare.mjs bench/results/a.json bench/results/b.json
 ```
+
+`run.mjs` builds `glass/` with the stack and watches every run unless
+`--no-glass` is given or the process may not record the screen (it says so
+and goes on without). The tool needs the screen recording permission of the
+terminal that starts the runner; it never asks for it.
 
 Run one stack at a time on an otherwise idle machine; numbers taken while
 something else is rendering or compiling are for checking that a scenario works,
