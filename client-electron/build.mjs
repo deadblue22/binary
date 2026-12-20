@@ -4,31 +4,43 @@
 //   dist/renderer/{index.html,app.js,worker.js,image-worker.js,app.css,zh-Hans.json}
 //   dist/bench/{main.cjs,preload.cjs,app.js,index.html,bench.css}
 // `node build.mjs --watch` rebuilds on change.
+// `node build.mjs --production --out <dir>` builds what the packaged app
+// ships (scripts/package-mac.mjs): no benchmark, no source maps, the page
+// and its workers minified, into <dir>/dist.
 
 import { build, context } from 'esbuild';
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = dirname(fileURLToPath(import.meta.url));
 // Node runs the TypeScript directly (type stripping), so the theme has one source.
 const { themeCss } = await import('./src/renderer/theme/theme.ts');
-const out = join(root, 'dist');
+const arg = (name) => {
+  const i = process.argv.indexOf(name);
+  return i >= 0 ? process.argv[i + 1] : undefined;
+};
 const watch = process.argv.includes('--watch');
+const production = process.argv.includes('--production');
+const out = arg('--out') ? join(resolve(arg('--out')), 'dist') : join(root, 'dist');
+const sourcemap = production ? false : 'linked';
 
-const node = { absWorkingDir: root, bundle: true, platform: 'node', format: 'cjs', target: 'node22', external: ['electron'], sourcemap: 'linked', logLevel: 'warning' };
-const web = { absWorkingDir: root, bundle: true, platform: 'browser', target: 'chrome140', sourcemap: 'linked', logLevel: 'warning', minify: !watch, jsx: 'automatic', jsxImportSource: 'preact' };
+const node = { absWorkingDir: root, bundle: true, platform: 'node', format: 'cjs', target: 'node22', external: ['electron'], sourcemap, logLevel: 'warning' };
+const web = {
+  absWorkingDir: root, bundle: true, platform: 'browser', target: 'chrome140', sourcemap, logLevel: 'warning', minify: !watch, jsx: 'automatic', jsxImportSource: 'preact',
+  ...(production ? { define: { 'process.env.NODE_ENV': '"production"' } } : {}),
+};
+const bench = (entries) => (production ? {} : entries);
 
 const builds = [
-  { ...node, entryPoints: { 'main/main': 'src/main/main.ts', 'main/preload': 'src/preload/preload.ts', 'net/net': 'src/net/main.ts', 'bench/main': 'bench/main.ts', 'bench/preload': 'bench/preload.ts' }, outdir: out, outExtension: { '.js': '.cjs' } },
-  { ...web, format: 'esm', entryPoints: { 'renderer/app': 'src/renderer/main.tsx', 'bench/app': 'bench/app.ts' }, outdir: out },
+  { ...node, entryPoints: { 'main/main': 'src/main/main.ts', 'main/preload': 'src/preload/preload.ts', 'net/net': 'src/net/main.ts', ...bench({ 'bench/main': 'bench/main.ts', 'bench/preload': 'bench/preload.ts' }) }, outdir: out, outExtension: { '.js': '.cjs' } },
+  { ...web, format: 'esm', entryPoints: { 'renderer/app': 'src/renderer/main.tsx', ...bench({ 'bench/app': 'bench/app.ts' }) }, outdir: out },
   // Classic worker: works with `new Worker(url)` under the page's CSP.
   { ...web, format: 'iife', entryPoints: { 'renderer/worker': 'src/renderer/transcript/worker.ts', 'renderer/image-worker': 'src/renderer/composer/image-worker.ts' }, outdir: out },
 ];
 
 function copyStatic() {
   mkdirSync(join(out, 'renderer'), { recursive: true });
-  mkdirSync(join(out, 'bench'), { recursive: true });
   copyFileSync(join(root, 'src/renderer/index.html'), join(out, 'renderer/index.html'));
   // One stylesheet: the theme (generated from src/renderer/theme), the UI kit, then the views.
   const css = [themeCss()]
@@ -38,6 +50,8 @@ function copyStatic() {
   writeFileSync(join(out, 'renderer/app.css'), css);
   // The Swift client's translation table, keyed by the English text, is the single source.
   copyFileSync(join(root, '../client/Resources/zh-Hans.json'), join(out, 'renderer/zh-Hans.json'));
+  if (production) return;
+  mkdirSync(join(out, 'bench'), { recursive: true });
   for (const f of ['index.html', 'bench.css']) copyFileSync(join(root, 'bench', f), join(out, 'bench', f));
 }
 
@@ -46,6 +60,8 @@ if (watch) {
   copyStatic();
   console.log('watching');
 } else {
+  // A production build starts clean, so nothing from an earlier build ships.
+  if (production) rmSync(out, { recursive: true, force: true });
   await Promise.all(builds.map((b) => build(b)));
   copyStatic();
   console.log('built', out);
