@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { binaryHome, settingsDir } from './paths.ts';
 import { ServerList } from './servers.ts';
+import { ClientFiles } from './files.ts';
 import type { MainToNet } from '../shared/protocol.ts';
 
 const DIST = join(__dirname, '..');
@@ -25,6 +26,7 @@ if (background) {
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 
 const servers = new ServerList(join(dir, 'servers.json'));
+const files = new ClientFiles(dir);
 let net: UtilityProcess | undefined;
 let win: BrowserWindow | undefined;
 
@@ -116,6 +118,8 @@ app.whenReady().then(async () => {
     return { ok: true, id: cfg.id };
   });
   ipcMain.handle('servers:test', (_e, s: { url: string; token: string }) => testServer(s.url, s.token));
+  ipcMain.handle('files:read', (_e, name: string) => files.read(name));
+  ipcMain.handle('files:write', (_e, name: string, value: unknown) => files.write(name, value));
   ipcMain.handle('servers:remove', (_e, id: string) => {
     servers.remove(id);
     sendConfig();
@@ -127,11 +131,16 @@ app.whenReady().then(async () => {
     const { run } = require(process.env.BINARY_ELECTRON_E2E) as { run: (ctx: unknown) => Promise<void> };
     const w = win;
     w.webContents.once('did-finish-load', () => {
+      const exit = (code: number) => {
+        quitting = true;
+        net?.kill();
+        app.exit(code);
+      };
       run({ win: w, evaluate: (js: string) => w.webContents.executeJavaScript(js), app }).then(
-        () => app.exit(0),
+        () => exit(0),
         (err: unknown) => {
           console.error('E2E FAILED:', err);
-          app.exit(1);
+          exit(1);
         },
       );
     });

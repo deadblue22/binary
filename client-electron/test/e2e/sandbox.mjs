@@ -1,0 +1,155 @@
+#!/usr/bin/env node
+// A sandbox binaryd for development and end-to-end tests: its own home,
+// port, HOME and CLAUDE_CONFIG_DIR seeded with synthetic transcripts, and
+// the test suite's fake Claude Code (server/test/fake-claude.mjs), so nothing
+// real runs, nothing is billed and no real session or setting is touched.
+//
+//   node test/e2e/sandbox.mjs [--port 7399] [--sessions 1500] [--keep]
+//
+// prints the URL, token and the BINARY_HOME to point the app at, and runs
+// until interrupted. Needs the server built (cd ../server && npm ci && npm run build)
+// and the benchmark fixtures (node ../bench/fixtures/generate.mjs mixed-5k).
+
+import { spawn } from 'node:child_process';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const REPO = resolve(HERE, '../../..');
+const SERVER = join(REPO, 'server');
+const FAKE = join(SERVER, 'test/fake-claude.mjs');
+const FIXTURE = join(REPO, 'bench/fixtures/out/mixed-5k.json');
+
+function rng(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const dashed = (cwd) => cwd.replace(/[^a-zA-Z0-9]/g, '-');
+
+/** Writes a transcript as Claude Code does: one JSON line per message, chained by parentUuid. */
+function writeTranscript(configDir, cwd, id, messages, mtime) {
+  const dir = join(configDir, 'projects', dashed(cwd));
+  mkdirSync(dir, { recursive: true });
+  let parent = null;
+  let t = mtime - messages.length * 1000;
+  const lines = messages.map((m) => {
+    const uuid = randomUUID();
+    const line = { parentUuid: parent, isSidechain: false, userType: 'external', cwd, sessionId: id, version: '9.9.9', type: m.role, uuid, timestamp: new Date((t += 1000)).toISOString(), message: m.message };
+    parent = uuid;
+    return JSON.stringify(line);
+  });
+  const file = join(dir, `${id}.jsonl`);
+  writeFileSync(file, lines.join('\n') + '\n');
+  utimesSync(file, new Date(mtime), new Date(mtime));
+  return file;
+}
+
+const user = (content) => ({ role: 'user', message: { role: 'user', content } });
+const asst = (content) => ({ role: 'assistant', message: { id: 'msg_' + randomUUID().slice(0, 12), model: 'fake-model', role: 'assistant', content } });
+
+/** The benchmark fixture as a real transcript: user, assistant, thinking, tool calls and results. */
+function fixtureMessages(rows) {
+  const out = [];
+  for (const r of rows) {
+    if (r.kind === 'user') out.push(user(r.text));
+    else if (r.kind === 'assistant') out.push(asst([{ type: 'text', text: r.text }]));
+    else if (r.kind === 'thinking') out.push(asst([{ type: 'thinking', thinking: r.text, signature: '' }]));
+    else if (r.kind === 'tool') {
+      const id = 'toolu_' + r.id;
+      out.push(asst([{ type: 'tool_use', id, name: r.name, input: r.input }]));
+      if (r.result) out.push(user([{ type: 'tool_result', tool_use_id: id, content: r.result.text, is_error: r.result.isError }]));
+    }
+  }
+  return out;
+}
+
+export async function startSandbox({ port = 7399, sessions = 1500, log = () => {} } = {}) {
+  if (!existsSync(join(SERVER, 'dist/src/main.js'))) throw new Error('build the server first: cd server && npm ci && npm run build');
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'binary-electron-sandbox-')));
+  const home = join(root, 'binaryd');
+  const userHome = join(root, 'home');
+  const configDir = join(root, 'claude');
+  const work = join(root, 'work');
+  for (const d of [home, userHome, join(configDir, 'projects'), join(configDir, 'sessions'), work]) mkdirSync(d, { recursive: true });
+  const token = 'bin_sandbox_' + randomBytes(12).toString('hex');
+  writeFileSync(join(home, 'server.json'), JSON.stringify({
+    name: 'Sandbox', listen: `127.0.0.1:${port}`, token, claudePath: FAKE, idleTimeoutMinutes: 30, allowBypassPermissions: false,
+    defaultPermissionMode: 'default', desktopLinks: false, chrome: false, agents: { claude: true, codex: false, agy: false },
+  }, null, 2), { mode: 0o600 });
+
+  // Projects (folders that exist) and sessions spread over the last ten days.
+  const rand = rng(7);
+  const projects = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta'].map((p) => {
+    const dir = join(work, p);
+    mkdirSync(dir, { recursive: true });
+    return dir;
+  });
+  const now = Date.now();
+  const titles = ['Fix the login redirect', 'Speed up the sidebar', '[waiting on review] PR 1271', 'Refactor the cache', '[done] Update docs',
+    'Investigate flaky test', '修复滚动时的跳动', 'Add dark mode', 'Write the migration', 'Profile startup'];
+  const ids = { long: randomUUID(), chat: randomUUID() };
+  if (existsSync(FIXTURE)) {
+    const rows = JSON.parse(readFileSync(FIXTURE, 'utf8')).rows;
+    writeTranscript(configDir, projects[0], ids.long, fixtureMessages(rows), now - 60_000);
+  } else log('no fixture; run node bench/fixtures/generate.mjs mixed-5k for a long transcript');
+  writeTranscript(configDir, projects[1], ids.chat, [user('Say hello'), asst([{ type: 'text', text: 'Hello! **How can I help?**' }])], now - 30_000);
+  for (let i = 0; i < sessions; i++) {
+    const cwd = projects[Math.floor(rand() * projects.length)];
+    const title = titles[i % titles.length] + (i >= titles.length ? ` #${i}` : '');
+    const age = Math.floor(rand() * rand() * 10 * 86_400_000) + 120_000;
+    writeTranscript(configDir, cwd, randomUUID(), [user(title + '\n\nDetails for this synthetic session.'), asst([{ type: 'text', text: `Working on it (${i}).` }])], now - age);
+  }
+
+  const env = { PATH: process.env.PATH, HOME: userHome, CLAUDE_CONFIG_DIR: configDir, BINARY_HOME: home, LANG: 'en_US.UTF-8' };
+  const child = spawn(process.execPath, [join(SERVER, 'dist/src/main.js'), 'serve', '--home', home], { env, cwd: work, stdio: ['ignore', 'pipe', 'pipe'] });
+  child.stdout.on('data', (d) => log(String(d).trimEnd()));
+  child.stderr.on('data', (d) => log(String(d).trimEnd()));
+  const url = `http://127.0.0.1:${port}`;
+  for (let i = 0; ; i++) {
+    try {
+      const r = await fetch(url + '/healthz');
+      if (r.ok) break;
+    } catch {}
+    if (child.exitCode !== null) throw new Error('sandbox binaryd exited');
+    if (i > 100) throw new Error('sandbox binaryd did not start');
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return {
+    url, token, root, home, pid: child.pid, ids, projects,
+    async stop(keep = false) {
+      if (child.exitCode === null) {
+        child.kill('SIGTERM');
+        await new Promise((r) => {
+          const t = setTimeout(() => (child.kill('SIGKILL'), r()), 5000);
+          child.once('exit', () => (clearTimeout(t), r()));
+        });
+      }
+      if (!keep) rmSync(root, { recursive: true, force: true });
+    },
+  };
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const arg = (n, d) => {
+    const i = process.argv.indexOf(n);
+    return i >= 0 ? process.argv[i + 1] : d;
+  };
+  const sb = await startSandbox({ port: Number(arg('--port', 7399)), sessions: Number(arg('--sessions', 1500)), log: (s) => console.log('[binaryd]', s) });
+  console.log(`sandbox binaryd (pid ${sb.pid}) at ${sb.url}\n  token: ${sb.token}\n  run the app against it:\n    BINARY_HOME=${sb.home} BINARY_ELECTRON_DIR=${sb.root}/client npm start`);
+  const stop = async () => {
+    await sb.stop(process.argv.includes('--keep'));
+    process.exit(0);
+  };
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+}

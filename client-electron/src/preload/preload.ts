@@ -15,4 +15,6 @@ contextBridge.exposeInMainWorld('binary', {
   addServer: (s: { name: string; url: string; token: string }) => ipcRenderer.invoke('servers:add', s),
   testServer: (s: { url: string; token: string }) => ipcRenderer.invoke('servers:test', s),
   removeServer: (id: string) => ipcRenderer.invoke('servers:remove', id),
+  readFile: (name: string) => ipcRenderer.invoke('files:read', name),
+  writeFile: (name: string, value: unknown) => ipcRenderer.invoke('files:write', name, value),
 });
