@@ -133,6 +133,8 @@ export interface StepSource {
 }
 
 type Timer = ReturnType<typeof setTimeout>;
+/** Real timers, called as plain functions (a browser's setTimeout must not get another `this`). */
+const realTimers = { set: ((f: () => void, ms: number) => setTimeout(f, ms)) as typeof setTimeout, clear: ((t: Timer | undefined) => clearTimeout(t)) as typeof clearTimeout };
 
 export class SettingSteps {
   /** A level picked but not sent yet (slider drag, ⌘[ / ⌘]); "" is Default. */
@@ -146,7 +148,7 @@ export class SettingSteps {
   private readonly src: StepSource;
   private readonly timers: { set: typeof setTimeout; clear: typeof clearTimeout };
 
-  constructor(src: StepSource, timers = { set: setTimeout, clear: clearTimeout }) {
+  constructor(src: StepSource, timers = realTimers) {
     this.src = src;
     this.timers = timers;
   }
@@ -241,7 +243,7 @@ export class StepHud {
   private readonly timers: { set: typeof setTimeout; clear: typeof clearTimeout };
   private timer: Timer | undefined;
 
-  constructor(timers = { set: setTimeout, clear: clearTimeout }) {
+  constructor(timers = realTimers) {
     this.timers = timers;
   }
 

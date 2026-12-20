@@ -17,12 +17,20 @@ import { agentName, provider } from './format.ts';
 import { allow, alwaysAllow, cardKind, complete, deny, describeSuggestions, keepPlanning, noAnswers, pick, planText, questions, skipQuestions, submitAnswers, toolCard, typeOther, type Answers } from './permissions.ts';
 
 type Respond = (d: Decision) => Promise<void>;
+/** Makes `f` the ⌘↩ action; returns the function that removes it (if still current). */
+type SetDefault = (f: () => void) => () => void;
 
 /** The cards, in a scroll area at most 420 × min(scale, 1.3) tall. */
 export function PermissionCards({ ctl }: { ctl: SessionController }) {
   const list = ctl.permissions.value;
   /** The first card's default action (⌘↩). */
   const first = useRef<(() => void) | null>(null);
+  const setFirst = useMemo(() => (f: () => void) => {
+    first.current = f;
+    return () => {
+      if (first.current === f) first.current = null;
+    };
+  }, []);
   useEffect(() => {
     if (!list.length) return;
     const onKey = (e: KeyboardEvent) => {
@@ -38,14 +46,14 @@ export function PermissionCards({ ctl }: { ctl: SessionController }) {
     <div class="permissions" style={{ maxHeight: 420 * Math.min(theme.value.scale, 1.3) + 'px' }}>
       <div class="permissions-col">
         {list.map((req, i) => (
-          <PermissionCard key={req.id} req={req} ctl={ctl} setDefault={i === 0 ? (f) => (first.current = f) : undefined} />
+          <PermissionCard key={req.id} req={req} ctl={ctl} setDefault={i === 0 ? setFirst : undefined} />
         ))}
       </div>
     </div>
   );
 }
 
-function PermissionCard({ req, ctl, setDefault }: { req: PermissionRequest; ctl: SessionController; setDefault?: (f: (() => void) | null) => void }) {
+function PermissionCard({ req, ctl, setDefault }: { req: PermissionRequest; ctl: SessionController; setDefault?: SetDefault }) {
   const [busy, setBusy] = useState(false);
   const agent = provider(ctl.summary.value);
   const respond: Respond = async (d) => {
@@ -78,18 +86,17 @@ function CardHeader({ icon, title, date }: { icon: string; title: string; date: 
   );
 }
 
-/** Registers the card's default action for ⌘↩ while it is the first card. */
-function useDefault(setDefault: ((f: (() => void) | null) => void) | undefined, run: () => void, enabled: boolean) {
-  const r = useRef(run);
-  r.current = run;
+/** Registers the card's default action for ⌘↩ while it is the first card; it reads the card's state when the key comes. */
+function useDefault(setDefault: SetDefault | undefined, run: () => void, enabled: boolean) {
+  const r = useRef({ run, enabled });
+  r.current = { run, enabled };
   useEffect(() => {
     if (!setDefault) return;
-    setDefault(enabled ? () => r.current() : null);
-    return () => setDefault(null);
-  }, [setDefault, enabled]);
+    return setDefault(() => void (r.current.enabled && r.current.run()));
+  }, [setDefault]);
 }
 
-function ToolCard({ req, ctl, busy, respond, setDefault }: { req: PermissionRequest; ctl: SessionController; busy: boolean; respond: Respond; setDefault?: (f: (() => void) | null) => void }) {
+function ToolCard({ req, ctl, busy, respond, setDefault }: { req: PermissionRequest; ctl: SessionController; busy: boolean; respond: Respond; setDefault?: SetDefault }) {
   const [reason, setReason] = useState('');
   const s = ctl.summary.value;
   const agent = provider(s);
@@ -122,7 +129,7 @@ function ToolCard({ req, ctl, busy, respond, setDefault }: { req: PermissionRequ
   );
 }
 
-function QuestionCard({ req, ctl, busy, respond, setDefault }: { req: PermissionRequest; ctl: SessionController; busy: boolean; respond: Respond; setDefault?: (f: (() => void) | null) => void }) {
+function QuestionCard({ req, ctl, busy, respond, setDefault }: { req: PermissionRequest; ctl: SessionController; busy: boolean; respond: Respond; setDefault?: SetDefault }) {
   const qs = useMemo(() => questions(req.input), [req]);
   const [a, setA] = useState<Answers>(noAnswers);
   const done = complete(qs, a);
@@ -162,7 +169,7 @@ function QuestionCard({ req, ctl, busy, respond, setDefault }: { req: Permission
   );
 }
 
-function PlanCard({ req, busy, respond, setDefault }: { req: PermissionRequest; busy: boolean; respond: Respond; setDefault?: (f: (() => void) | null) => void }) {
+function PlanCard({ req, busy, respond, setDefault }: { req: PermissionRequest; busy: boolean; respond: Respond; setDefault?: SetDefault }) {
   const [feedback, setFeedback] = useState('');
   const html = useMemo(() => md.render(planText(req.input)), [req]);
   useDefault(setDefault, () => void respond(allow()), !busy);
