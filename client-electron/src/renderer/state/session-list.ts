@@ -511,8 +511,8 @@ export class SessionListModel {
     this.org = org;
     this.now = opts.now ?? Date.now;
     this.viewOnly = opts.viewOnly ?? ((_server, s) => !!s.sshHost || s.cwdExists === false);
-    this.cmp = comparator(org.sort);
     this.mode = this.modeNow();
+    this.cmp = comparator(this.mode === 'timeline' ? 'updated' : org.sort);
     org.listen((c) => this.onOrg(c));
   }
 
@@ -842,7 +842,6 @@ export class SessionListModel {
         this.orderDirty = true;
         break;
       case 'config':
-        this.cmp = comparator(this.org.sort);
         this.rebuild();
         return;
       case 'display':
@@ -855,7 +854,8 @@ export class SessionListModel {
   /** Re-places every session (query, filter, sort or grouping changes). */
   rebuild(): void {
     this.mode = this.modeNow();
-    this.cmp = comparator(this.org.sort);
+    // Activity View is by recency whatever the sort (SidebarBuilder.timeline uses sorter(.updated)); its day ranges rely on it.
+    this.cmp = comparator(this.mode === 'timeline' ? 'updated' : this.org.sort);
     this.lists.clear();
     this.timers.clear();
     this.activityCounts.clear();

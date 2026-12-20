@@ -324,6 +324,12 @@ test('Activity View: every server merged, newest first, split into day ranges; a
   assert.deepEqual(all(m), ['# today', 't', '# yesterday', 'y', '# week', 'w', '# month', 'm', '# older', 'o']);
   m.setActivity(['idle']);
   assert.ok(ids(m).includes('arch'));
+  // By recency whatever the sort: Activity View can be turned on with the Title sort chosen.
+  m.setActivity([]);
+  org.set('activityView', false);
+  org.set('sort', 'title');
+  org.set('activityView', true);
+  assert.deepEqual(all(m), ['# today', 't', '# yesterday', 'y', '# week', 'w', '# month', 'm', '# older', 'o']);
 });
 
 test('visible order, stepping and ⇧-ranges follow the rows shown, folds included', () => {
