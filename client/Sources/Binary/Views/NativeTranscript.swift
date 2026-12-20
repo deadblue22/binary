@@ -826,7 +826,15 @@ struct NativeTranscriptList: NSViewRepresentable {
                 }
             }
             place()
-            if slots.contains(where: { $0.hosted && $0.layout == nil }) { scheduleIdle() }
+            // (By index: a closure over the slots copies each one, which cost a fling more than drawing.)
+            if idleObserver == nil {
+                let visible = clip.bounds
+                for i in rows(from: visible.minY - 2 * visible.height, to: visible.maxY + 2 * visible.height)
+                where slots[i].hosted && slots[i].layout == nil {
+                    scheduleIdle()
+                    break
+                }
+            }
         }
 
         /// Shows the rows again with tiles for the current appearance and scale.
@@ -929,8 +937,20 @@ struct NativeTranscriptList: NSViewRepresentable {
                                     at: CGPoint(x: place.x + sc.frame.minX, y: place.y + sc.frame.minY), want: part)
                 }
             }
-            doc.updateHover()
+            // Rows sliding under a resting pointer don't light up one after another while scrolling
+            // (each would be drawn again); the one under it does once scrolling stops.
+            if speed > 0.5 {
+                doc.clearHover()
+                hoverWork?.cancel()
+                let work = DispatchWorkItem { [weak doc] in doc?.updateHover() }
+                hoverWork = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+            } else {
+                doc.updateHover()
+            }
         }
+
+        private var hoverWork: DispatchWorkItem?
 
         private func dequeueRow(_ doc: NSView) -> NativeRowView {
             if let v = freeRows.popLast() {
@@ -983,9 +1003,9 @@ struct NativeTranscriptList: NSViewRepresentable {
             guard let style, let scroll, !torn else { return }
             let center = row(at: scroll.contentView.bounds.midY)
             var jobs: [(distance: Int, id: String, input: NativeRowInput)] = []
-            for (i, s) in slots.enumerated() where s.layout == nil && !s.hosted && queued[s.row.id] != generation {
-                jobs.append((abs(i - center), s.row.id, input(s)))
-                queued[s.row.id] = generation
+            for i in slots.indices where slots[i].layout == nil && !slots[i].hosted && queued[slots[i].row.id] != generation {
+                jobs.append((abs(i - center), slots[i].row.id, input(slots[i])))
+                queued[slots[i].row.id] = generation
             }
             guard !jobs.isEmpty else { return }
             jobs.sort { $0.distance < $1.distance }
@@ -1058,7 +1078,7 @@ struct NativeTranscriptList: NSViewRepresentable {
         private func expansionChanged() {
             guard let style else { return }
             var changed: [Int] = []
-            for (i, s) in slots.enumerated() where isOpen(s.row) != s.open { changed.append(i) }
+            for i in slots.indices where isOpen(slots[i].row) != slots[i].open { changed.append(i) }
             guard let first = changed.first else { return }
             keepingPlace {
                 for i in changed {

@@ -1315,6 +1315,8 @@ final class NativeDocumentView: NSView {
         setHovered(row, hit: row.hitIndex(at: CGPoint(x: q.x - row.origin.x, y: q.y - row.origin.y)) ?? -1)
     }
 
+    func clearHover() { setHovered(nil, hit: -1) }
+
     private func setHovered(_ row: NativeRowView?, hit: Int) {
         if row !== hovered {
             hovered?.hover = false
