@@ -87,7 +87,7 @@ An implementation may not render less than this, or its numbers do not count.
 |---|---|---|
 | `wait` | `ms` | Idle. |
 | `scroll` | `direction` (`up` toward older rows, `down`), `velocity` (pt/s), `durationMs` | The scroll offset follows the clock: at time `t` into the step it is `start ± velocity × t`, clamped to the content. A late frame therefore moves further; the step always takes `durationMs`. Content that grows above the view (history, measured heights) shifts `start` by the same amount, so the motion continues from where the rows are. |
-| `toggle` | `count`, `intervalMs`, `close` (bool) | Click, one every `intervalMs`, the first `count` collapsed tool rows that are fully in view, top to bottom, with real pointer events at the row. With `close`, then click the header of each opened row, in the same order. |
+| `toggle` | `count`, `intervalMs`, `close` (bool) | Click, one every `intervalMs`, the first `count` collapsed tool rows that are fully in view, from the bottom one up (rows above a clicked row do not move, so the others stay in view), with real pointer events at the row. With `close`, then click the header of each opened row, in the same order. A target that is out of view when its turn comes is scrolled into view first and counted in `extra.toggleScrolledIntoView`. |
 | `resize` | `dw` (pt), `settleMs` | Change the viewport width by `dw`, then idle for `settleMs`. |
 | `stream` | `chars`, `charsPerSecond`, `chunkMs` | Append the next `chars` characters of the fixture's `stream` text to a streaming assistant row at the end, a chunk every `chunkMs`. The row keeps its place in `stream` between steps. |
 | `toBottom` | | Jump to the end and follow new content again. |
@@ -101,6 +101,8 @@ results of the two are not compared with each other.
 
 Per measured segment. A "frame" is one display refresh callback on the UI
 thread (`CADisplayLink`, `requestAnimationFrame`). `period` is 1000 / refresh rate.
+The callback must fire on every refresh for the whole run, also while nothing
+changes; an engine that skips callbacks when idle has to be kept awake.
 
 | Field | Definition |
 |---|---|
@@ -112,7 +114,7 @@ thread (`CADisplayLink`, `requestAnimationFrame`). `period` is 1000 / refresh ra
 | `rowsEntered` | Rows that came into the viewport during the segment |
 | `overlapFrames`, `worstOverlapPt` | Frames in which a visible row's content was taller than the space it had (it covers its neighbors or is cut off), and the largest excess |
 | `blankFrames`, `worstBlankPt` | Frames in which a visible row had no content, or content shorter than its space by more than 2 pt, and the largest gap |
-| `jumpFrames`, `worstJumpPt` | Frames in which a row that stayed in view moved by more than 2 pt beyond what the scroll offset asked for. During `stream` while scrolled away from the end, and during `toggle` for rows above the clicked one, the offset asks for no movement |
+| `jumpFrames`, `worstJumpPt` | Frames in which a row that stayed in view moved on screen by more than 2 pt beyond the change of the scroll offset in that frame (not counting the shift applied on purpose when content grew above the view). During `stream` while scrolled away from the end, and during `toggle` for rows above the clicked one, that means no movement |
 | `settledBad` | Rows still overlapping or blank 700 ms after the segment ended. Must be 0 |
 | `clickToSettledMs` | `toggle` only: `p50` and `max` time from a click to the first frame after which the clicked row's height no longer changes |
 
@@ -133,6 +135,14 @@ empty areas and content jerking.
 
 A run that does not count exits non-zero and writes `"valid": false` with the reason.
 
+### Display
+
+The refresh rate differs between displays, and with it every frame number. The
+environment variable `BENCH_DISPLAY` picks where the window goes: `internal` (the
+built-in panel), `main` (default) or a 0-based index. `env.refreshHz` is that
+display's rate and `env.display` its name. Results are compared only at the
+same refresh rate.
+
 ## Result
 
 `--out` file of one run:
@@ -145,7 +155,7 @@ A run that does not count exits non-zero and writes `"valid": false` with the re
   "rev": "<git sha>",
   "valid": true,
   "input": "offset",
-  "env": {"os": "macOS 26.0.1", "machine": "Mac16,7", "refreshHz": 120, "scale": 2},
+  "env": {"os": "macOS 26.0.1", "machine": "Mac16,7", "display": "Built-in Retina Display", "refreshHz": 120, "scale": 2},
   "scenario": "history-scroll",
   "fixture": {"name": "mixed-5k", "sha256": "…"},
   "openMs": 180,
@@ -156,9 +166,12 @@ A run that does not count exits non-zero and writes `"valid": false` with the re
      "droppedFrames": 12, "hitchMsPerS": 3.1, "mainBusyMs": 5210, "rowsEntered": 2100,
      "overlapFrames": 0, "worstOverlapPt": 0, "blankFrames": 0, "worstBlankPt": 0,
      "jumpFrames": 0, "worstJumpPt": 0, "settledBad": 0}
-  ]
+  ],
+  "extra": {}
 }
 ```
+
+Anything an implementation measures beyond this goes under `extra`.
 
 ## Running a stack
 
