@@ -152,3 +152,40 @@ test('NetCore: global list, session stream with resume by gen/since, calls', asy
   core.shutdown();
   await s.close();
 });
+
+test('NetCore: a new UI language changes Accept-Language and reconnects the global and session streams', async () => {
+  const s = await fake((req, res) => {
+    const u = new URL(req.url!, 'http://x');
+    if (u.pathname === '/api/v1/info') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ name: 'srv' }));
+    } else if (u.pathname.endsWith('/events')) {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      if (u.pathname === '/api/v1/events') res.write(`data: ${JSON.stringify({ type: 'sessions', sessions: [] })}\n\n`);
+      else res.write(`data: ${JSON.stringify({ type: 'snapshot', gen: 'g1', hasMore: false, session: { id: 's1' }, partial: null, permissions: [], entries: [{ seq: 4, uuid: 'u' }] })}\n\n`);
+    } else {
+      res.writeHead(404);
+      res.end('{}');
+    }
+  });
+  const core = new NetCore();
+  const cfg = [{ id: 'S', name: 'srv', url: s.url, token: 't', local: false }];
+  core.configure(cfg, 'en');
+  const send = core.attach({ post: () => {} });
+  const wait = async (f: () => boolean) => {
+    for (let i = 0; i < 200 && !f(); i++) await new Promise((r) => setTimeout(r, 10));
+    assert.ok(f());
+  };
+  await wait(() => s.seen.some((r) => r.url.startsWith('/api/v1/events')));
+  send({ t: 'call', id: 1, method: 'openSession', args: ['S', 's1', 60] });
+  await wait(() => s.seen.some((r) => r.url.startsWith('/api/v1/sessions/s1/events')));
+  const before = s.seen.length;
+  core.configure(cfg, 'zh');
+  await wait(() => s.seen.slice(before).some((r) => r.url.startsWith('/api/v1/events')) && s.seen.slice(before).some((r) => r.url.startsWith('/api/v1/sessions/s1/events')));
+  const after = s.seen.slice(before);
+  assert.ok(after.every((r) => r.headers['accept-language'] === 'zh-CN,zh;q=0.9,en;q=0.5'));
+  // The session stream resumed where it was.
+  assert.match(after.find((r) => r.url.startsWith('/api/v1/sessions/s1/events'))!.url, /gen=g1&since=4/);
+  core.shutdown();
+  await s.close();
+});

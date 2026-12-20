@@ -1,7 +1,7 @@
 // Shared formatting helpers (Views/Format.swift). One copy for the whole
 // renderer: sidebar, transcript, inspector and composer all use these.
 
-import { tr } from '../../shared/i18n.ts';
+import { locale, tr } from '../../shared/i18n.ts';
 
 /** How long after an update a time still reads "just now" (s). */
 export const JUST_NOW_S = 45;
@@ -18,7 +18,7 @@ export function relative(iso: string | number, now = Date.now(), long = false): 
   }
   if (s < 86400) return long ? tr('{0} h ago', Math.floor(s / 3600)) : tr('{0} h', Math.floor(s / 3600));
   if (s < 86400 * 7) return long ? tr('{0} d ago', Math.floor(s / 86400)) : tr('{0} d', Math.floor(s / 86400));
-  return new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  return new Date(t).toLocaleDateString(locale(), { month: 'short', day: 'numeric' });
 }
 
 /** Shortens a path under the home folder. */

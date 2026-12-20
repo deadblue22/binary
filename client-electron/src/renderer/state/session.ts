@@ -13,7 +13,7 @@
 import { signal } from '@preact/signals';
 import { imageUrl, type StreamEvent } from '../../shared/protocol.ts';
 import type { Decision, PartialBlock, PermissionRequest, Summary, WireImage } from '../../shared/wire.ts';
-import { tr } from '../../shared/i18n.ts';
+import { onLanguage, tr, translations } from '../../shared/i18n.ts';
 import type { Transcript } from '../transcript/transcript.ts';
 import type { FromWorker, ToWorker } from '../transcript/worker-protocol.ts';
 import { isBusy, isUnseen, status } from '../ui/status.ts';
@@ -33,8 +33,13 @@ let nextOutgoing = 1;
 
 function transcriptWorker(): Worker {
   if (!worker) {
-    worker = new Worker('./worker.js');
-    worker.onmessage = (e: MessageEvent<FromWorker>) => views.get(e.data.view)?.fromWorker(e.data);
+    const w = new Worker('./worker.js');
+    worker = w;
+    w.onmessage = (e: MessageEvent<FromWorker>) => views.get(e.data.view)?.fromWorker(e.data);
+    // The worker words rows (tool titles, labels) in the UI language too.
+    const lang = () => w.postMessage({ type: 'lang', table: translations() } satisfies ToWorker);
+    if (translations()) lang();
+    onLanguage(lang);
   }
   return worker;
 }

@@ -9,6 +9,7 @@ import { prepareItem, type PreparedRow } from './prep.ts';
 import type { FromWorker, PackedOp, PackedRows, ToWorker } from './worker-protocol.ts';
 import type { Entry } from '../../shared/wire.ts';
 import { OutgoingSettler } from '../state/outgoing.ts';
+import { setTranslations } from '../../shared/i18n.ts';
 
 interface View {
   model: TranscriptModel;
@@ -77,6 +78,10 @@ function pack(view: number, v: View, ops: ItemOp[]): void {
 self.onmessage = async (e: MessageEvent<ToWorker>) => {
   const m = e.data;
   try {
+    if (m.type === 'lang') {
+      setTranslations(m.table);
+      return;
+    }
     if (m.type === 'open') {
       views.set(m.view, { model: new TranscriptModel(), colWidth: m.colWidth, cwd: m.cwd, home: m.home, outgoing: new OutgoingSettler() });
       return;
@@ -128,6 +133,6 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
       }
     }
   } catch (err) {
-    post({ type: 'error', view: m.view, message: (err as Error).message });
+    post({ type: 'error', view: 'view' in m ? m.view : 0, message: (err as Error).message });
   }
 };

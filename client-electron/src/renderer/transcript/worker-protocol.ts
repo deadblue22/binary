@@ -17,7 +17,9 @@ export type ToWorker =
   | { type: 'outgoingDrop'; view: number; id: string }
   /** Benchmark only: load a fixture (bench/SPEC.md) and serve it as entries. */
   | { type: 'fixture'; view: number; url: string }
-  | { type: 'fixturePage'; view: number; from: number; to: number; reset: boolean };
+  | { type: 'fixturePage'; view: number; from: number; to: number; reset: boolean }
+  /** The UI language's table (zh-Hans.json), or none for English (shared/i18n.ts). */
+  | { type: 'lang'; table: Record<string, string> | undefined };
 
 /** Rows of one op: metadata, and [start, end) byte ranges in the batch buffer. */
 export interface PackedRows {
