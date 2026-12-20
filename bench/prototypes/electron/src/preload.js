@@ -4,6 +4,8 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("host", {
   config: () => ipcRenderer.invoke("bench:config"),
   metrics: () => ipcRenderer.invoke("bench:metrics"),
+  clock: () => ipcRenderer.invoke("bench:clock"),
+  glass: () => ipcRenderer.invoke("bench:glass"),
   click: (x, y) => ipcRenderer.invoke("bench:click", x, y),
   scrollGesture: (x, y, dy, speed) => ipcRenderer.invoke("bench:scrollGesture", x, y, dy, speed),
   resize: (dw) => ipcRenderer.invoke("bench:resize", dw),

@@ -127,6 +127,10 @@ function onFrame(ts) {
   if (idleProbe && idleProbe.until > ts) {
     if (interval) idleProbe.intervals.push(interval);
   }
+  if (seg && driver && seg.direction && seg.stoppedAt == null) {
+    // A scroll that reached the end of the content stops there.
+    if (seg.direction === "up" ? tr.top <= 0.5 : tr.top >= tr.maxTop() - 0.5) seg.stoppedAt = ts;
+  }
   if (seg) {
     // The first callback's interval began before the segment.
     if (seg.frames > 0) seg.intervals.push(interval);
@@ -184,11 +188,29 @@ document.addEventListener("visibilitychange", () => {
 
 // ---- segments ---------------------------------------------------------------
 
-async function beginSegment(label) {
+// The host's monotonic clock (Chromium TimeTicks, which is mach_absolute_time)
+// minus performance.now(), in ms: the round trip with the least delay of a few.
+async function clockOffset() {
+  let best = null;
+  for (let i = 0; i < 7; i++) {
+    const a = performance.now();
+    const ticks = await host.clock();
+    const b = performance.now();
+    if (ticks == null) return null;
+    if (!best || b - a < best.rtt) best = { rtt: b - a, offset: ticks * 1000 - (a + b) / 2 };
+  }
+  return best.offset;
+}
+let hostOffset = null;
+const hostSeconds = (t) => (hostOffset == null ? null : Math.round((t + hostOffset) * 1000) / 1e6);
+
+async function beginSegment(label, step) {
   const busy = await host.metrics();
   checker.reset();
   seg = {
     label,
+    direction: step.op === "scroll" ? step.direction : null,
+    stoppedAt: null,
     t0: performance.now(),
     busy0: busy,
     frames: 0,
@@ -227,14 +249,19 @@ function summarize(s) {
     if (x > 1.5 * period) hitch += x - period;
   }
   const dur = s.t1 - s.t0;
+  const span = { start: hostSeconds(s.t0), end: hostSeconds(s.t1) };
+  if (s.stoppedAt != null) span.stoppedAt = hostSeconds(s.stoppedAt);
   const out = {
     label: s.label,
+    span,
     durationMs: Math.round(dur),
     frames: s.frames,
     frameIntervalMs: quantiles(iv),
     droppedFrames: dropped,
     hitchMsPerS: r1(hitch / (dur / 1000)),
     mainBusyMs: Math.round((s.busy1.threadTime - s.busy0.threadTime) * 1000),
+    appCpuMs: Math.round(s.busy1.appCpuMs - s.busy0.appCpuMs),
+    windowServerReads: [s.busy0.windowServer, s.busy1.windowServer],
     rowsEntered: s.rowsEntered,
     overlapFrames: s.overlapFrames,
     worstOverlapPt: r1(s.worstOverlap),
@@ -419,8 +446,11 @@ const shot = async (name) => {
   await host.shot(name);
 };
 await shot("0-open");
+hostOffset = await clockOffset();
+if (hostOffset == null) invalid.push("no host clock (CDP Timestamp)");
+await host.glass();
 for (const [n, step] of sc.steps.entries()) {
-  if (step.label) await beginSegment(step.label);
+  if (step.label) await beginSegment(step.label, step);
   switch (step.op) {
     case "wait":
       if (n === 0) idleProbe = { until: performance.now() + 1000, intervals: [] };
