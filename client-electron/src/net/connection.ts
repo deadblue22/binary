@@ -2,7 +2,9 @@
 // GET /info, then a plan-usage poll every 300 s, then the global event stream
 // (session list, layout, models). A failure shows `offline(message)`; retries
 // wait 1, 2, 4, 8, then 15 s without showing `connecting` again, and the wait
-// starts over once /info answers.
+// starts over once the event stream has brought an event. (The Swift client
+// starts it over when /info answers; a server or proxy that answers /info but
+// drops /events at once would then be asked twice a second, forever.)
 
 import { ApiClient, ApiError, Backoff, sleep } from './api.ts';
 import type { ConnStatus, ServerConfig } from '../shared/protocol.ts';
@@ -26,9 +28,13 @@ export class ServerConnection {
 
   private readonly hooks: ConnectionHooks;
 
-  constructor(config: ServerConfig, hooks: ConnectionHooks, lang = 'en', fetchImpl?: typeof fetch) {
+  /** How a retry waits (tests make it instant and record the delays). */
+  private readonly wait: (ms: number, signal: AbortSignal) => Promise<void>;
+
+  constructor(config: ServerConfig, hooks: ConnectionHooks, lang = 'en', fetchImpl?: typeof fetch, wait = sleep) {
     this.config = config;
     this.hooks = hooks;
+    this.wait = wait;
     try {
       this.api = new ApiClient(config.url, config.token, { lang, fetch: fetchImpl });
     } catch {
@@ -77,8 +83,12 @@ export class ServerConnection {
         this.info = info;
         this.setStatus({ kind: 'online' }, info);
         this.startUsagePoll(api);
-        backoff.reset();
+        let fresh = true;
         await api.stream('/events', {}, signal, (m) => {
+          if (fresh) {
+            fresh = false;
+            backoff.reset();
+          }
           let ev: GlobalEvent;
           try {
             ev = JSON.parse(m.data) as GlobalEvent;
@@ -94,7 +104,7 @@ export class ServerConnection {
         this.setStatus({ kind: 'offline', message: err instanceof Error ? err.message : String(err) });
       }
       if (signal.aborted) return;
-      await sleep(backoff.next(), signal);
+      await this.wait(backoff.next(), signal);
     }
   }
 

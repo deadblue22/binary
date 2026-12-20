@@ -255,3 +255,33 @@ test('NetCore: composer and session-control calls (queue, fork, takeover, PATCH,
   core.shutdown();
   await s.close();
 });
+
+test('ServerConnection: retries back off 1, 2, 4, 8, 15 s even when /info answers and /events fails; an event starts the wait over', async () => {
+  const { ServerConnection } = await import('../src/net/connection.ts');
+  let events = 0;
+  const s = await fake((req, res) => {
+    if (req.url === '/api/v1/info') return res.writeHead(200, { 'Content-Type': 'application/json' }), res.end('{"name":"x"}');
+    if (req.url?.startsWith('/api/v1/usage')) return res.writeHead(404), res.end('{}');
+    if (req.url === '/api/v1/events') {
+      events++;
+      // The 7th attempt brings an event, then the stream ends.
+      if (events === 7) {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.write('data: {"type":"sessions","sessions":[]}\n\n');
+        return res.end();
+      }
+      return res.writeHead(500), res.end('{"error":"broken"}');
+    }
+    res.writeHead(404), res.end('{}');
+  });
+  const delays: number[] = [];
+  const conn = new ServerConnection({ id: 'S', name: 'x', url: s.url, token: 't', local: false }, { status: () => {}, event: () => {} }, 'en', undefined, async (ms) => {
+    delays.push(ms);
+    await new Promise((r) => setTimeout(r, 0));
+  });
+  conn.start();
+  for (let i = 0; i < 400 && delays.length < 8; i++) await new Promise((r) => setTimeout(r, 10));
+  conn.stop();
+  await s.close();
+  assert.deepEqual(delays.slice(0, 8), [1000, 2000, 4000, 8000, 15000, 15000, 1000, 2000]);
+});
