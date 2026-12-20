@@ -1,0 +1,233 @@
+#!/usr/bin/env node
+// Builds "Binary Electron.app", a macOS app of its own next to the native
+// Binary.app, from the Electron distribution in node_modules (no packaging
+// dependency):
+//
+//   make electron                       (from the repository root) or
+//   node scripts/package-mac.mjs        OUT=<folder> (default <repo>/dist), UNIVERSAL=1 for arm64 + x86_64
+//
+// 1. A production build of the app (build.mjs --production) and a
+//    package.json without devDependencies go into Contents/Resources/app.asar,
+//    whose header hash goes into Info.plist (ElectronAsarIntegrity).
+// 2. Electron.app is copied and renamed: the executable, the four helpers
+//    and their Info.plists ("Binary Electron Helper (Renderer)", bundle ids
+//    dev.binary.electron.helper.*), the app's Info.plist (name, bundle id
+//    dev.binary.electron, version from package.json, icon, usage strings).
+//    Electron's default app, its icon and the Chromium locales other than
+//    English and Chinese are left out. Electron's licenses go in Resources.
+// 3. The icon is the native app's (client/Resources/AppIcon.icns), tinted
+//    teal with an orbit badge (badge-icon.swift), so the Dock tells them apart.
+// 4. Fuses (fuses.mjs): no ELECTRON_RUN_AS_NODE, no NODE_OPTIONS, no
+//    --inspect / SIGUSR1 inspector, the app only from app.asar and its
+//    integrity checked, no extra file:// privileges.
+// 5. Signed ad hoc, as the native build is, with the hardened runtime and
+//    the entitlements Electron needs (entitlements.plist).
+//
+// UNIVERSAL=1 also fetches Electron for the other architecture (the same
+// version, checked against electron's own checksums.json, through
+// @electron/get and its cache) and merges the two with lipo.
+
+import { execFileSync, spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { writeAsar } from './asar.mjs';
+import { setFuses } from './fuses.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = resolve(HERE, '..');
+const REPO = resolve(ROOT, '..');
+const NAME = 'Binary Electron';
+const BUNDLE_ID = 'dev.binary.electron';
+const ELECTRON = join(ROOT, 'node_modules/electron');
+const HELPERS = [['', 'helper'], [' (GPU)', 'helper.GPU'], [' (Plugin)', 'helper.Plugin'], [' (Renderer)', 'helper.Renderer']];
+// Chromium's UI strings (context menus, dialogs) in the app's two languages; the rest fall back to English.
+const KEEP_LOCALES = /^(en|en_GB|zh_CN|zh_TW)(_[A-Z]+)?\.lproj$/;
+
+const OUT = resolve(process.env.OUT || join(REPO, 'dist'));
+const APP = join(OUT, `${NAME}.app`);
+const universal = process.env.UNIVERSAL === '1';
+const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
+
+const run = (cmd, args, opts = {}) => String(execFileSync(cmd, args, { stdio: ['ignore', 'pipe', 'inherit'], ...opts }) ?? '');
+const plist = (file, ...args) => run('plutil', [...args, file]);
+const step = (s) => console.log(`[package] ${s}`);
+
+if (process.platform !== 'darwin') throw new Error('package-mac.mjs builds a macOS app; run it on a Mac');
+
+const stage = mkdtempSync(join(tmpdir(), 'binary-electron-package-'));
+try {
+  // 1. The app code.
+  step('production build');
+  const appDir = join(stage, 'app');
+  run(process.execPath, [join(ROOT, 'build.mjs'), '--production', '--out', appDir], { stdio: 'inherit' });
+  writeFileSync(join(appDir, 'package.json'), JSON.stringify({
+    name: pkg.name, productName: NAME, version: pkg.version, description: pkg.description, license: pkg.license, main: 'dist/main/main.cjs',
+  }, null, 2) + '\n');
+
+  // 2. Electron, for one or both architectures.
+  const bundle = join(stage, `${NAME}.app`);
+  const installed = installedElectron();
+  const want = universal ? ['arm64', 'x64'] : ['arm64'];
+  const sources = want.map((arch) => (archOf(installed) === arch ? installed : downloadElectron(arch, stage)));
+  step(`Electron ${pkg.devDependencies.electron} (${want.join(' + ')})`);
+  run('ditto', [sources[0], bundle]);
+  for (const other of sources.slice(1)) mergeUniversal(bundle, other);
+
+  const contents = join(bundle, 'Contents');
+  const frameworks = join(contents, 'Frameworks');
+  const resources = join(contents, 'Resources');
+
+  // The executable and the helpers, renamed so Electron finds them under the app's name.
+  renameSync(join(contents, 'MacOS/Electron'), join(contents, 'MacOS', NAME));
+  for (const [suffix, id] of HELPERS) {
+    const from = join(frameworks, `Electron Helper${suffix}.app`);
+    const name = `${NAME} Helper${suffix}`;
+    renameSync(join(from, 'Contents/MacOS', `Electron Helper${suffix}`), join(from, 'Contents/MacOS', name));
+    const info = join(from, 'Contents/Info.plist');
+    plist(info, '-replace', 'CFBundleExecutable', '-string', name);
+    plist(info, '-replace', 'CFBundleName', '-string', name);
+    plist(info, '-replace', 'CFBundleDisplayName', '-string', name);
+    plist(info, '-replace', 'CFBundleIdentifier', '-string', `${BUNDLE_ID}.${id}`);
+    renameSync(from, join(frameworks, `${name}.app`));
+  }
+
+  // Resources: the app archive, the icon, licenses; no default app, fewer locales.
+  step('app.asar');
+  const asar = writeAsar(appDir, join(resources, 'app.asar'));
+  rmSync(join(resources, 'default_app.asar'), { force: true });
+  rmSync(join(resources, 'electron.icns'), { force: true });
+  copyFileSync(join(REPO, 'client/Resources/AppIcon.icns'), join(resources, 'AppIcon.icns'));
+  makeIcon(join(resources, 'AppIcon.icns'), stage);
+  copyFileSync(join(ELECTRON, 'dist/LICENSE'), join(resources, 'LICENSE.electron.txt'));
+  copyFileSync(join(ELECTRON, 'dist/LICENSES.chromium.html'), join(resources, 'LICENSES.chromium.html'));
+  const fwResources = join(frameworks, 'Electron Framework.framework/Versions/A/Resources');
+  for (const dir of [resources, fwResources]) {
+    for (const f of readdirSync(dir)) if (f.endsWith('.lproj') && !KEEP_LOCALES.test(f)) rmSync(join(dir, f), { recursive: true });
+  }
+
+  // The app's Info.plist.
+  const info = join(contents, 'Info.plist');
+  const set = (key, type, value) => plist(info, '-replace', key, `-${type}`, value);
+  set('CFBundleExecutable', 'string', NAME);
+  set('CFBundleName', 'string', NAME);
+  set('CFBundleDisplayName', 'string', NAME);
+  set('CFBundleIdentifier', 'string', BUNDLE_ID);
+  set('CFBundleShortVersionString', 'string', pkg.version);
+  set('CFBundleVersion', 'string', pkg.version);
+  set('CFBundleIconFile', 'string', 'AppIcon.icns');
+  set('CFBundleDevelopmentRegion', 'string', 'en');
+  set('NSHighResolutionCapable', 'bool', 'true');
+  set('LSApplicationCategoryType', 'string', 'public.app-category.developer-tools');
+  set('NSHumanReadableCopyright', 'string', `${NAME} ${pkg.version} (Electron ${pkg.devDependencies.electron}), MIT license`);
+  set('ElectronAsarIntegrity', 'json', JSON.stringify({ 'Resources/app.asar': { algorithm: 'SHA256', hash: asar.headerHash } }));
+  // Servers on this Mac's network (a LAN address, a tunnel) count as the local network.
+  set('NSLocalNetworkUsageDescription', 'string', `${NAME} connects to the binaryd servers you add, which may be on your local network.`);
+  // The camera, microphone, Bluetooth and audio capture Electron's template asks for: unused here.
+  for (const k of ['NSCameraUsageDescription', 'NSMicrophoneUsageDescription', 'NSBluetoothAlwaysUsageDescription', 'NSBluetoothPeripheralUsageDescription', 'NSAudioCaptureUsageDescription']) {
+    spawnSync('plutil', ['-remove', k, info]);
+  }
+
+  // 4. Fuses.
+  step('fuses');
+  const wires = setFuses(join(frameworks, 'Electron Framework.framework/Versions/A/Electron Framework'), {
+    RunAsNode: false,
+    EnableNodeOptionsEnvironmentVariable: false,
+    EnableNodeCliInspectArguments: false,
+    EnableEmbeddedAsarIntegrityValidation: true,
+    OnlyLoadAppFromAsar: true,
+    GrantFileProtocolExtraPrivileges: false,
+  });
+  console.log(`[package] ${wires.length} fuse wire(s): ${Object.entries(wires[0]).map(([k, v]) => `${k}=${v}`).join(' ')}`);
+
+  // 5. Signature: ad hoc, hardened runtime.
+  step('codesign');
+  run('codesign', ['--force', '--deep', '--sign', '-', '--options', 'runtime', '--entitlements', join(HERE, 'entitlements.plist'), bundle]);
+  run('codesign', ['--verify', '--deep', '--strict', bundle]);
+
+  // Into place: the old bundle goes only once the new one is complete.
+  mkdirSync(OUT, { recursive: true });
+  rmSync(APP, { recursive: true, force: true });
+  run('ditto', [bundle, APP]);
+  const size = run('du', ['-sh', APP]).split('\t')[0];
+  console.log(`built ${APP} (${size}, ${asar.files} files in app.asar)`);
+} finally {
+  rmSync(stage, { recursive: true, force: true });
+}
+
+/** node_modules/electron/dist/Electron.app, downloaded by electron's own installer when missing. */
+function installedElectron() {
+  const app = join(ELECTRON, 'dist/Electron.app');
+  if (!existsSync(join(app, 'Contents/MacOS/Electron'))) {
+    step('installing the Electron binary (node_modules/electron/install.js)');
+    run(process.execPath, [join(ELECTRON, 'install.js')], { stdio: 'inherit' });
+  }
+  return app;
+}
+
+function archOf(app) {
+  const a = run('lipo', ['-archs', join(app, 'Contents/MacOS/Electron')]).trim();
+  return a === 'x86_64' ? 'x64' : a;
+}
+
+/** Electron.app for `arch`, the same version as node_modules', through @electron/get (cached, checksummed). */
+function downloadElectron(arch, into) {
+  step(`fetching Electron for ${arch}`);
+  const req = createRequire(join(ELECTRON, 'package.json'));
+  const script = `
+    const { downloadArtifact } = require(${JSON.stringify(req.resolve('@electron/get'))});
+    downloadArtifact({ version: ${JSON.stringify(pkg.devDependencies.electron)}, artifactName: 'electron', platform: 'darwin', arch: ${JSON.stringify(arch)},
+      checksums: require(${JSON.stringify(join(ELECTRON, 'checksums.json'))}) })
+      .then((p) => process.stdout.write(p), (e) => { console.error(e); process.exit(1); });`;
+  const zip = run(process.execPath, ['-e', script]).trim();
+  const dir = join(into, `electron-${arch}`);
+  mkdirSync(dir);
+  run('ditto', ['-x', '-k', zip, dir]);
+  return join(dir, 'Electron.app');
+}
+
+/** Adds `other`'s architecture to `base` in place: Mach-O files merged with lipo, identical files kept, files only in `other` copied. */
+function mergeUniversal(base, other) {
+  step('merging architectures');
+  const isMachO = (f) => {
+    const b = readFileSync(f).subarray(0, 4).readUInt32BE(0);
+    return [0xfeedface, 0xfeedfacf, 0xcefaedfe, 0xcffaedfe, 0xcafebabe].includes(b);
+  };
+  const walk = (dir) => {
+    for (const name of readdirSync(dir)) {
+      const p = join(dir, name);
+      const rel = relative(other, p);
+      const q = join(base, rel);
+      const st = lstatSync(p);
+      if (st.isSymbolicLink()) continue;
+      if (st.isDirectory()) {
+        if (!existsSync(q)) run('ditto', [p, q]);
+        else walk(p);
+        continue;
+      }
+      if (!existsSync(q)) {
+        copyFileSync(p, q);
+        continue;
+      }
+      const a = readFileSync(q);
+      const b = readFileSync(p);
+      if (a.equals(b)) continue;
+      if (isMachO(q) && isMachO(p)) run('lipo', ['-create', q, p, '-output', q]);
+      else throw new Error(`cannot merge ${rel}: it differs between the architectures and is not Mach-O`);
+    }
+  };
+  walk(other);
+}
+
+/** The badged icon (badge-icon.swift); the native icon as it is when Swift is not available. */
+function makeIcon(icns, work) {
+  const iconset = join(work, 'AppIcon.iconset');
+  const r = spawnSync('swift', [join(HERE, 'badge-icon.swift'), join(REPO, 'client/Resources/AppIcon.icns'), iconset], { stdio: ['ignore', 'inherit', 'inherit'] });
+  if (r.status !== 0) {
+    console.warn('[package] warning: could not badge the icon (swift failed); using the native app icon');
+    return;
+  }
+  run('iconutil', ['-c', 'icns', iconset, '-o', icns]);
+}

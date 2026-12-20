@@ -13,7 +13,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "check:wire": "tsc -p tsconfig.wire.json --noEmit",
     "test": "node --test \"test/**/*.test.ts\"",
-    "e2e": "node build.mjs && node test/e2e/run.mjs"
+    "e2e": "node build.mjs && node test/e2e/run.mjs",
+    "package": "node scripts/package-mac.mjs"
   },
   "devDependencies": {
     "@preact/signals": "2.12.0",
