@@ -3,6 +3,10 @@
 
 import type { Appearance } from './appearance.ts';
 import type { MenuItemSpec, MessageBoxResult, MessageBoxSpec } from './menu.ts';
+import type { ShortcutOverrides } from './shortcuts.ts';
+
+/** How an action run reached the page: its own key press, another window's (forward), the menu's accelerator (key), or a menu click. */
+export type ActionSource = 'page' | 'forward' | 'key' | 'menu';
 
 export type ServerCheck = { ok: true; name?: string; id?: string; detail?: string } | { ok: false; error: string };
 
@@ -49,4 +53,30 @@ export interface Bridge {
   openSettings(tab?: SettingsTab, addServer?: boolean): Promise<void>;
   /** Settings window only: the main process asks it to show a tab. */
   onSettingsTab(fn: (tab: SettingsTab, addServer: boolean) => void): () => void;
+
+  // Shortcuts (main process owns shortcuts.json: src/main/shortcuts.ts).
+  getShortcuts(): Promise<ShortcutOverrides>;
+  /** Replaces the changed shortcuts; every window gets onShortcuts, the menus rebuild. */
+  setShortcuts(overrides: ShortcutOverrides): Promise<ShortcutOverrides>;
+  onShortcuts(fn: (overrides: ShortcutOverrides) => void): () => void;
+  /** Settings records a key: the menus give up their configurable keys meanwhile. */
+  setRecording(on: boolean): Promise<void>;
+
+  // Menus and actions (src/main/menu.ts).
+  /** Main window: which actions can run now, for the menu's enabled states. */
+  reportActions(states: Record<string, boolean>): void;
+  /** Another window: a key for an action of the main window. */
+  forwardAction(id: string): void;
+  /** Main window: run an action (a menu item, or a key another window or the menu read). */
+  onMenuAction(fn: (id: string, source: ActionSource) => void): () => void;
+
+  // Shell (src/main/main.ts, lifecycle.ts).
+  /** Main window: the selection changed (a new main window starts on it). */
+  reportSelection(ref: { server: string; session: string } | null): void;
+  /** The selection to start on: the last main window's, or a clicked notification's. */
+  initialSelection(): Promise<{ server: string; session: string } | null>;
+  /** Select a session (a clicked notification). */
+  onSelect(fn: (ref: { server: string; session: string }) => void): () => void;
+  /** The window closes or the app quits: `fn` writes what the page holds; the main process waits for it. */
+  onFlush(fn: () => Promise<void>): () => void;
 }

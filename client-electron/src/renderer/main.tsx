@@ -11,12 +11,17 @@ import { provideLocalCache } from './settings/local-cache.ts';
 import { select, selection } from './state/navigation.ts';
 import { initAppearance, lang, registerTextSizeActions } from './state/appearance.ts';
 import { initServerVisibility } from './state/server-visibility.ts';
-import { runAction } from './state/actions.ts';
+import { registerAction, runAction } from './state/actions.ts';
+import { bridge, hasBridge } from './ui/bridge.ts';
 import * as sessionView from './session/session-view.tsx';
 import * as sidebar from './sidebar/sidebar.tsx';
 import { SettingsWindow } from './settings/settings.tsx';
 import './settings/slots.ts';
 import { prompt } from './ui/sheet.tsx';
+import { initShortcuts } from './state/shortcuts.ts';
+import { dispatched, installShortcuts } from './app/shortcuts.ts';
+import { installFlush } from './app/lifecycle.ts';
+import { followShell } from './app/shell.ts';
 
 function Root({ settings }: { settings: boolean }) {
   // Reading lang here re-renders (and the key rebuilds) everything on a language switch.
@@ -25,16 +30,22 @@ function Root({ settings }: { settings: boolean }) {
 
 async function main() {
   const settings = new URLSearchParams(location.search).get('view') === 'settings';
-  await Promise.all([initAppearance(), initServerVisibility()]);
+  document.documentElement.dataset.platform = hasBridge() ? bridge().platform : '';
+  await Promise.all([initAppearance(), initServerVisibility(), initShortcuts()]);
   registerTextSizeActions();
+  // Keys for the configurable shortcuts; the main window runs them, Settings forwards them there.
+  installShortcuts({ main: !settings });
+  installFlush();
   // Settings → Servers: the cache row (the network process keeps the cache).
   provideLocalCache({ size: cacheSize, clear: clearCache });
   startServers({ sessions: !settings });
   net.listen(window);
   render(<Root settings={settings} />, document.getElementById('root')!);
+  // The main window starts on the last selection and follows notification clicks.
+  if (!settings) void followShell();
   // For end-to-end tests and debugging from the devtools console (no secrets here).
   Object.assign(window, {
-    __binary: { list, servers, selection, select, runAction, kit: { prompt }, session: () => sessionView.current, transcript: () => sessionView.transcript, listView: () => sidebar.listView },
+    __binary: { list, servers, selection, select, runAction, registerAction, dispatched, kit: { prompt }, session: () => sessionView.current, transcript: () => sessionView.transcript, listView: () => sidebar.listView },
   });
 }
 

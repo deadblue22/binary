@@ -1,8 +1,12 @@
 // Electron main process: settings paths, the server list (tokens stay here
-// and in the network process), the network utility process, and the window.
-// Each renderer gets a MessagePort straight to the network process.
+// and in the network process), the network utility process, the windows,
+// the application menu, notifications and the badge, and the app's
+// lifecycle (one instance; closing the last window keeps it running on
+// macOS; quitting writes everything back first). Each renderer gets a
+// MessagePort straight to the network process; so does the main process
+// itself, for notifications (session-watch.ts), so they run with no window.
 
-import { app, BrowserWindow, ipcMain, MessageChannelMain, nativeTheme, protocol, shell, utilityProcess, type UtilityProcess } from 'electron';
+import { app, BrowserWindow, ipcMain, MessageChannelMain, nativeTheme, protocol, screen, shell, utilityProcess, type MessagePortMain, type UtilityProcess } from 'electron';
 import { readFileSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { binaryHome, settingsDir } from './paths.ts';
@@ -10,9 +14,14 @@ import { localServer, ServerList } from './servers.ts';
 import { ClientFiles } from './files.ts';
 import { AppearanceStore } from './appearance.ts';
 import { installUiIpc } from './ui.ts';
-import { configureSettings, openSettings, type SettingsTab } from './settings-window.ts';
-import type { MainToNet, NetToMain } from '../shared/protocol.ts';
+import { configureSettings, openSettings, settingsWindow, type SettingsTab } from './settings-window.ts';
+import type { MainToNet, NetToMain, NetToRenderer } from '../shared/protocol.ts';
 import { acceptLanguage, tr } from '../shared/i18n.ts';
+import { ShortcutStore } from './shortcuts.ts';
+import { AppMenu } from './menu.ts';
+import { Notifier, type NotifierSink } from './notifier.ts';
+import { flushWindow, runQuitHooks } from './lifecycle.ts';
+import { MIN_HEIGHT, minWidth, readFrame, usableFrame, writeFrame, type WindowFrame } from './window-state.ts';
 
 const DIST = join(__dirname, '..');
 const background = process.env.BINARY_ELECTRON_BACKGROUND === '1';
@@ -21,6 +30,9 @@ const background = process.env.BINARY_ELECTRON_BACKGROUND === '1';
 const dir = settingsDir(app.getPath('appData'));
 app.setPath('userData', dir);
 app.setName('Binary Electron');
+// One instance per settings folder: a second launch brings the first forward and ends.
+const primary = app.requestSingleInstanceLock();
+if (!primary) app.quit();
 if (background) {
   // Test runs: no focus stealing, and frame callbacks keep running unfocused.
   app.commandLine.appendSwitch('disable-renderer-backgrounding');
@@ -32,8 +44,27 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: t
 const servers = new ServerList(join(dir, 'servers.json'));
 const files = new ClientFiles(dir);
 const appearance = new AppearanceStore(files, join(DIST, 'renderer', 'zh-Hans.json'));
+const shortcuts = new ShortcutStore(files);
 let net: UtilityProcess | undefined;
 let win: BrowserWindow | undefined;
+const e2e = !!process.env.BINARY_ELECTRON_E2E;
+/** Tests: notifications and the badge are recorded here, never shown. */
+const sink: NotifierSink | undefined = e2e ? { notes: [], badge: 0 } : undefined;
+/** The selection the main window last had, or one a notification asked for: a new main window starts on it. */
+let lastSelection: { server: string; session: string } | null = null;
+let secondInstances = 0;
+
+const mainWindow = () => (win && !win.isDestroyed() ? win : undefined);
+
+const notifier = new Notifier({ open: (server, session) => openSession(server, session), sink });
+const menu = new AppMenu({
+  shortcuts,
+  appearance,
+  mainWindow,
+  openSettings: () => {
+    openSettings();
+  },
+});
 
 const MIME: Record<string, string> = {
   '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
@@ -98,9 +129,25 @@ function startNet(): void {
       console.error(`network process exited (${code}); restarting`);
       startNet();
       if (win && !win.isDestroyed()) connectRenderer(win);
+      const sw = settingsWindow();
+      if (sw) connectRenderer(sw);
     }
   });
+  watchSessions();
   sendConfig();
+}
+
+let watchPort: MessagePortMain | undefined;
+
+/** The main process's own port to the network process: session lists for notifications and the badge. */
+function watchSessions(): void {
+  watchPort?.close();
+  notifier.watch.reset();
+  const { port1, port2 } = new MessageChannelMain();
+  net!.postMessage({ t: 'port' } satisfies MainToNet, [port1]);
+  port2.on('message', (e) => notifier.watch.handle(e.data as NetToRenderer));
+  port2.start();
+  watchPort = port2;
 }
 
 /** Hands the renderer one end of a channel whose other end goes to the network process. */
@@ -111,15 +158,15 @@ function connectRenderer(w: BrowserWindow): void {
 }
 
 function createWindow(): BrowserWindow {
+  const frame = usableFrame(readFrame(dir), screen.getAllDisplays().map((d) => d.workArea));
   const w = new BrowserWindow({
-    width: 1280,
-    height: 820,
-    minWidth: 720,
-    minHeight: 480,
+    ...(frame.bounds ?? { width: 1280, height: 820 }),
+    minWidth: minWidth(appearance.value.inspector),
+    minHeight: MIN_HEIGHT,
     show: false,
     title: 'Binary',
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 14, y: 14 },
+    // macOS: content under the title bar, as the Swift window's unified toolbar. Elsewhere the system frame (and its window controls).
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 14, y: 14 } } : {}),
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#16181D' : '#F7F8FA',
     webPreferences: {
       preload: join(DIST, 'main', 'preload.cjs'),
@@ -139,14 +186,70 @@ function createWindow(): BrowserWindow {
     if (/^https?:\/\//.test(url)) void shell.openExternal(url);
   });
   w.webContents.on('did-finish-load', () => connectRenderer(w));
-  w.once('ready-to-show', () => (background ? w.showInactive() : w.show()));
+  w.once('ready-to-show', () => {
+    if (frame.maximized) w.maximize();
+    if (frame.fullScreen) w.setFullScreen(true);
+    if (background) w.showInactive();
+    else w.show();
+  });
+  // The frame, saved a moment after it stops changing and when the window closes.
+  let saveTimer: NodeJS.Timeout | undefined;
+  const saveFrame = () => {
+    clearTimeout(saveTimer);
+    if (w.isDestroyed()) return;
+    const f: WindowFrame = { bounds: w.getNormalBounds(), maximized: w.isMaximized(), fullScreen: w.isFullScreen() };
+    writeFrame(dir, f);
+  };
+  const later = () => {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveFrame, 500);
+  };
+  for (const ev of ['resize', 'move', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen'] as const) w.on(ev as 'resize', later);
+  // Closing: the page writes what it holds (drafts) first.
+  let flushedOnClose = false;
+  w.on('close', (e) => {
+    saveFrame();
+    if (quitting || flushedOnClose) return;
+    e.preventDefault();
+    flushedOnClose = true;
+    void flushWindow(w).then(() => {
+      if (!w.isDestroyed()) w.close();
+    });
+  });
+  w.on('closed', () => {
+    clearTimeout(saveTimer);
+    if (win === w) {
+      win = undefined;
+      menu.windowClosed();
+    }
+  });
+  notifier.windowCreated(w);
   void w.loadURL('app://app/renderer/index.html');
   return w;
+}
+
+/** The main window, opened when none is (the Dock icon, a notification, a second launch); brought forward unless in the background (tests). */
+function showMain(): BrowserWindow {
+  const w = mainWindow() ?? (win = createWindow());
+  if (!background) {
+    if (w.isMinimized()) w.restore();
+    if (w.isVisible()) w.focus();
+    app.focus({ steal: true });
+  }
+  return w;
+}
+
+/** A notification's click: activate and select the session (Navigation.selection). */
+function openSession(server: string, session: string): void {
+  lastSelection = { server, session };
+  const w = showMain();
+  if (!w.webContents.isLoading()) w.webContents.send('shell:select', lastSelection);
 }
 
 let quitting = false;
 
 app.whenReady().then(async () => {
+  if (!primary) return;
   if (background) app.setActivationPolicy?.('accessory');
   protocol.handle('app', (req) => {
     const url = new URL(req.url);
@@ -165,7 +268,16 @@ app.whenReady().then(async () => {
   // A new language: the network process re-sends Accept-Language and reconnects every stream.
   appearance.onChange((a, old) => {
     if (a.language !== old.language) sendConfig();
+    if (a.inspector !== old.inspector) mainWindow()?.setMinimumSize(minWidth(a.inspector), MIN_HEIGHT);
   });
+  shortcuts.load();
+  shortcuts.install();
+  menu.install();
+  // The main window's selection, for the next main window (the Swift Navigation store outlives windows).
+  ipcMain.on('shell:selection', (e, ref: { server: string; session: string } | null) => {
+    if (e.sender === mainWindow()?.webContents) lastSelection = ref;
+  });
+  ipcMain.handle('shell:initial-selection', () => lastSelection);
   installUiIpc(files);
   configureSettings({ dist: DIST, connect: connectRenderer, background });
   ipcMain.handle('settings:open', (_e, tab?: SettingsTab, addServer?: boolean) => {
@@ -211,9 +323,9 @@ app.whenReady().then(async () => {
   });
 
   win = createWindow();
-  if (process.env.BINARY_ELECTRON_E2E) {
+  if (e2e) {
     // End-to-end tests: a script driving the window (test/e2e/).
-    const { run } = require(process.env.BINARY_ELECTRON_E2E) as { run: (ctx: unknown) => Promise<void> };
+    const { run } = require(process.env.BINARY_ELECTRON_E2E!) as { run: (ctx: unknown) => Promise<void> };
     const w = win;
     w.webContents.once('did-finish-load', () => {
       const exit = (code: number) => {
@@ -224,7 +336,17 @@ app.whenReady().then(async () => {
           app.exit(code);
         });
       };
-      run({ win: w, evaluate: (js: string) => w.webContents.executeJavaScript(js), app, openSettings, appearance }).then(
+      const shellHooks = {
+        mainWindow,
+        showMain,
+        menu,
+        notifier,
+        sink,
+        shortcuts,
+        secondInstances: () => secondInstances,
+        dir,
+      };
+      run({ win: w, evaluate: (js: string) => w.webContents.executeJavaScript(js), app, openSettings, appearance, shell: shellHooks }).then(
         () => exit(0),
         (err: unknown) => {
           console.error('E2E FAILED:', err);
@@ -265,8 +387,9 @@ async function testServer(url: string, token: string): Promise<{ ok: true; name:
   }
 }
 
-// Quitting writes back what the cache holds (transcripts waiting out their
-// pause, the session lists) before the network process ends.
+// Quitting writes back what every window holds (drafts), then what main
+// process modules hold (onQuit), then what the cache holds (transcripts
+// waiting out their pause, the session lists), before the network process ends.
 let flushed = false;
 app.on('before-quit', (e) => {
   quitting = true;
@@ -275,15 +398,31 @@ app.on('before-quit', (e) => {
     return;
   }
   e.preventDefault();
-  void ask({ t: 'flush', id: nextRequest++ }, 3000).then(() => {
+  if (flushing) return;
+  flushing = true;
+  void (async () => {
+    await Promise.all(BrowserWindow.getAllWindows().map((w) => flushWindow(w)));
+    await runQuitHooks();
+    await ask({ t: 'flush', id: nextRequest++ }, 3000);
     flushed = true;
     net?.kill();
     app.quit();
-  });
+  })();
+});
+let flushing = false;
+
+// macOS: the app stays with no window (streams, notifications and the badge
+// go on) and the Dock icon opens one again. Windows and Linux have no Dock
+// to bring it back from, so closing the last window quits there.
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
 });
 
-app.on('window-all-closed', () => app.quit());
-
 app.on('activate', () => {
-  if (!BrowserWindow.getAllWindows().length) win = createWindow();
+  if (primary && app.isReady() && !mainWindow()) win = createWindow();
+});
+
+app.on('second-instance', () => {
+  secondInstances++;
+  if (app.isReady()) showMain();
 });

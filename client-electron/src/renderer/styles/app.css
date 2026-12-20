@@ -71,3 +71,12 @@ input, textarea { font: inherit; color: var(--text); }
 .ind.history, .ind.paused { width: 13px; height: 13px; background: var(--text-muted); -webkit-mask: var(--icon) center / 13px no-repeat; }
 .ind.history { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5'%3E%3Cpath d='M2.5 8a5.5 5.5 0 105.5-5.5c-2 0-3.6 1-4.6 2.5M3 2v3h3M8 5v3.5l2 1.5'/%3E%3C/svg%3E"); }
 .ind.paused { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5'%3E%3Ccircle cx='8' cy='8' r='6.5'/%3E%3Cpath d='M6.5 5.5v5M9.5 5.5v5'/%3E%3C/svg%3E"); }
+
+/* ---- window shell: the sidebar toggle (ContentView's toolbar button) ---- */
+.app { position: relative; }
+.app > .sidebar-toggle { position: absolute; z-index: 5; top: 9px; left: 8px; color: var(--text-muted); }
+:root[data-platform="darwin"] .app > .sidebar-toggle { left: 78px; }
+.app.no-sidebar { grid-template-columns: 0 0 1fr; }
+.app.no-sidebar > .sidebar, .app.no-sidebar > .divider { visibility: hidden; overflow: hidden; }
+.app.no-sidebar .detail .toolbar { padding-left: 44px; }
+:root[data-platform="darwin"] .app.no-sidebar .detail .toolbar { padding-left: 114px; }

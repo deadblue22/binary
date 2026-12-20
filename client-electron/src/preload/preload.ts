@@ -37,6 +37,20 @@ const bridge: Bridge = {
   messageBox: (spec) => ipcRenderer.invoke('ui:message-box', spec),
   openSettings: (tab, addServer) => ipcRenderer.invoke('settings:open', tab, addServer),
   onSettingsTab: (fn) => listen('settings:tab', fn),
+  getShortcuts: () => ipcRenderer.invoke('shortcuts:get'),
+  setShortcuts: (o) => ipcRenderer.invoke('shortcuts:set', o),
+  onShortcuts: (fn) => listen('shortcuts', fn),
+  setRecording: (on) => ipcRenderer.invoke('shortcuts:recording', on),
+  reportActions: (states) => ipcRenderer.send('actions:states', states),
+  forwardAction: (id) => ipcRenderer.send('actions:forward', id),
+  onMenuAction: (fn) => listen('menu:action', fn),
+  reportSelection: (ref) => ipcRenderer.send('shell:selection', ref),
+  initialSelection: () => ipcRenderer.invoke('shell:initial-selection'),
+  onSelect: (fn) => listen('shell:select', fn),
+  onFlush: (fn) =>
+    listen('shell:flush', (id: number) => {
+      void fn().finally(() => ipcRenderer.send('shell:flushed', id));
+    }),
 };
 
 contextBridge.exposeInMainWorld('binary', bridge);
