@@ -114,7 +114,7 @@ function ToolCard({ req, ctl, busy, respond, setDefault }: { req: PermissionRequ
     <div class="perm-body">
       {c.agentLine && s && (
         <>
-          <div class="perm-agent"><AgentIcon kind={agent} /><b>{agentName(agent)}</b><span class="dim">{conn?.view.name || conn?.info?.name || ''}</span></div>
+          <div class="perm-agent"><AgentIcon kind={agent} /><b>{agentName(agent)}</b><span class="dim">{conn ? conn.view.name || conn.info?.name || conn.view.url : ''}</span></div>
           <div class="perm-cwd" title={s.cwd}>{s.cwd}</div>
         </>
       )}
