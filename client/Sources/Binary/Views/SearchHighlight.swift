@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Applied after Markdown styling, so cached text and copyable content stay intact.
-struct SearchHighlight {
+struct SearchHighlight: Equatable {
     var query = ""
     var selected = false
 

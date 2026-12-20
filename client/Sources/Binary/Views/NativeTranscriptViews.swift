@@ -9,7 +9,7 @@ import AppKit
 
 /// Shows a layout's shapes and text as tiles drawn off the main thread (see
 /// NativeRaster); a click on text turns it into a text view.
-class NativeBoxView: NSView, NativeTileClient {
+class NativeBoxView: NSView, NativeTileClient, NSViewToolTipOwner {
     private(set) var ops: [NativeOp] = []
     private(set) var texts: [NativeTextBox] = []
     private(set) var hits: [NativeHit] = []
@@ -18,6 +18,8 @@ class NativeBoxView: NSView, NativeTileClient {
     var onHit: (NativeHit.Action) -> Void = { _ in }
     /// Called before a text view takes one of the texts (they may be changing on another thread).
     var beforeLive: () -> Void = {}
+    /// Called when a text view comes over a text (it may take the selection).
+    var onLive: () -> Void = {}
     var linkRouter: NSTextViewDelegate?
     weak var raster: NativeRaster?
     /// Names what the content shows (0: nothing); tiles are cached by it.
@@ -31,6 +33,7 @@ class NativeBoxView: NSView, NativeTileClient {
     /// Tiles in view may arrive a frame late; until then the last ones stay (a streaming message).
     var lagging = false
     private var hovers = false
+    private var hitHovers = false
     /// Text views put over texts that were clicked, by text index.
     private var live: [Int: NSTextView] = [:]
     /// Nonzero while there are text views: tiles leave their texts out.
@@ -49,6 +52,10 @@ class NativeBoxView: NSView, NativeTileClient {
     /// The pointer is over the view (rows that draw a hover state).
     var hover = false {
         didSet { if hover != oldValue, hovers { refreshTiles() } }
+    }
+    /// The hit under the pointer (-1: none), for hits drawn differently under it (buttons).
+    var hoverHit = -1 {
+        didSet { if hoverHit != oldValue, hitHovers { refreshTiles() } }
     }
 
     override init(frame: NSRect) {
@@ -95,6 +102,8 @@ class NativeBoxView: NSView, NativeTileClient {
         self.source = source
         self.origin = origin
         hovers = ops.contains { if case .hover = $0 { return true } else { return false } }
+        hitHovers = ops.contains { if case .hoverHit = $0 { return true } else { return false } }
+        updateToolTips()
         if size != contentSize || strip != self.strip {
             contentSize = size
             self.strip = strip
@@ -119,14 +128,19 @@ class NativeBoxView: NSView, NativeTileClient {
 
     var hasLiveText: Bool { !live.isEmpty }
 
+    /// A text view here has a selection or the keyboard: the row must not be recycled while it does.
+    var holdsSelection: Bool {
+        live.values.contains { $0.selectedRange().length > 0 || window?.firstResponder === $0 }
+    }
+
     private var picture: NativePicture {
-        NativePicture(ops: ops, texts: texts, hover: hover, skip: Set(live.keys))
+        NativePicture(ops: ops, texts: texts, hover: hover, hoverHit: hoverHit, skip: Set(live.keys))
     }
 
     private func key(_ i: Int) -> NativeTileKey? {
         guard let raster, source != 0 else { return nil }
-        return NativeTileKey(source: source, tile: i, hover: hovers && hover, live: liveToken, look: raster.look.id,
-                             phase: grid.phaseKey(scale: raster.look.scale))
+        return NativeTileKey(source: source, tile: i, hover: hovers && hover, hit: hitHovers ? hoverHit : -1, live: liveToken,
+                             look: raster.look.id, phase: grid.phaseKey(scale: raster.look.scale))
     }
 
     /// Shows the tiles that meet `want`; those that meet `visible` are drawn
@@ -235,35 +249,124 @@ class NativeBoxView: NSView, NativeTileClient {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    override func mouseDown(with event: NSEvent) {
+    /// A link pressed and not yet released: the text it is in and the link.
+    private var pressedLink: (text: Int, link: Any)?
+
+    private func local(_ event: NSEvent) -> CGPoint {
         let p = convert(event.locationInWindow, from: nil)
-        let local = CGPoint(x: p.x - origin.x, y: p.y - origin.y)
-        if let hit = hits.first(where: { $0.rect.contains(local) }) {
-            pressed = hit
+        return CGPoint(x: p.x - origin.x, y: p.y - origin.y)
+    }
+
+    /// The hit at a point of the content: buttons over text before the text itself.
+    func hitIndex(at local: CGPoint) -> Int? {
+        hits.firstIndex { $0.rect.contains(local) && !$0.overText }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let local = local(event)
+        if let i = hitIndex(at: local) {
+            pressed = hits[i]
             return
         }
-        if let i = texts.firstIndex(where: { $0.frame.contains(local) }), live[i] == nil {
-            let tv = makeLive(i)
-            window?.makeFirstResponder(tv)
+        if let i = texts.firstIndex(where: { $0.frame.contains(local) }) {
+            // A link opens on the first click, without turning the text into a text view first.
+            if live[i] == nil, let link = texts[i].link(at: local) {
+                pressedLink = (i, link)
+                return
+            }
+            let tv = live[i] ?? makeLive(i)
+            if window?.firstResponder !== tv { window?.makeFirstResponder(tv) }
+            // Tracks the press until the button is released.
             tv.mouseDown(with: event)
+            // A click that selected nothing on a text that is also a button (a long system line): the button's.
+            if let hit = hits.first(where: { $0.overText && $0.rect.contains(local) }), tv.selectedRange().length == 0 {
+                onHit(hit.action)
+            }
             return
         }
         super.mouseDown(with: event)
     }
 
     override func mouseUp(with event: NSEvent) {
-        defer { pressed = nil }
+        defer {
+            pressed = nil
+            pressedLink = nil
+        }
+        let local = local(event)
+        if let pressedLink {
+            if pressedLink.text < texts.count, let link = texts[pressedLink.text].link(at: local) {
+                Self.open(link, router: linkRouter)
+            }
+            return
+        }
         guard let pressed else { return super.mouseUp(with: event) }
-        let p = convert(event.locationInWindow, from: nil)
-        if pressed.rect.contains(CGPoint(x: p.x - origin.x, y: p.y - origin.y)) { onHit(pressed.action) }
+        if pressed.rect.contains(local) {
+            onHit(pressed.action)
+            if !pressed.feedback.isEmpty { showFeedback(pressed) }
+        }
+    }
+
+    /// Opens a link as a text view would: files in Binary's preview, the rest in the browser (FlowText.LinkRouter).
+    static func open(_ link: Any, router: NSTextViewDelegate?) {
+        guard let url = (link as? URL) ?? (link as? String).flatMap({ URL(string: $0) }) else { return }
+        if let handler = (router as? FlowText.LinkRouter)?.handler {
+            handler.open(url)
+        } else {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     /// The cursor over this view's content at `point` (in this view).
     func cursor(at point: CGPoint) -> NSCursor {
         let local = CGPoint(x: point.x - origin.x, y: point.y - origin.y)
-        if hits.contains(where: { $0.rect.contains(local) }) { return .arrow }
-        if texts.contains(where: { $0.frame.contains(local) }) { return .iBeam }
+        if hitIndex(at: local) != nil { return .arrow }
+        if let i = texts.firstIndex(where: { $0.frame.contains(local) }) {
+            return texts[i].link(at: local) != nil ? .pointingHand : .iBeam
+        }
         return .arrow
+    }
+
+    // MARK: Feedback and tooltips
+
+    private var feedbackLayer: CALayer?
+    private var feedbackWork: DispatchWorkItem?
+
+    /// Shows a hit's feedback ("Copied") over it for a moment.
+    private func showFeedback(_ hit: NativeHit) {
+        feedbackWork?.cancel()
+        feedbackLayer?.removeFromSuperlayer()
+        guard let raster else { return }
+        let look = raster.look
+        let rect = hit.rect.offsetBy(dx: origin.x, dy: origin.y)
+        let picture = NativePicture(ops: hit.feedback.map { $0 }, texts: [])
+        // Its ops may reach a little past the hit (a wider "Copied"): drawn with room on the left.
+        let area = CGRect(x: -40, y: 0, width: hit.rect.width + 40, height: hit.rect.height)
+        guard let drawn = NativePainter.render(picture, rect: area, look: look) else { return }
+        let l = CALayer()
+        l.actions = Self.still
+        l.contentsScale = look.scale
+        l.contents = drawn.surface
+        l.frame = CGRect(x: rect.minX - 40, y: rect.minY, width: area.width, height: area.height)
+        layer?.addSublayer(l)
+        feedbackLayer = l
+        let work = DispatchWorkItem { [weak self, weak l] in
+            l?.removeFromSuperlayer()
+            if self?.feedbackLayer === l { self?.feedbackLayer = nil }
+        }
+        feedbackWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
+    }
+
+    private func updateToolTips() {
+        removeAllToolTips()
+        for hit in hits where hit.tooltip != nil {
+            addToolTip(hit.rect.offsetBy(dx: origin.x, dy: origin.y), owner: self, userData: nil)
+        }
+    }
+
+    func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
+        let local = CGPoint(x: point.x - origin.x, y: point.y - origin.y)
+        return hits.first { $0.rect.contains(local) && $0.tooltip != nil }?.tooltip ?? ""
     }
 
     /// A text view on the text's own storage and layout, over where it is drawn.
@@ -286,6 +389,7 @@ class NativeBoxView: NSView, NativeTileClient {
         addSubview(tv)
         live[i] = tv
         liveToken = NativeSerial.next()
+        onLive()
         refreshTiles()
         return tv
     }
@@ -425,9 +529,74 @@ final class NativeRowView: NativeBoxView {
         show(ops: layout.ops, texts: layout.texts, hits: layout.hits, origin: origin, source: layout.serial, size: Self.size(layout),
              strip: Self.strip(layout))
         placeParts(layout, origin: origin)
+        if layout.images == nil, let imageStrip, !imageStrip.isHidden {
+            imageStrip.clear()
+            imageStrip.isHidden = true
+        }
     }
 
     override var hasLiveText: Bool { super.hasLiveText || scrollers.contains { !$0.isHidden && $0.content.hasLiveText } }
+
+    override var holdsSelection: Bool { super.holdsSelection || scrollers.contains { !$0.isHidden && $0.content.holdsSelection } }
+
+    // MARK: Mark
+
+    /// The search match or jump target mark behind the content (TableRowContent's focus background).
+    private lazy var markLayer: CALayer = {
+        let l = CALayer()
+        l.cornerRadius = 8
+        l.cornerCurve = .continuous
+        l.zPosition = -2
+        l.opacity = 0
+        layer?.addSublayer(l)
+        return l
+    }()
+    private(set) var marked = false
+
+    /// Shows or hides the mark around `content` (view coordinates); fades as SwiftUI's does when `animated`.
+    func setMarked(_ on: Bool, content: CGRect, color: NSColor, animated: Bool) {
+        guard on || marked else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        markLayer.frame = content.insetBy(dx: -6, dy: -6)
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            markLayer.backgroundColor = color.withAlphaComponent(0.14).cgColor
+        }
+        CATransaction.commit()
+        guard on != marked else { return }
+        marked = on
+        if animated {
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = markLayer.presentation()?.opacity ?? markLayer.opacity
+            fade.toValue = on ? 1 : 0
+            fade.duration = on ? 0.2 : 0.6
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            markLayer.add(fade, forKey: "fade")
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        markLayer.opacity = on ? 1 : 0
+        CATransaction.commit()
+    }
+
+    // MARK: Images
+
+    private var imageStrip: NativeImageStrip?
+
+    /// A user message's images, in the strip its layout keeps for them.
+    func showImages(_ slots: [NativeImageStrip.Slot], style: NativeStyle, load: @escaping (String) async -> NSImage?,
+                    open: @escaping (NSImage, String?) -> Void) {
+        guard let layout, let strip = layout.images else { return }
+        let view = imageStrip ?? {
+            let v = NativeImageStrip(frame: .zero)
+            addSubview(v)
+            imageStrip = v
+            return v
+        }()
+        view.isHidden = false
+        view.frame = strip.rect.offsetBy(dx: origin.x, dy: origin.y)
+        view.show(slots, height: strip.height, style: style, load: load, open: open)
+    }
 
     override func refreshTiles(want: CGRect, visible: CGRect) {
         super.refreshTiles(want: want, visible: visible)
@@ -447,6 +616,7 @@ final class NativeRowView: NativeBoxView {
             scrollers[i].show(shifted, linkRouter: linkRouter, raster: raster)
             scrollers[i].content.onHit = onHit
             scrollers[i].content.beforeLive = beforeLive
+            scrollers[i].content.onLive = onLive
         }
         for box in scrollers.dropFirst(layout.scrollers.count) where !box.isHidden {
             box.content.clearContent()
@@ -470,6 +640,10 @@ final class NativeRowView: NativeBoxView {
     /// Before the view shows another row.
     func recycle() {
         hover = false
+        hoverHit = -1
+        setMarked(false, content: .zero, color: .clear, animated: false)
+        imageStrip?.clear()
+        imageStrip?.isHidden = true
         clearContent()
         for box in scrollers where !box.isHidden { box.content.clearContent() }
         for s in spinners { s.stopAnimation(nil) }
@@ -478,9 +652,200 @@ final class NativeRowView: NativeBoxView {
     }
 }
 
+/// A user message's images (UserMessageView): thumbnails side by side, scrolling sideways when
+/// they don't fit; a click on one opens it larger. Drawn on the main thread: few rows have images.
+final class NativeImageStrip: NSView, NSViewToolTipOwner {
+    enum Slot {
+        /// An image of the transcript, loaded by key (nil: not available).
+        case remote(String?)
+        /// An image of a message being sent.
+        case local(NSImage)
+    }
+
+    private var slots: [Slot] = []
+    private var images: [NSImage?] = []
+    private var failed: [Bool] = []
+    private var height: CGFloat = 0
+    private var style: NativeStyle?
+    private var offset: CGFloat = 0
+    private var loading: [Task<Void, Never>] = []
+    private var open: (NSImage, String?) -> Void = { _, _ in }
+    private var pressed: Int?
+
+    override var isFlipped: Bool { true }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ slots: [Slot], height: CGFloat, style: NativeStyle, load: @escaping (String) async -> NSImage?,
+              open: @escaping (NSImage, String?) -> Void) {
+        let same = self.slots.count == slots.count && zip(self.slots, slots).allSatisfy { a, b in
+            switch (a, b) {
+            case (.remote(let x), .remote(let y)): return x == y
+            case (.local(let x), .local(let y)): return x === y
+            default: return false
+            }
+        }
+        self.open = open
+        self.style = style
+        self.height = height
+        guard !same else { return }
+        clear()
+        self.slots = slots
+        images = slots.map { if case .local(let image) = $0 { return image } else { return nil } }
+        failed = slots.map { if case .remote(nil) = $0 { return true } else { return false } }
+        for (i, slot) in slots.enumerated() {
+            guard case .remote(let key?) = slot else { continue }
+            loading.append(Task { @MainActor [weak self] in
+                let image = await load(key)
+                guard let self, !Task.isCancelled, i < self.images.count else { return }
+                self.images[i] = image
+                self.failed[i] = image == nil
+                self.changed()
+            })
+        }
+        changed()
+    }
+
+    func clear() {
+        loading.forEach { $0.cancel() }
+        loading = []
+        slots = []
+        images = []
+        failed = []
+        offset = 0
+        removeAllToolTips()
+        needsDisplay = true
+    }
+
+    private func changed() {
+        offset = min(offset, max(0, contentWidth - bounds.width))
+        removeAllToolTips()
+        for (i, r) in rects().enumerated() where images[i] != nil {
+            if case .remote = slots[i] { addToolTip(r.offsetBy(dx: -offset, dy: 0), owner: self, userData: nil) }
+        }
+        needsDisplay = true
+    }
+
+    /// Each thumbnail's box, 8 pt apart: as tall as the strip and as wide as the image at that
+    /// height, at most 1.6 times the height (RemoteImageThumb's frame); a placeholder is smaller and centered.
+    private func rects() -> [CGRect] {
+        var x: CGFloat = 0
+        return images.map { image in
+            var size = CGSize(width: 120, height: min(height, 90))
+            if let image, image.size.width > 0, image.size.height > 0 {
+                size = CGSize(width: min(height * 1.6, (height * image.size.width / image.size.height).rounded()), height: height)
+            }
+            defer { x += size.width + 8 }
+            return CGRect(x: x, y: ((height - size.height) / 2).rounded(), width: size.width, height: size.height)
+        }
+    }
+
+    private var contentWidth: CGFloat { (rects().last?.maxX ?? 0) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let style else { return }
+        for (i, r) in rects().enumerated() {
+            let rect = r.offsetBy(dx: -offset, dy: 0)
+            guard rect.intersects(dirtyRect) else { continue }
+            let shape = NSBezierPath(roundedRect: rect, xRadius: 10, yRadius: 10)
+            if let image = images[i] {
+                // Fitted into its box, centered.
+                let k = min(rect.width / image.size.width, rect.height / image.size.height)
+                let fit = CGSize(width: image.size.width * k, height: image.size.height * k)
+                NSGraphicsContext.saveGraphicsState()
+                shape.addClip()
+                image.draw(in: CGRect(x: rect.midX - fit.width / 2, y: rect.midY - fit.height / 2, width: fit.width, height: fit.height),
+                           from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+                NSGraphicsContext.restoreGraphicsState()
+                style.border.setStroke()
+                let border = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 9.5, yRadius: 9.5)
+                border.lineWidth = 1
+                border.stroke()
+            } else {
+                style.surfaceAlt.setFill()
+                shape.fill()
+                let failed = self.failed[i]
+                let symbol = NativeSymbols.image(failed ? "photo.badge.exclamationmark" : "photo", size: 20)
+                let text = failed ? NSAttributedString(string: tr("Image unavailable"), attributes: [
+                    .font: style.small, .foregroundColor: style.textFaint]) : nil
+                let iconSize = symbol?.size ?? .zero
+                let textSize = text?.size() ?? .zero
+                let total = iconSize.height + (text == nil ? 0 : 6 + textSize.height)
+                var y = rect.midY - total / 2
+                if let symbol {
+                    let tinted = NativeSymbols.tint(symbol, style.textFaint, scale: window?.backingScaleFactor ?? 2)
+                    tinted.draw(in: CGRect(x: rect.midX - iconSize.width / 2, y: y, width: iconSize.width, height: iconSize.height),
+                                from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+                    y += iconSize.height + 6
+                }
+                text?.draw(at: CGPoint(x: rect.midX - textSize.width / 2, y: y))
+            }
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    // Sideways turns scroll the strip when it is wider than its room; the rest scroll the transcript.
+    override func scrollWheel(with event: NSEvent) {
+        let range = max(0, contentWidth - bounds.width)
+        guard range > 0, abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) else {
+            return nextResponder?.scrollWheel(with: event) ?? ()
+        }
+        let next = min(max(offset - event.scrollingDeltaX * (event.hasPreciseScrollingDeltas ? 1 : 24), 0), range)
+        guard next != offset else { return }
+        offset = next
+        changed()
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    private func index(at event: NSEvent) -> Int? {
+        let p = convert(event.locationInWindow, from: nil)
+        return rects().firstIndex { $0.offsetBy(dx: -offset, dy: 0).contains(p) }
+    }
+
+    override func mouseDown(with event: NSEvent) { pressed = index(at: event) }
+
+    override func mouseUp(with event: NSEvent) {
+        defer { pressed = nil }
+        // Only images of the transcript open larger (RemoteImageThumb).
+        guard let i = index(at: event), i == pressed, let image = images[i], case .remote(let key) = slots[i] else { return }
+        open(image, key)
+    }
+
+    func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
+        tr("Click to enlarge")
+    }
+
+    // MARK: Accessibility
+
+    override func isAccessibilityElement() -> Bool { false }
+
+    override func accessibilityChildren() -> [Any]? {
+        rects().enumerated().map { i, r in
+            let e = NSAccessibilityElement()
+            e.setAccessibilityParent(self)
+            e.setAccessibilityRole(images[i] == nil ? .staticText : .image)
+            e.setAccessibilityLabel(images[i] == nil ? (failed[i] ? tr("Image unavailable") : tr("Image")) : tr("Image"))
+            e.setAccessibilityFrameInParentSpace(r.offsetBy(dx: -offset, dy: 0))
+            return e
+        }
+    }
+}
+
 /// The transcript's document: rows placed by the coordinator.
 final class NativeDocumentView: NSView {
-    weak var coordinator: NativeTranscript.Coordinator?
+    weak var coordinator: NativeTranscriptList.Coordinator?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -510,7 +875,8 @@ final class NativeDocumentView: NSView {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.cursorUpdate, .mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+        // Hover shows in a window in the background too, as SwiftUI's onHover does.
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.cursorUpdate, .mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
                                        owner: self, userInfo: nil))
     }
 
@@ -520,23 +886,29 @@ final class NativeDocumentView: NSView {
         updateHover()
     }
     override func mouseEntered(with event: NSEvent) { updateHover() }
-    override func mouseExited(with event: NSEvent) { setHovered(nil) }
+    override func mouseExited(with event: NSEvent) { setHovered(nil, hit: -1) }
 
     private weak var hovered: NativeRowView?
 
-    /// Highlights the row under the pointer; also after scrolling moved rows under it.
+    /// Highlights the row and the button under the pointer; also after scrolling moved rows under it.
     func updateHover() {
-        guard let window, window.isKeyWindow else { return setHovered(nil) }
+        guard let window, window.isVisible else { return setHovered(nil, hit: -1) }
         let p = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-        guard visibleRect.contains(p) else { return setHovered(nil) }
-        let row = subviews.first { !$0.isHidden && $0.frame.contains(p) } as? NativeRowView
-        setHovered(row?.layout?.hovers == true ? row : nil)
+        guard visibleRect.contains(p) else { return setHovered(nil, hit: -1) }
+        guard let row = subviews.first(where: { !$0.isHidden && $0.frame.contains(p) }) as? NativeRowView else {
+            return setHovered(nil, hit: -1)
+        }
+        let q = row.convert(p, from: self)
+        setHovered(row, hit: row.hitIndex(at: CGPoint(x: q.x - row.origin.x, y: q.y - row.origin.y)) ?? -1)
     }
 
-    private func setHovered(_ row: NativeRowView?) {
-        guard row !== hovered else { return }
-        hovered?.hover = false
+    private func setHovered(_ row: NativeRowView?, hit: Int) {
+        if row !== hovered {
+            hovered?.hover = false
+            hovered?.hoverHit = -1
+        }
         row?.hover = true
+        row?.hoverHit = hit
         hovered = row
     }
 
@@ -544,6 +916,8 @@ final class NativeDocumentView: NSView {
     private func updateCursor(_ event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
         guard let hit = hitTest(convert(p, to: superview)) else { return NSCursor.arrow.set() }
+        // SwiftUI rows set their own.
+        if sequence(first: hit, next: { $0.superview }).contains(where: { $0 is HostedRowCell }) { return }
         if let row = hit as? NativeBoxView {
             row.cursor(at: row.convert(p, from: self)).set()
         } else if hit is NSTextView {

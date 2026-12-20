@@ -22,7 +22,9 @@ final class NativeStyle: @unchecked Sendable {
     // Dynamic colors: they resolve for the view's appearance when drawn.
     let text, textMuted, textFaint, heading, userText, userBubble, userBubbleBorder: NSColor
     let code, codeHeader, border, quoteBar, quoteBackground, surface, surfaceAlt: NSColor
-    let tableHeader, tableRow, tableRowAlt, link, danger, success, warning, focus, hover: NSColor
+    let tableHeader, tableRow, tableRowAlt, link, danger, success, warning, focus, hover, running: NSColor
+    /// Search highlights (SearchHighlight): a match, the selected one, and their text.
+    let searchMatch, searchSelected, searchText: NSColor
     private let tints: [String: NSColor]
 
     /// Heights of the collapsed lines NativeLineCell draws.
@@ -52,7 +54,8 @@ final class NativeStyle: @unchecked Sendable {
         surface = NSColor(c.surface); surfaceAlt = NSColor(c.surfaceAlt)
         tableHeader = NSColor(c.tableHeader); tableRow = NSColor(c.tableRow); tableRowAlt = NSColor(c.tableRowAlt)
         link = NSColor(c.link); danger = NSColor(c.danger); success = NSColor(c.success)
-        warning = NSColor(c.warning); focus = NSColor(c.focus); hover = NSColor(c.hover)
+        warning = NSColor(c.warning); focus = NSColor(c.focus); hover = NSColor(c.hover); running = NSColor(c.running)
+        searchMatch = NSColor(Color.yellow); searchSelected = NSColor(Color.orange); searchText = NSColor(Color.black)
         var tints: [String: NSColor] = [:]
         for name in ["Bash", "BashOutput", "KillShell", "Read", "Grep", "Glob", "Write", "Edit", "MultiEdit", "NotebookEdit",
                      "WebFetch", "WebSearch", "Task", "Agent", "TodoWrite", "ExitPlanMode", "EnterPlanMode",
@@ -94,6 +97,13 @@ struct NativeRowInput {
     var width: CGFloat
     /// Changes with the width and the theme.
     var generation: Int
+    var extras = NativeRowExtras()
+}
+
+/// What else a row's layout depends on, beyond the row itself.
+struct NativeRowExtras: Equatable {
+    /// Search matches in the row's texts.
+    var search = SearchHighlight()
 }
 
 /// One drawing step of a row, in the row's content coordinates (flipped).
@@ -112,6 +122,8 @@ enum NativeOp {
     case unclip
     /// Drawn only while the pointer is over the row (or only while it isn't).
     indirect case hover(Bool, NativeOp)
+    /// Drawn only while the pointer is over hit `Int` of the row (or only while it isn't).
+    indirect case hoverHit(Int, Bool, NativeOp)
 }
 
 /// A part of a row that scrolls on its own: a wide code block, a tall output box.
@@ -131,12 +143,67 @@ struct NativeHit {
     }
     var rect: CGRect
     var action: Action
+    /// What the hit is called, for accessibility (the action's own name when nil).
+    var label: String? = nil
+    var tooltip: String? = nil
+    /// Has ops drawn only under the pointer (.hoverHit with its index).
+    var hovers = false
+    /// Over a selectable text: a press selects, and a click that selected nothing runs the action.
+    var overText = false
+    /// Drawn over the hit for a moment after it ran (Copy's "Copied"), in the hit's coordinates.
+    var feedback: [NativeOp] = []
 }
 
 extension NSAttributedString.Key {
     /// A link while the text is drawn from its layout: TextKit would draw `.link`
     /// in the default link style. It becomes `.link` again under a text view.
     static let nativeLink = NSAttributedString.Key("binary.nativeLink")
+}
+
+/// Text storage that tells only its layout managers about changes. NSTextStorage
+/// also posts notifications on every change, on the thread that made it, to
+/// observers anywhere in the app; one that takes them on the main queue (some
+/// SwiftUI and AppKit text views in the window add such observers) made every
+/// layout off the main thread wait for the main thread, which hung when the
+/// main thread was waiting for those layouts. Its texts get their fonts fixed
+/// (fallbacks for characters the font lacks) before they come in, which
+/// NSTextStorage would do while processing an edit.
+final class NativeTextStorage: NSTextStorage {
+    private let backing = NSMutableAttributedString()
+
+    override var string: String { backing.string }
+
+    override func attributes(at location: Int, effectiveRange range: NSRangePointer?) -> [NSAttributedString.Key: Any] {
+        backing.attributes(at: location, effectiveRange: range)
+    }
+
+    override func replaceCharacters(in range: NSRange, with str: String) {
+        beginEditing()
+        backing.replaceCharacters(in: range, with: str)
+        edited(.editedCharacters, range: range, changeInLength: (str as NSString).length - range.length)
+        endEditing()
+    }
+
+    override func setAttributes(_ attrs: [NSAttributedString.Key: Any]?, range: NSRange) {
+        beginEditing()
+        backing.setAttributes(attrs, range: range)
+        edited(.editedAttributes, range: range, changeInLength: 0)
+        endEditing()
+    }
+
+    override func processEditing() {
+        for manager in layoutManagers {
+            manager.processEditing(for: self, edited: editedMask, range: editedRange, changeInLength: changeInLength,
+                                   invalidatedRange: editedRange)
+        }
+    }
+
+    /// `text` with fonts that have its characters, as NSTextStorage's processing would make them.
+    static func fixed(_ text: NSAttributedString) -> NSAttributedString {
+        let m = NSMutableAttributedString(attributedString: text)
+        m.fixAttributes(in: NSRange(location: 0, length: m.length))
+        return m
+    }
 }
 
 /// Text laid out once by TextKit 1, drawn from its glyphs. A click turns it
@@ -163,7 +230,9 @@ final class NativeTextBox: @unchecked Sendable {
 
     /// Lays out `text` wrapped at `width`, or on unwrapped lines when nil.
     init(_ text: NSAttributedString, width: CGFloat?, maxLines: Int = 0, linkColor: NSColor? = nil) {
-        storage = NSTextStorage(attributedString: text)
+        let storage = NativeTextStorage()
+        storage.setAttributedString(NativeTextStorage.fixed(text))
+        self.storage = storage
         layoutManager = NSLayoutManager()
         layoutManager.backgroundLayoutEnabled = false
         layoutManager.allowsNonContiguousLayout = false
@@ -220,6 +289,29 @@ final class NativeTextBox: @unchecked Sendable {
         storage.endEditing()
     }
 
+    /// The link at a point of the content (the coordinates `frame` is in), if any.
+    func link(at point: CGPoint) -> Any? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard linkColor != nil, storage.length > 0 else { return nil }
+        let p = CGPoint(x: point.x - _frame.minX, y: point.y - _frame.minY)
+        var fraction: CGFloat = 0
+        let glyph = layoutManager.glyphIndex(for: p, in: container, fractionOfDistanceThroughGlyph: &fraction)
+        guard glyph < layoutManager.numberOfGlyphs,
+              layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container).insetBy(dx: -1, dy: -1).contains(p)
+        else { return nil }
+        let char = layoutManager.characterIndexForGlyph(at: glyph)
+        guard char < storage.length else { return nil }
+        return storage.attribute(.nativeLink, at: char, effectiveRange: nil)
+    }
+
+    /// The text, for accessibility.
+    var string: String {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage.string
+    }
+
     /// Width of the longest line.
     var usedWidth: CGFloat { ceil(layoutManager.usedRect(for: container).width) }
 
@@ -254,7 +346,7 @@ final class NativeTextBox: @unchecked Sendable {
         serial = NativeSerial.next()
         storage.beginEditing()
         storage.replaceCharacters(in: NSRange(location: start, length: old.length - start),
-                                  with: text.attributedSubstring(from: NSRange(location: start, length: new.length - start)))
+                                  with: NativeTextStorage.fixed(text.attributedSubstring(from: NSRange(location: start, length: new.length - start))))
         storage.endEditing()
         let width = _frame.width
         _frame.size = measure(container.size.width >= 1_000_000 ? nil : width)
@@ -325,6 +417,10 @@ final class NativeRowLayout: @unchecked Sendable {
     var toggle: CGPoint?
     /// Draws differently under the pointer (collapsed lines).
     var hovers = false
+    /// Measured from its SwiftUI view (NativeHosted): nothing to draw.
+    var hosted = false
+    /// A user message's images: the strip they sit in (content coordinates) and their height.
+    var images: (rect: CGRect, height: CGFloat)?
     /// A streaming message's parts, updated in place by the next chunk.
     var markdown: NativeMarkdownParts?
     /// After a streaming update: only the drawing below this y changed.
@@ -424,6 +520,7 @@ enum NativeLayout {
     /// Lays a row out; `previous`, a streaming row's last layout, lends its unchanged parts.
     static func make(_ input: NativeRowInput, style: NativeStyle, previous: NativeRowLayout? = nil) -> NativeRowLayout {
         var b = NativeBuilder(style: style)
+        b.search = input.extras.search
         let w = input.width
         var parts: NativeMarkdownParts?
         switch input.row {
@@ -442,7 +539,7 @@ enum NativeLayout {
         case .item(let item):
             b.item(item, input)
         case .outgoing(_, let text, let sent):
-            b.y = b.user(text, status: sent ? tr("Sent") : tr("Sending…"), open: input.open, x: 0, y: 0, width: w)
+            b.y = b.user(text, images: 0, status: sent ? tr("Sent") : tr("Sending…"), open: input.open, x: 0, y: 0, width: w)
         case .partial(let p):
             switch p.type {
             case "text":
@@ -474,6 +571,7 @@ enum NativeLayout {
         out.hits = b.hits
         out.toggle = b.toggle
         out.hovers = b.hovers
+        out.images = b.images
         out.markdown = parts
         if let parts {
             parts.ops = b.ops
@@ -514,6 +612,9 @@ struct NativeBuilder {
     var toggle: CGPoint?
     var dirtyFrom: CGFloat?
     var hovers = false
+    var images: (rect: CGRect, height: CGFloat)?
+    /// Where SwiftUI shows SearchText, matches of the query are marked (SearchHighlight).
+    var search = SearchHighlight()
 
     init(style: NativeStyle) { self.style = style }
 
@@ -534,9 +635,22 @@ struct NativeBuilder {
         ])
     }
 
-    /// Plain text laid out at `width`.
-    func box(_ s: String, font: NSFont, color: NSColor, lineSpacing: CGFloat = 0, width: CGFloat?, maxLines: Int = 0) -> NativeTextBox {
-        NativeTextBox(attributed(s, font: font, color: color, lineSpacing: lineSpacing), width: width, maxLines: maxLines)
+    /// Plain text laid out at `width`; `search` where SwiftUI has SearchText.
+    func box(_ s: String, font: NSFont, color: NSColor, lineSpacing: CGFloat = 0, width: CGFloat?, maxLines: Int = 0,
+             search: Bool = false) -> NativeTextBox {
+        let a = attributed(s, font: font, color: color, lineSpacing: lineSpacing)
+        return NativeTextBox(search ? highlighted(a) : a, width: width, maxLines: maxLines)
+    }
+
+    /// The text with the search query's matches marked, as SearchHighlight marks them.
+    func highlighted(_ s: NSAttributedString) -> NSAttributedString {
+        guard !search.query.isEmpty else { return s }
+        let ranges = TranscriptSearch.ranges(in: s.string, query: search.query)
+        guard !ranges.isEmpty else { return s }
+        let m = NSMutableAttributedString(attributedString: s)
+        let background = search.selected ? style.searchSelected : style.searchMatch
+        for r in ranges { m.addAttributes([.backgroundColor: background, .foregroundColor: style.searchText], range: r) }
+        return m
     }
 
     /// Shows a text box at a point of the row.
@@ -544,6 +658,12 @@ struct NativeBuilder {
         box.frame.origin = CGPoint(x: x, y: y)
         ops.append(.text(texts.count))
         texts.append(box)
+    }
+
+    func attributedLabel(_ s: String, _ font: NSFont, _ color: NSColor) -> NSAttributedString {
+        NSAttributedString(string: s, attributes: [
+            .font: font, .foregroundColor: color, .paragraphStyle: Self.paragraph(lineSpacing: 0, breaks: .byTruncatingTail),
+        ])
     }
 
     func labelSize(_ s: String, _ font: NSFont) -> CGSize {
@@ -554,10 +674,11 @@ struct NativeBuilder {
     /// One line of text, cut to `width`.
     @discardableResult
     mutating func label(_ s: String, _ font: NSFont, _ color: NSColor, at p: CGPoint, width: CGFloat,
-                        truncation: NSLineBreakMode = .byTruncatingTail) -> CGSize {
-        let a = NSAttributedString(string: s, attributes: [
+                        truncation: NSLineBreakMode = .byTruncatingTail, search: Bool = false) -> CGSize {
+        var a: NSAttributedString = NSAttributedString(string: s, attributes: [
             .font: font, .foregroundColor: color, .paragraphStyle: Self.paragraph(lineSpacing: 0, breaks: truncation),
         ])
+        if search { a = highlighted(a) }
         let h = style.lineHeight(font)
         ops.append(.label(a, CGRect(x: p.x, y: p.y, width: max(0, width), height: h)))
         return CGSize(width: width, height: h)
@@ -584,7 +705,7 @@ struct NativeBuilder {
         let w = input.width
         if !input.open {
             switch item.kind {
-            case .tool(let use, let result):
+            case .tool(let use, let result) where use.name != "TodoWrite":
                 y = line(.tool(name: use.name ?? tr("Tool"), input: use.input ?? .object([:]), result: result,
                                busy: input.busy, cwd: input.cwd), width: w)
                 return
@@ -596,16 +717,16 @@ struct NativeBuilder {
             }
         }
         switch item.kind {
-        case .user(let text, _):
-            y = user(text, status: Format.clock(item.time), open: input.open, x: 0, y: 0, width: w)
+        case .user(let text, let images):
+            y = user(text, images: images.count, status: Format.clock(item.time), open: input.open, x: 0, y: 0, width: w)
         case .assistant(let text):
             y = markdown(text, role: .body, x: 0, y: 0, width: w, reuse: nil).0
         case .thinking(let text):
             y = thinking(text, x: 0, width: w)
         case .tool(let use, let result):
-            y = toolCard(use, result, busy: input.busy, cwd: input.cwd, x: 0, y: 0, width: w)
+            y = toolCard(use, result, open: input.open, busy: input.busy, cwd: input.cwd, x: 0, y: 0, width: w)
         case .system(let subtype, let text, let isError, _, _):
-            y = system(subtype: subtype, text: text, isError: isError, width: w)
+            y = system(subtype: subtype, text: text, isError: isError, open: input.open, width: w)
         case .result(let entry):
             y = result(entry, width: w)
         }
@@ -659,12 +780,12 @@ struct NativeBuilder {
                 ]))
                 return t
             }
-            let resting = text(style.textFaint)
+            let resting = highlighted(text(style.textFaint))
             let lineH = max(style.lineHeight(style.captionMedium), style.lineHeight(summaryFont))
             let w = min(ceil(resting.size().width) + 1, max(0, right - 26))
             let r = CGRect(x: 26, y: (mid - lineH / 2).rounded(), width: w, height: lineH)
             ops.append(.hover(false, .label(resting, r)))
-            ops.append(.hover(true, .label(text(style.textMuted), r)))
+            ops.append(.hover(true, .label(highlighted(text(style.textMuted)), r)))
             hits.append(NativeHit(rect: rect, action: .setOpen(true)))
             toggle = CGPoint(x: width / 2, y: mid)
         case .thinking:
@@ -680,15 +801,26 @@ struct NativeBuilder {
         return h
     }
 
-    /// UserMessageView: a bubble on the right, with the time or sending state below.
-    mutating func user(_ raw: String, status: String?, open: Bool, x: CGFloat, y y0: CGFloat, width: CGFloat) -> CGFloat {
+    /// UserMessageView: images, then a bubble on the right, with the time or sending state below.
+    mutating func user(_ raw: String, images: Int, status: String?, open: Bool, x: CGFloat, y y0: CGFloat, width: CGFloat) -> CGFloat {
         var cy = y0 + 4
+        // The column right of the 48 pt spacer; its parts are 6 pt apart.
+        var first = true
+        func next() { if !first { cy += 6 }; first = false }
+        if images > 0 {
+            next()
+            let h: CGFloat = images == 1 ? 240 : 150
+            self.images = (CGRect(x: x + 48, y: cy, width: max(0, width - 48), height: h), h)
+            cy += h
+        }
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let long = text.count > 1600
         if !text.isEmpty {
+            next()
             let shown = long && !open ? String(text.prefix(1600)) + "…" : text
             let maxText = width - 48 - 8 - 30
-            let box = box(shown, font: style.body, color: style.userText, lineSpacing: theme.lineSpacing * 0.8, width: maxText)
+            let box = box(shown, font: style.body, color: style.userText, lineSpacing: theme.lineSpacing * 0.8, width: maxText,
+                          search: true)
             var contentW = min(box.usedWidth, maxText)
             var contentH = box.frame.height
             let button = long ? labelSize(open ? tr("Collapse") : tr("Show all"),
@@ -705,17 +837,23 @@ struct NativeBuilder {
             box.frame.size.width = contentW
             place(box, x: bx + 15, y: cy + 11)
             if long {
+                // A ghost button (ThemedButtonStyle): a fill and darker text under the pointer.
                 let by = cy + 11 + box.frame.height + 8
                 let font = theme.nsText(theme.size(.caption), weight: .medium)
-                label(open ? tr("Collapse") : tr("Show all"), font, style.textMuted, at: CGPoint(x: bx + 15 + 9, y: by + 3.5),
-                      width: button.width)
-                hits.append(NativeHit(rect: CGRect(x: bx + 15, y: by, width: button.width + 18, height: button.height + 7),
-                                      action: .setOpen(!open)))
+                let title = open ? tr("Collapse") : tr("Show all")
+                let rect = CGRect(x: bx + 15, y: by, width: button.width + 18, height: button.height + 7)
+                let index = hits.count
+                ops.append(.hoverHit(index, true, .fill(rect, style.hover, radius: theme.controlRadius)))
+                ops.append(.hoverHit(index, false, .label(attributedLabel(title, font, style.textMuted), CGRect(
+                    x: bx + 15 + 9, y: by + 3.5, width: button.width, height: button.height))))
+                ops.append(.hoverHit(index, true, .label(attributedLabel(title, font, style.text), CGRect(
+                    x: bx + 15 + 9, y: by + 3.5, width: button.width, height: button.height))))
+                hits.append(NativeHit(rect: rect, action: .setOpen(!open), label: title, hovers: true))
             }
             cy += bh
         }
         if let status {
-            cy += 6
+            next()
             let size = labelSize(status, style.small)
             label(status, style.small, style.textFaint, at: CGPoint(x: x + width - 6 - size.width, y: cy), width: size.width)
             cy += size.height
@@ -739,15 +877,15 @@ struct NativeBuilder {
         toggle = CGPoint(x: x + 13, y: mid)
         var cy = line + 8
         let box = box(text.trimmingCharacters(in: .whitespacesAndNewlines), font: style.callout, color: style.textMuted,
-                      lineSpacing: theme.lineSpacing * 0.8, width: width - 12)
+                      lineSpacing: theme.lineSpacing * 0.8, width: width - 12, search: true)
         ops.append(.fill(CGRect(x: x, y: cy, width: 2, height: box.frame.height), style.quoteBar, radius: 1))
         place(box, x: x + 12, y: cy)
         cy += box.frame.height
         return cy
     }
 
-    /// SystemRow's plain form: an icon and the text in a capsule.
-    mutating func system(subtype: String, text: String, isError: Bool, width: CGFloat) -> CGFloat {
+    /// SystemRow's plain form: an icon and the text in a capsule, at most four lines until clicked.
+    mutating func system(subtype: String, text: String, isError: Bool, open: Bool, width: CGFloat) -> CGFloat {
         let icon: String
         switch subtype {
         case "compact_boundary": icon = "arrow.down.right.and.arrow.up.left"
@@ -758,7 +896,8 @@ struct NativeBuilder {
         }
         let color = isError ? style.danger : style.textMuted
         let iconSize = symbolSize(icon, size: theme.size(.caption))
-        let box = box(text, font: style.caption, color: color, width: width - 20 - iconSize.width - 6, maxLines: 4)
+        let box = box(text, font: style.caption, color: color, width: width - 20 - iconSize.width - 6, maxLines: open ? 0 : 4,
+                      search: true)
         let lineH = style.lineHeight(style.caption)
         let textW = box.usedWidth
         let h = max(box.frame.height, lineH) + 10
@@ -769,6 +908,7 @@ struct NativeBuilder {
         symbol(icon, size: theme.size(.caption), color: color, center: CGPoint(x: x0 + 10 + iconSize.width / 2, y: 5 + lineH / 2))
         box.frame.size.width = textW
         place(box, x: x0 + 10 + iconSize.width + 6, y: 5)
+        hits.append(NativeHit(rect: box.frame, action: .setOpen(!open), overText: true))
         return h
     }
 
@@ -776,7 +916,7 @@ struct NativeBuilder {
     mutating func result(_ entry: Entry, width: CGFloat) -> CGFloat {
         if entry.isError == true, let t = entry.text, !t.isEmpty {
             let icon = symbolSize("xmark.octagon", size: theme.size(.caption))
-            let box = box(t, font: style.caption, color: style.danger, width: width - icon.width - 6)
+            let box = box(t, font: style.caption, color: style.danger, width: width - icon.width - 6, search: true)
             symbol("xmark.octagon", size: theme.size(.caption), color: style.danger,
                    center: CGPoint(x: icon.width / 2, y: style.lineHeight(style.caption) / 2))
             place(box, x: icon.width + 6, y: 0)
@@ -813,7 +953,7 @@ struct NativeBuilder {
         } else {
             spinners.append(CGRect(x: x + 12, y: mid - 8, width: 16, height: 16))
         }
-        label(text, style.callout, style.textMuted, at: CGPoint(x: x + 36, y: mid - lineH / 2), width: textW)
+        label(text, style.callout, style.textMuted, at: CGPoint(x: x + 36, y: mid - lineH / 2), width: textW, search: true)
         return h
     }
 
@@ -858,12 +998,12 @@ struct NativeBuilder {
                     box = b
                     if blocks != group {
                         // Changed from its first changed line down, not from its top.
-                        let y = box.update(linked(MarkdownAttributed.build(group, theme: theme, role: role)))
+                        let y = box.update(highlighted(linked(MarkdownAttributed.build(group, theme: theme, role: role))))
                         dirty = min(dirty ?? .infinity, top + y)
                     }
                     changed = false
                 } else {
-                    box = NativeTextBox(linked(MarkdownAttributed.build(group, theme: theme, role: role)), width: width,
+                    box = NativeTextBox(highlighted(linked(MarkdownAttributed.build(group, theme: theme, role: role))), width: width,
                                         linkColor: style.link)
                 }
                 parts.parts.append(.flow(group, box))
@@ -921,7 +1061,7 @@ struct NativeBuilder {
     }
 
     private func codeText(_ code: String) -> NSAttributedString {
-        attributed(code, font: style.mono, color: style.text, lineSpacing: theme.monoLineSpacing)
+        highlighted(attributed(code, font: style.mono, color: style.text, lineSpacing: theme.monoLineSpacing))
     }
 
     /// CodeBlockView: a header with the language and Copy, the code below, scrolling sideways when wide.
@@ -942,13 +1082,31 @@ struct NativeBuilder {
         let nameSize = labelSize(name, style.monoHeader)
         label(name, style.monoHeader, style.textFaint, at: CGPoint(x: x + 12 + max(icon.width, 14) + 6, y: mid - nameSize.height / 2),
               width: nameSize.width)
+        // An icon button (IconButtonStyle): muted, darker with a fill under the pointer; "Copied" for a moment after.
         let copy = labelSize(tr("Copy"), style.small)
         let copyIcon = symbolSize("doc.on.doc", size: small)
         let buttonW = 6 + copyIcon.width + 4 + copy.width + 6
         let bx = x + width - 6 - buttonW
-        symbol("doc.on.doc", size: small, color: style.textFaint, center: CGPoint(x: bx + 6 + copyIcon.width / 2, y: mid))
-        label(tr("Copy"), style.small, style.textFaint, at: CGPoint(x: bx + 6 + copyIcon.width + 4, y: mid - copy.height / 2), width: copy.width)
-        hits.append(NativeHit(rect: CGRect(x: bx, y: mid - 10, width: buttonW, height: 20), action: .copy(code)))
+        let index = hits.count
+        let buttonRect = CGRect(x: bx, y: mid - 10, width: buttonW, height: 20)
+        ops.append(.hoverHit(index, true, .fill(buttonRect, style.hover, radius: theme.controlRadius - 2)))
+        for (on, color) in [(false, style.textMuted), (true, style.text)] {
+            let mark = ops.count
+            symbol("doc.on.doc", size: small, color: color, center: CGPoint(x: bx + 6 + copyIcon.width / 2, y: mid))
+            label(tr("Copy"), style.small, color, at: CGPoint(x: bx + 6 + copyIcon.width + 4, y: mid - copy.height / 2), width: copy.width)
+            for k in mark..<ops.count { ops[k] = .hoverHit(index, on, ops[k]) }
+        }
+        var feedback = NativeBuilder(style: style)
+        let copied = labelSize(tr("Copied"), style.small)
+        let check = feedback.symbolSize("checkmark", size: small)
+        let fw = 6 + check.width + 4 + copied.width + 6
+        let fx = buttonW - fw
+        feedback.ops.append(.fill(CGRect(x: min(0, fx) - 2, y: 0, width: max(buttonW, fw) + 2, height: 20), style.codeHeader, radius: 0))
+        feedback.symbol("checkmark", size: small, color: style.success, center: CGPoint(x: fx + 6 + check.width / 2, y: 10))
+        feedback.label(tr("Copied"), style.small, style.success, at: CGPoint(x: fx + 6 + check.width + 4, y: 10 - copied.height / 2),
+                       width: copied.width)
+        hits.append(NativeHit(rect: buttonRect, action: .copy(code), label: tr("Copy code"), tooltip: tr("Copy code"),
+                              hovers: true, feedback: feedback.ops))
         ops.append(.unclip)
         ops.append(.stroke(rect, style.border, radius: radius))
         let area = CGRect(x: x + 1, y: y0 + header + 1, width: width - 2, height: codeH)
@@ -969,7 +1127,7 @@ struct NativeBuilder {
         case .quote(let s):
             let a = MarkdownAttributed.inline(s, theme: theme, size: size, color: style.textMuted,
                                               paragraph: Self.paragraph(lineSpacing: theme.lineSpacing))
-            let box = NativeTextBox(linked(a), width: width - 28, linkColor: style.link)
+            let box = NativeTextBox(highlighted(linked(a)), width: width - 28, linkColor: style.link)
             let h = box.frame.height + 18
             ops.append(.fill(CGRect(x: x, y: y0, width: width, height: h), style.quoteBackground, radius: theme.controlRadius - 2))
             ops.append(.fill(CGRect(x: x, y: y0, width: 3, height: h), style.quoteBar, radius: 1.5))
@@ -995,9 +1153,9 @@ struct NativeBuilder {
         let p = Self.paragraph(lineSpacing: theme.lineSpacing * 0.5)
         let cells: [[NSAttributedString]] = rows.enumerated().map { ri, row in
             (0..<columns).map { ci in
-                linked(MarkdownAttributed.inline(ci < row.count ? row[ci] : "", theme: theme, size: size,
-                                                 color: ri == 0 ? style.heading : style.text, paragraph: p,
-                                                 weight: ri == 0 ? .semibold : .regular))
+                highlighted(linked(MarkdownAttributed.inline(ci < row.count ? row[ci] : "", theme: theme, size: size,
+                                                             color: ri == 0 ? style.heading : style.text, paragraph: p,
+                                                             weight: ri == 0 ? .semibold : .regular)))
             }
         }
         var natural = [CGFloat](repeating: 0, count: columns)
@@ -1056,8 +1214,9 @@ struct NativeBuilder {
 
     // MARK: Tool cards
 
-    /// An opened ToolCallView: a header, then the input and result.
-    mutating func toolCard(_ use: Block, _ result: Block?, busy: Bool, cwd: String?, x: CGFloat, y y0: CGFloat, width: CGFloat) -> CGFloat {
+    /// ToolCallView as a card: opened, or a TodoWrite (always a card, its list showing while closed).
+    mutating func toolCard(_ use: Block, _ result: Block?, open: Bool, busy: Bool, cwd: String?, x: CGFloat, y y0: CGFloat,
+                           width: CGFloat) -> CGFloat {
         let name = use.name ?? tr("Tool")
         let input = use.input ?? .object([:])
         let error = result?.isError == true
@@ -1068,31 +1227,36 @@ struct NativeBuilder {
         let headerH = max(tile, lineH) + 14
         let mid = y0 + headerH / 2
         let tint = style.tint(name)
+        if !open {
+            // A closed card's header highlights under the pointer, as a line does.
+            hovers = true
+            ops.append(.hover(true, .fill(CGRect(x: x, y: y0, width: width, height: headerH), style.hover.withAlphaComponent(0.6), radius: 6)))
+        }
         ops.append(.fill(CGRect(x: x + 10, y: mid - tile / 2, width: tile, height: tile), tint.withAlphaComponent(0.13), radius: tile * 0.28))
         symbol(ToolInfo.icon(name), size: tile * 0.55, weight: .medium, color: tint, center: CGPoint(x: x + 10 + tile / 2, y: mid))
         var cx = x + 10 + tile + 9
         let title = ToolInfo.title(name)
         let titleSize = labelSize(title, style.calloutSemibold)
-        label(title, style.calloutSemibold, style.text, at: CGPoint(x: cx, y: mid - titleSize.height / 2), width: titleSize.width)
+        label(title, style.calloutSemibold, style.text, at: CGPoint(x: cx, y: mid - titleSize.height / 2), width: titleSize.width, search: true)
         cx += titleSize.width + 9
         var right = x + width - 10
         let chevron = symbolSize("chevron.right", size: max(9, theme.size(.small) - 1), weight: .semibold)
         symbol("chevron.right", size: max(9, theme.size(.small) - 1), weight: .semibold, color: style.textFaint,
-               center: CGPoint(x: right - chevron.width / 2, y: mid), rotation: 90)
+               center: CGPoint(x: right - chevron.width / 2, y: mid), rotation: open ? 90 : 0)
         right -= chevron.width + 9
         let statusSize = theme.size(.body)
         if let result {
             let icon = result.isError == true ? "xmark.circle.fill" : "checkmark.circle.fill"
             let color = result.isError == true ? style.danger : style.success.withAlphaComponent(0.85)
             let s = symbol(icon, size: statusSize, color: color, center: CGPoint(x: right - symbolSize(icon, size: statusSize).width / 2, y: mid))
-            right -= s.width + 4
+            right -= s.width + 22
         } else if busy {
             spinners.append(CGRect(x: right - 12, y: mid - 6, width: 12, height: 12))
-            right -= 16
+            right -= 12 + 22
         } else {
             let s = symbol("circle.dashed", size: statusSize, color: style.textFaint,
                            center: CGPoint(x: right - symbolSize("circle.dashed", size: statusSize).width / 2, y: mid))
-            right -= s.width + 4
+            right -= s.width + 22
         }
         var summary = ToolInfo.summary(name, input, cwd: cwd).replacingOccurrences(of: "\n", with: " ")
         if summary.count > 400 { summary = summary.prefix(200) + "…" + summary.suffix(200) }
@@ -1100,37 +1264,49 @@ struct NativeBuilder {
         let available = max(0, right - cx)
         let summaryW = min(labelSize(summary, summaryFont).width, available)
         label(summary, summaryFont, style.textMuted, at: CGPoint(x: cx, y: mid - style.lineHeight(summaryFont) / 2), width: summaryW,
-              truncation: .byTruncatingMiddle)
-        hits.append(NativeHit(rect: CGRect(x: x, y: y0, width: width, height: headerH), action: .setOpen(false)))
+              truncation: .byTruncatingMiddle, search: true)
+        hits.append(NativeHit(rect: CGRect(x: x, y: y0, width: width, height: headerH), action: .setOpen(!open),
+                              label: title + " " + summary))
         toggle = CGPoint(x: x + width / 2, y: mid)
         var cy = y0 + headerH
         ops.append(.fill(CGRect(x: x, y: cy, width: width, height: 1), style.border, radius: 0))
         cy += 1
-        let bodyTop = cy
-        let bodyMark = ops.count
-        cy += 12
-        cy += toolInput(name, input, cwd: cwd, x: x + 12, y: cy, width: width - 24)
-        if let result {
-            cy += 8
-            let labelFont = style.smallSemibold
-            let l = (error ? tr("Error") : tr("Result")).uppercased()
-            let s = labelSize(l, labelFont)
-            label(l, labelFont, error ? style.danger : style.textFaint, at: CGPoint(x: x + 12, y: cy), width: s.width)
-            cy += s.height + 5
-            let text = (result.text ?? "") + (result.truncated == true ? tr("\n… (truncated)") : "")
-            cy += monoBox(text, maxHeight: 320, tint: error ? style.danger : nil, x: x + 12, y: cy, width: width - 24)
+        if open {
+            let bodyTop = cy
+            let bodyMark = ops.count
+            cy += 12
+            cy += toolInput(name, input, cwd: cwd, x: x + 12, y: cy, width: width - 24)
+            if let result {
+                cy += 8
+                cy += detailLabel(error ? tr("Error") : tr("Result"), tint: error ? style.danger : nil, x: x + 12, y: cy, width: width - 24)
+                cy += 5
+                let text = (result.text ?? "") + (result.truncated == true ? tr("\n… (truncated)") : "")
+                cy += monoBox(text, maxHeight: 320, tint: error ? style.danger : nil, x: x + 12, y: cy, width: width - 24)
+            }
+            cy += 12
+            ops.insert(.fill(CGRect(x: x, y: bodyTop, width: width, height: cy - bodyTop), style.surfaceAlt.withAlphaComponent(0.55), radius: 0),
+                       at: bodyMark)
+        } else {
+            cy += 12
+            cy += todoList(input, x: x + 12, y: cy, width: width - 24)
+            cy += 12
         }
-        cy += 12
         let card = CGRect(x: x, y: y0, width: width, height: cy - y0)
-        ops.insert(.fill(CGRect(x: x, y: bodyTop, width: width, height: cy - bodyTop), style.surfaceAlt.withAlphaComponent(0.55), radius: 0),
-                   at: bodyMark)
         ops.insert(contentsOf: [.clip(card, radius: theme.cardRadius), .fill(card, style.surface, radius: 0)], at: mark)
         ops.append(.unclip)
         ops.append(.stroke(card, error ? style.danger.withAlphaComponent(0.45) : style.border, radius: theme.cardRadius))
         return cy - y0
     }
 
-    /// ToolInputView, for the tools the benchmark has; others show their input as JSON.
+    /// DetailLabel: small uppercase semibold text.
+    mutating func detailLabel(_ text: String, tint: NSColor?, x: CGFloat, y: CGFloat, width: CGFloat) -> CGFloat {
+        let l = text.uppercased()
+        let s = labelSize(l, style.smallSemibold)
+        label(l, style.smallSemibold, tint ?? style.textFaint, at: CGPoint(x: x, y: y), width: min(s.width, width), search: true)
+        return s.height
+    }
+
+    /// ToolInputView, for the tools drawn here (Task, Agent, ExitPlanMode and questions are SwiftUI rows, see NativeHosted).
     mutating func toolInput(_ name: String, _ input: JSONValue, cwd: String?, x: CGFloat, y y0: CGFloat, width: CGFloat) -> CGFloat {
         var cy = y0
         switch name {
@@ -1152,18 +1328,38 @@ struct NativeBuilder {
             cy += monoBox(input["content"]?.string ?? "", maxHeight: 240, tint: style.success, x: x, y: cy, width: width)
         case "Read":
             path(input, cwd: cwd, x: x, y: &cy, width: width)
-        case "Task", "Agent":
-            if let t = input["subagent_type"]?.string {
-                let l = tr("Subagent: \(t)").uppercased()
-                let s = labelSize(l, style.smallSemibold)
-                label(l, style.smallSemibold, style.textFaint, at: CGPoint(x: x, y: cy), width: min(s.width, width))
-                cy += s.height + 4
-            }
-            cy += markdown(input["prompt"]?.string ?? "", role: .callout, x: x, y: cy, width: width, reuse: nil).0
-        case "ExitPlanMode":
-            cy += markdown(input["plan"]?.string ?? "", role: .body, x: x, y: cy, width: width, reuse: nil).0
+        case "TodoWrite":
+            cy += todoList(input, x: x, y: cy, width: width)
         default:
             cy += monoBox(input.pretty, maxHeight: 200, tint: nil, x: x, y: cy, width: width)
+        }
+        return cy - y0
+    }
+
+    /// TodoList: a status mark and the item, one under the other.
+    mutating func todoList(_ input: JSONValue, x: CGFloat, y y0: CGFloat, width: CGFloat) -> CGFloat {
+        var cy = y0
+        let size = theme.size(.callout)
+        let lineH = style.lineHeight(style.callout)
+        for (i, t) in (input["todos"]?.array ?? []).enumerated() {
+            if i > 0 { cy += 6 }
+            let status = t["status"]?.string ?? "pending"
+            let icon = status == "completed" ? "checkmark.circle.fill" : status == "in_progress" ? "circle.inset.filled" : "circle"
+            let color = status == "completed" ? style.success : status == "in_progress" ? style.running : style.textFaint
+            let iconSize = symbolSize(icon, size: size)
+            symbol(icon, size: size, color: color, center: CGPoint(x: x + iconSize.width / 2, y: cy + lineH / 2))
+            let text = status == "in_progress" ? (t["activeForm"]?.string ?? t["content"]?.string ?? "") : (t["content"]?.string ?? "")
+            var attrs: [NSAttributedString.Key: Any] = [
+                .font: status == "in_progress" ? theme.nsText(size, weight: .medium) : style.callout,
+                .foregroundColor: status == "completed" ? style.textMuted : style.text,
+            ]
+            if status == "completed" {
+                attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+                attrs[.strikethroughColor] = style.textFaint
+            }
+            let box = NativeTextBox(highlighted(NSAttributedString(string: text, attributes: attrs)), width: max(1, width - iconSize.width - 8))
+            place(box, x: x + iconSize.width + 8, y: cy)
+            cy += max(lineH, box.frame.height)
         }
         return cy - y0
     }
@@ -1175,7 +1371,7 @@ struct NativeBuilder {
         let lineH = style.lineHeight(font)
         symbol("doc", size: theme.size(.caption), color: style.textMuted, center: CGPoint(x: x + icon.width / 2, y: cy + lineH / 2))
         let box = box(input["file_path"]?.string.map { Format.path($0, cwd: cwd) } ?? "", font: font, color: style.textMuted,
-                      width: width - icon.width - 6)
+                      width: width - icon.width - 6, search: true)
         place(box, x: x + icon.width + 6, y: cy)
         cy += max(lineH, box.frame.height)
     }
@@ -1195,7 +1391,7 @@ struct NativeBuilder {
     /// MonoBox: wrapped monospaced text in a box, scrolling when taller than `maxHeight`.
     mutating func monoBox(_ text: String, maxHeight: CGFloat, tint: NSColor?, x: CGFloat, y y0: CGFloat, width: CGFloat) -> CGFloat {
         let box = box(text.isEmpty ? " " : text, font: style.monoSmall, color: style.text, lineSpacing: theme.monoLineSpacing,
-                      width: width - 20)
+                      width: width - 20, search: true)
         let contentH = box.frame.height + 16
         let h = min(contentH, maxHeight * theme.scale)
         let rect = CGRect(x: x, y: y0, width: width, height: h)

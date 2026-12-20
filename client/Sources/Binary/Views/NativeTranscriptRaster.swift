@@ -17,11 +17,16 @@ struct NativePicture: @unchecked Sendable {
     var ops: [NativeOp] = []
     var texts: [NativeTextBox] = []
     var hover = false
+    /// The hit under the pointer (-1: none), for ops drawn only under it.
+    var hoverHit = -1
     /// Texts left out: a text view over them shows them.
     var skip: Set<Int> = []
 
     /// Some ops draw only with or without the pointer over the row.
     var hovers: Bool { ops.contains { if case .hover = $0 { return true } else { return false } } }
+
+    /// Some ops draw only with the pointer over one of the hits.
+    var hitHovers: Bool { ops.contains { if case .hoverHit = $0 { return true } else { return false } } }
 }
 
 enum NativePainter {
@@ -83,6 +88,8 @@ enum NativePainter {
                 if clips > 0 { ctx.restoreGraphicsState(); clips -= 1 }
             case .hover(let on, let op):
                 if on == p.hover { run(op) }
+            case .hoverHit(let i, let on, let op):
+                if (p.hoverHit == i) == on { run(op) }
             }
         }
         for op in p.ops { run(op) }
@@ -222,6 +229,8 @@ struct NativeTileKey: Hashable {
     var source: Int
     var tile: Int
     var hover: Bool
+    /// The hit under the pointer, for contents that draw one differently (-1: none or not drawn).
+    var hit = -1
     /// Nonzero while texts are left out for text views over them.
     var live: Int
     var look: Int

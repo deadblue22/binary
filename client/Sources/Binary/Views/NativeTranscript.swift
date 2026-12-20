@@ -2,7 +2,7 @@
 import AppKit
 import SwiftUI
 
-// A transcript without SwiftUI in its rows (BINARY_TRANSCRIPT=native). The
+// The Mac transcript: no SwiftUI in its rows. The
 // document is one flipped view that places row views itself, from a prefix
 // sum of row heights: no table machinery, only the rows in view exist, and
 // it can move the visible area in the same pass that changes heights above
@@ -15,11 +15,24 @@ import SwiftUI
 // Rows are drawn into tiles off the main thread, ahead of the scrolling (see
 // NativeTranscriptRaster.swift); a streaming message is laid out off it too.
 
-struct NativeTranscript: NSViewRepresentable {
-    static let enabled = ProcessInfo.processInfo.environment["BINARY_TRANSCRIPT"] == "native"
+// The table transcript (TableTranscript, SwiftUI rows) stays as a way back:
+// BINARY_TRANSCRIPT=table, or `defaults write dev.binary.client transcript table`.
+
+struct NativeTranscript: View {
+    /// The defaults key that picks the transcript ("table" or "native").
+    static let defaultsKey = "transcript"
+
+    /// Which transcript to show: this one unless the environment or the defaults ask for the table.
+    static func choose(environment: String?, defaults: String?) -> Bool {
+        if let environment, !environment.isEmpty { return environment != "table" }
+        return defaults != "table"
+    }
+
+    static let enabled = choose(environment: ProcessInfo.processInfo.environment["BINARY_TRANSCRIPT"],
+                                defaults: UserDefaults.standard.string(forKey: defaultsKey))
 
     let rows: [TableRow]
-    /// Images of the outgoing messages (not shown by this transcript yet).
+    /// Images of the outgoing messages, by message.
     let outgoingImages: [UUID: [PlatformImage]]
     let busy: Bool
     let cwd: String?
@@ -28,6 +41,32 @@ struct NativeTranscript: NSViewRepresentable {
     let model: TableTranscriptModel
     /// The reader is within a screen of the top.
     let onNearTop: () -> Void
+    @State private var viewing: ViewedImage?
+
+    /// An image of a message, opened larger (RemoteImageThumb's sheet).
+    struct ViewedImage: Identifiable {
+        let id = UUID()
+        let image: NSImage
+        let key: String?
+    }
+
+    var body: some View {
+        NativeTranscriptList(rows: rows, outgoingImages: outgoingImages, busy: busy, cwd: cwd, marks: marks, expansion: expansion,
+                             model: model, onNearTop: onNearTop, onViewImage: { viewing = ViewedImage(image: $0, key: $1) })
+            .sheet(item: $viewing) { v in ImageViewer(image: v.image, key: v.key) }
+    }
+}
+
+struct NativeTranscriptList: NSViewRepresentable {
+    let rows: [TableRow]
+    let outgoingImages: [UUID: [PlatformImage]]
+    let busy: Bool
+    let cwd: String?
+    let marks: TableMarks
+    let expansion: ExpansionStore
+    let model: TableTranscriptModel
+    let onNearTop: () -> Void
+    let onViewImage: (NSImage, String?) -> Void
     @Environment(\.self) private var environment
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -44,12 +83,16 @@ struct NativeTranscript: NSViewRepresentable {
         let coordinator = context.coordinator
         coordinator.attach(scroll, doc: doc, model: model)
         coordinator.update(self)
-        DispatchQueue.main.async { coordinator.scrollToEnd() }
+        if !DebugHooks.scrollTop { DispatchQueue.main.async { coordinator.scrollToEnd() } }
         return scroll
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.update(self)
+    }
+
+    static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
+        coordinator.tearDown()
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
@@ -67,9 +110,16 @@ struct NativeTranscript: NSViewRepresentable {
         private var marks = TableMarks()
         private var expansion = ExpansionStore()
         private var onNearTop: () -> Void = {}
+        private var onViewImage: (NSImage, String?) -> Void = { _, _ in }
+        private var outgoingImages: [UUID: [PlatformImage]] = [:]
+        private var environment = EnvironmentValues()
+        /// Bumped when what SwiftUI rows are built from in the environment changes (theme, subagents).
+        private var environmentVersion = 0
+        private var hasOpener = false
         private let links = FlowText.LinkRouter()
         private var observers: [NSObjectProtocol] = []
         private var nearTop = false
+        private var torn = false
 
         /// A row with the space around it.
         struct Slot {
@@ -78,6 +128,12 @@ struct NativeTranscript: NSViewRepresentable {
             var bottom: CGFloat = 0
             /// The disclosure the row is laid out with.
             var open = false
+            /// Search matches the row is laid out with.
+            var extras = NativeRowExtras()
+            /// Marked as the selected match or a jump's target.
+            var marked = false
+            /// Shown by its SwiftUI view (TableRowContent), measured on the main thread.
+            var hosted = false
             /// Collapsed tool calls and thinking: a line of fixed height.
             var line: NativeLine?
             /// Laid out for the current width and disclosure.
@@ -101,6 +157,9 @@ struct NativeTranscript: NSViewRepresentable {
         /// Rows with a view, and the version the view shows.
         private var shown: [String: (view: NSView, version: Int)] = [:]
         private var freeRows: [NativeRowView] = []
+        private var freeHosted: [HostedRowCell] = []
+        /// Lays SwiftUI rows out off screen to measure them.
+        private lazy var sizer = HostedRowCell()
         /// Rows sent to the layout workers, with the generation they were sent for.
         private var queued: [String: Int] = [:]
         private let worker = NativeLayoutWorker()
@@ -112,6 +171,8 @@ struct NativeTranscript: NSViewRepresentable {
         private var direction: CGFloat = 0
         /// Rows within this distance of the visible area are laid out and placed.
         private let overscan: CGFloat = 120
+        /// The row whose text holds the selection: kept when it scrolls out of view.
+        private var pinned: String?
 
         func attach(_ scroll: NSScrollView, doc: NativeDocumentView, model: TableTranscriptModel) {
             self.scroll = scroll
@@ -120,6 +181,7 @@ struct NativeTranscript: NSViewRepresentable {
             doc.coordinator = self
             model.coordinator = self
             TranscriptProbes.current = self
+            if DebugHooks.scrollTop { model.atBottom = false }
             let clip = scroll.contentView
             clip.postsBoundsChangedNotifications = true
             clip.postsFrameChangedNotifications = true
@@ -135,14 +197,28 @@ struct NativeTranscript: NSViewRepresentable {
             ]
         }
 
+        /// The view is gone: no more work, and nothing that arrives later is taken.
+        func tearDown() {
+            torn = true
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
+            worker.cancel()
+            if let idleObserver { CFRunLoopObserverInvalidate(idleObserver) }
+            idleObserver = nil
+            if TranscriptProbes.current === self { TranscriptProbes.current = nil }
+        }
+
         deinit {
             observers.forEach(NotificationCenter.default.removeObserver)
             worker.cancel()
+            if let idleObserver { CFRunLoopObserverInvalidate(idleObserver) }
         }
 
-        func update(_ view: NativeTranscript) {
-            guard let scroll else { return }
+        func update(_ view: NativeTranscriptList) {
+            guard let scroll, !torn else { return }
             onNearTop = view.onNearTop
+            onViewImage = view.onViewImage
+            environment = view.environment
             links.handler = view.environment.fileLinkHandler
             if expansion !== view.expansion {
                 expansion = view.expansion
@@ -153,6 +229,15 @@ struct NativeTranscript: NSViewRepresentable {
             if style?.theme != theme {
                 style = NativeStyle(theme: theme)
                 invalidate = true
+                environmentVersion += 1
+            }
+            // A Task card shows its subagent's button once the subagents are known.
+            let opener = view.environment.subagentOpener != nil
+            var agents = false
+            if opener != hasOpener {
+                hasOpener = opener
+                environmentVersion += 1
+                agents = true
             }
             if docWidth == 0 {
                 docWidth = scroll.contentView.bounds.width
@@ -161,9 +246,12 @@ struct NativeTranscript: NSViewRepresentable {
             let tools = busy != view.busy || cwd != view.cwd
             busy = view.busy
             cwd = view.cwd
-            let restyle = marks != view.marks
+            let oldMarks = marks
             marks = view.marks
-            setRows(view.rows, invalidate: invalidate, tools: tools || restyle)
+            let images = outgoingImages.mapValues { $0.map(ObjectIdentifier.init) } != view.outgoingImages.mapValues { $0.map(ObjectIdentifier.init) }
+            outgoingImages = view.outgoingImages
+            setRows(view.rows, invalidate: invalidate, tools: tools, agents: agents, images: images)
+            if oldMarks != marks { marksChanged(from: oldMarks) }
             // All rows fit: nothing to scroll toward the top, so fetch the earlier ones now.
             if case .loading? = slots.first?.row, offsets.last! <= scroll.contentView.bounds.height + 1 {
                 DispatchQueue.main.async { [onNearTop] in onNearTop() }
@@ -173,8 +261,16 @@ struct NativeTranscript: NSViewRepresentable {
         // MARK: Rows
 
         private func isOpen(_ row: TableRow) -> Bool {
-            if case .item(let item) = row, case .tool = item.kind { return expansion.open[item.id] ?? DebugHooks.expandTools }
-            return expansion.open[row.id] ?? false
+            guard case .item(let item) = row else { return expansion.open[row.id] ?? false }
+            switch item.kind {
+            case .tool:
+                return expansion.open[item.id] ?? DebugHooks.expandTools
+            case .system(let subtype, _, _, _, _) where ["task_notification", "app_event", "binary_restart"].contains(subtype):
+                // TaskNotificationRow's default.
+                return expansion.open[item.id] ?? DebugHooks.expandTools
+            default:
+                return expansion.open[item.id] ?? false
+            }
         }
 
         /// The collapsed line a row is, if it is one.
@@ -182,7 +278,10 @@ struct NativeTranscript: NSViewRepresentable {
             guard !open, let item = row.item else { return nil }
             switch item.kind {
             case .tool(let use, let result):
-                return .tool(name: use.name ?? tr("Tool"), input: use.input ?? .object([:]), result: result, busy: busy, cwd: cwd)
+                let name = use.name ?? tr("Tool")
+                // A TodoWrite is a card with its list, open or not.
+                guard name != "TodoWrite" else { return nil }
+                return .tool(name: name, input: use.input ?? .object([:]), result: result, busy: busy, cwd: cwd)
             case .thinking:
                 return .thinking
             default:
@@ -190,8 +289,57 @@ struct NativeTranscript: NSViewRepresentable {
             }
         }
 
+        /// Rows that are rare on screen are their SwiftUI views (see NativeHosted).
+        private func isHosted(_ row: TableRow, open: Bool) -> Bool {
+            if case .outgoing(let id, _, _) = row { return !(outgoingImages[id]?.isEmpty ?? true) }
+            return NativeHosted.hosts(row, open: open)
+        }
+
+        private func makeSlot(_ row: TableRow) -> Slot {
+            var s = Slot(row: row)
+            s.open = isOpen(row)
+            s.line = line(row, open: s.open)
+            s.hosted = isHosted(row, open: s.open)
+            s.extras.search = marks.search(row.id)
+            s.marked = marks.marked(row.id)
+            s.version = nextVersion()
+            return s
+        }
+
         private func input(_ s: Slot) -> NativeRowInput {
-            NativeRowInput(row: s.row, open: s.open, busy: busy, cwd: cwd, width: inner, generation: generation)
+            NativeRowInput(row: s.row, open: s.open, busy: busy, cwd: cwd, width: inner, generation: generation, extras: s.extras)
+        }
+
+        /// Whether a layout is still the one for a row.
+        private func current(_ layout: NativeRowLayout, for s: Slot) -> Bool {
+            let i = layout.input
+            return i.generation == generation && i.row == s.row && i.open == s.open && i.extras == s.extras && layout.hosted == s.hosted
+        }
+
+        /// A row's layout, now, on the main thread: SwiftUI rows are measured, the others laid out.
+        private func makeLayout(_ s: Slot, style: NativeStyle) -> NativeRowLayout {
+            s.hosted ? measureHosted(s) : NativeLayout.make(input(s), style: style)
+        }
+
+        /// Lays out the rows at `indexes` that have no layout: on all cores while the main thread waits.
+        private func layOut(_ indexes: [Int], style: NativeStyle) {
+            let native = indexes.filter { !slots[$0].hosted }
+            let inputs = native.map { input(slots[$0]) }
+            var made = [NativeRowLayout?](repeating: nil, count: inputs.count)
+            made.withUnsafeMutableBufferPointer { buffer in
+                nonisolated(unsafe) let base = buffer.baseAddress!
+                DispatchQueue.concurrentPerform(iterations: inputs.count) { k in
+                    base[k] = NativeLayout.make(inputs[k], style: style)
+                }
+            }
+            for (k, i) in native.enumerated() { take(made[k]!, at: i, style: style) }
+            for i in indexes where slots[i].hosted { take(measureHosted(slots[i]), at: i, style: style) }
+        }
+
+        private func take(_ layout: NativeRowLayout, at i: Int, style: NativeStyle) {
+            slots[i].layout = layout
+            slots[i].content = slots[i].line.map(style.height) ?? layout.height
+            slots[i].version = nextVersion()
         }
 
         private func nextVersion() -> Int {
@@ -201,7 +349,7 @@ struct NativeTranscript: NSViewRepresentable {
 
         /// Takes the new rows: usually a few changed at the end (new content,
         /// a streaming message) or many added at the start (earlier history).
-        private func setRows(_ list: [TableRow], invalidate: Bool, tools: Bool) {
+        private func setRows(_ list: [TableRow], invalidate: Bool, tools: Bool, agents: Bool, images: Bool) {
             guard let style else { return }
             let old = slots
             var head = 0
@@ -209,7 +357,7 @@ struct NativeTranscript: NSViewRepresentable {
             var tail = 0
             while tail < min(old.count, list.count) - head, old[old.count - 1 - tail].row == list[list.count - 1 - tail] { tail += 1 }
             let same = head == old.count && head == list.count
-            if same && !invalidate && !tools { return }
+            if same && !invalidate && !tools && !agents && !images { return }
             // Rows near the visible area, as placed now: a streaming row is laid out right away only there.
             var near = Set<String>()
             if let scroll, !old.isEmpty {
@@ -226,13 +374,10 @@ struct NativeTranscript: NSViewRepresentable {
                 var previous: [String: Slot] = [:]
                 for s in old[head..<(old.count - tail)] { previous[s.row.id] = s }
                 for row in list[head..<(list.count - tail)] {
-                    var s = Slot(row: row)
-                    s.open = isOpen(row)
-                    s.line = line(row, open: s.open)
-                    s.version = nextVersion()
+                    var s = makeSlot(row)
                     let before = previous[row.id]
-                    if let before, before.row == row, before.open == s.open, before.layout?.input.generation == generation {
-                        s.layout = before.layout
+                    if let before, let layout = before.layout, current(layout, for: s) {
+                        s.layout = layout
                         s.content = before.content
                     } else if let line = s.line {
                         s.content = style.height(line)
@@ -257,13 +402,21 @@ struct NativeTranscript: NSViewRepresentable {
                     next.append(s)
                 }
                 next += old[(old.count - tail)..<old.count]
-                if invalidate || tools {
+                if invalidate || tools || agents || images {
                     for i in next.indices {
+                        let row = next[i].row
                         if invalidate {
                             next[i].layout = nil
-                        } else if tools, case .item(let item)? = Optional(next[i].row), case .tool = item.kind {
-                            next[i].line = line(next[i].row, open: next[i].open)
+                        } else if tools, case .item(let item) = row, case .tool = item.kind {
+                            next[i].line = line(row, open: next[i].open)
                             next[i].layout = nil
+                        } else if agents, next[i].hosted, case .item(let item) = row, case .tool = item.kind {
+                            next[i].layout = nil
+                        } else if images, case .outgoing = row {
+                            next[i].hosted = isHosted(row, open: next[i].open)
+                            next[i].layout = nil
+                        } else {
+                            continue
                         }
                         if let line = next[i].line { next[i].content = style.height(line) }
                         next[i].version = nextVersion()
@@ -286,6 +439,134 @@ struct NativeTranscript: NSViewRepresentable {
             if let stream, !invalidate { streamLater(stream.row, previous: stream.previous) }
             schedule()
             tile()
+        }
+
+        /// Rows whose search matches or mark changed: matches lay the row out again; a mark shows on the row as it is.
+        private func marksChanged(from old: TableMarks) {
+            var ids = old.matches.union(marks.matches)
+            for id in [old.selected, old.flash, marks.selected, marks.flash] { if let id { ids.insert(id) } }
+            var relaid = false
+            for id in ids {
+                guard let i = index[id], i < slots.count else { continue }
+                let search = marks.search(id)
+                if slots[i].extras.search != search {
+                    slots[i].extras.search = search
+                    slots[i].layout = nil
+                    slots[i].version = nextVersion()
+                    queued[id] = nil
+                    relaid = true
+                }
+                let marked = marks.marked(id)
+                if slots[i].marked != marked {
+                    slots[i].marked = marked
+                    if slots[i].hosted {
+                        slots[i].version = nextVersion()
+                    } else if let v = shown[id]?.view as? NativeRowView, let style {
+                        v.setMarked(marked, content: contentRect(i), color: style.focus, animated: true)
+                    }
+                }
+            }
+            if relaid { schedule() }
+            tile()
+        }
+
+        /// Where a row's content is in its view (the column, between the gaps).
+        private func contentRect(_ i: Int) -> CGRect {
+            let width = doc?.bounds.width ?? docWidth
+            return CGRect(x: (width - inner) / 2, y: slots[i].top, width: inner, height: slots[i].content)
+        }
+
+        // MARK: SwiftUI rows
+
+        /// The SwiftUI view of a hosted row, as TableTranscript builds it.
+        private func hostedContent(_ s: Slot) -> TableRowContent {
+            var images: [PlatformImage] = []
+            if case .outgoing(let message, _, _) = s.row { images = outgoingImages[message] ?? [] }
+            return TableRowContent(row: s.row, images: images, busy: busy, cwd: cwd, width: docWidth, inner: inner, top: s.top,
+                                   bottom: s.bottom, search: s.extras.search, marked: s.marked,
+                                   expansion: RowExpansion(store: expansion, row: s.row.id), environment: environment)
+        }
+
+        /// What a hosted row's view is built from: it is built again only when this changes.
+        private struct HostedKey: Hashable {
+            var row: TableRow
+            var open: Bool
+            var top, bottom, width, inner: CGFloat
+            var busy: Bool
+            var cwd: String?
+            var search: String
+            var selected: Bool
+            var marked: Bool
+            var images: [ObjectIdentifier]
+            var environment: Int
+        }
+
+        private func hostedKey(_ s: Slot) -> HostedKey {
+            var images: [ObjectIdentifier] = []
+            if case .outgoing(let message, _, _) = s.row { images = (outgoingImages[message] ?? []).map(ObjectIdentifier.init) }
+            return HostedKey(row: s.row, open: s.open, top: s.top, bottom: s.bottom, width: docWidth, inner: inner, busy: busy, cwd: cwd,
+                             search: s.extras.search.query, selected: s.extras.search.selected, marked: s.marked, images: images,
+                             environment: environmentVersion)
+        }
+
+        /// A hosted row's height at the document's width, from its view laid out off screen.
+        private func measureHosted(_ s: Slot) -> NativeRowLayout {
+            sizer.host.rootView = hostedContent(s)
+            let h = ceil(sizer.host.sizeThatFits(in: CGSize(width: docWidth, height: .greatestFiniteMagnitude)).height)
+            let out = NativeRowLayout(input: input(s))
+            out.hosted = true
+            out.height = max(0, h - s.top - s.bottom)
+            return out
+        }
+
+        private func dequeueHosted(_ doc: NSView) -> HostedRowCell {
+            if let c = freeHosted.popLast() {
+                c.isHidden = false
+                return c
+            }
+            let c = HostedRowCell()
+            doc.addSubview(c)
+            return c
+        }
+
+        // Hosted rows ahead of the scrolling are measured while the main thread
+        // would wait, so none is measured in the frame it comes into view.
+        private var idleObserver: CFRunLoopObserver?
+
+        private func scheduleIdle() {
+            guard idleObserver == nil, !torn else { return }
+            // After Core Animation's commit (2000000): the frame is out.
+            let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 3_000_000) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.measureAhead() }
+            }
+            CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+            idleObserver = observer
+        }
+
+        /// Measures hosted rows within two screens of the view, nearest first, a few milliseconds at a time.
+        private func measureAhead() {
+            guard let scroll, let style, !tiling, !slots.isEmpty else { return }
+            let visible = scroll.contentView.bounds
+            let range = rows(from: visible.minY - 2 * visible.height, to: visible.maxY + 2 * visible.height)
+            let center = row(at: visible.midY)
+            let todo = range.filter { slots[$0].hosted && slots[$0].layout == nil }.sorted { abs($0 - center) < abs($1 - center) }
+            guard !todo.isEmpty else { return }
+            let start = CACurrentMediaTime()
+            var done: [Int] = []
+            for i in todo {
+                if CACurrentMediaTime() - start > 0.003 { break }
+                take(measureHosted(slots[i]), at: i, style: style)
+                done.append(i)
+            }
+            keepingPlace {
+                recomputeOffsets(from: done.min()!)
+                resizeDocument()
+            }
+            tile()
+            // The rest in a later turn, leaving room for frames between.
+            if done.count < todo.count {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.008) { CFRunLoopWakeUp(CFRunLoopGetMain()) }
+            }
         }
 
         // MARK: Streaming off the main thread
@@ -314,8 +595,8 @@ struct NativeTranscript: NSViewRepresentable {
             streamGroup.enter()
             streamQueue.async { [weak self, streamGroup] in
                 let layout = NativeLayout.make(input, style: style, previous: previous)
-                DispatchQueue.main.async { MainActor.assumeIsolated { self?.streamDone(layout) } }
                 streamGroup.leave()
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.streamDone(layout) } }
             }
         }
 
@@ -324,7 +605,7 @@ struct NativeTranscript: NSViewRepresentable {
             let next = streamNext
             streamNext = nil
             let id = layout.input.row.id
-            guard layout.input.generation == generation, let i = index[id], i < slots.count, slots[i].row.id == id,
+            guard !torn, layout.input.generation == generation, let i = index[id], i < slots.count, slots[i].row.id == id,
                   case .partial = slots[i].row else { return }
             keepingPlace {
                 slots[i].layout = layout
@@ -463,7 +744,7 @@ struct NativeTranscript: NSViewRepresentable {
         /// Lays out the rows coming into view that have no layout yet, then
         /// places a view for each row in view.
         private func tile() {
-            guard !tiling, let scroll, let style else { return }
+            guard !tiling, !torn, let scroll, let style else { return }
             tiling = true
             defer { tiling = false }
             let clip = scroll.contentView
@@ -473,31 +754,27 @@ struct NativeTranscript: NSViewRepresentable {
                 let missing = range.filter { slots[$0].layout == nil }
                 guard let first = missing.first else { break }
                 // On all cores while the main thread waits: the rows are needed for this frame.
-                let inputs = missing.map { input(slots[$0]) }
-                var made = [NativeRowLayout?](repeating: nil, count: inputs.count)
-                made.withUnsafeMutableBufferPointer { buffer in
-                    nonisolated(unsafe) let base = buffer.baseAddress!
-                    DispatchQueue.concurrentPerform(iterations: inputs.count) { k in
-                        base[k] = NativeLayout.make(inputs[k], style: style)
-                    }
-                }
                 keepingPlace {
-                    for (k, i) in missing.enumerated() {
-                        let layout = made[k]!
-                        slots[i].layout = layout
-                        slots[i].content = slots[i].line.map(style.height) ?? layout.height
-                        slots[i].version = nextVersion()
-                    }
+                    layOut(missing, style: style)
                     recomputeOffsets(from: first)
                     resizeDocument()
                 }
             }
             place()
+            if slots.contains(where: { $0.hosted && $0.layout == nil }) { scheduleIdle() }
         }
 
         /// Shows the rows again with tiles for the current appearance and scale.
         func redraw() {
-            DispatchQueue.main.async { [weak self] in self?.tile() }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.tile()
+                // Marks are layer colors, resolved for an appearance.
+                for (id, entry) in self.shown {
+                    guard let v = entry.view as? NativeRowView, v.marked, let i = self.index[id], let style = self.style else { continue }
+                    v.setMarked(true, content: self.contentRect(i), color: style.focus, animated: false)
+                }
+            }
         }
 
         private func place() {
@@ -518,25 +795,54 @@ struct NativeTranscript: NSViewRepresentable {
             let behind = visible.height / 4
             let wantTop = visible.minY - overscan - (direction < 0 ? ahead : behind)
             let wantBottom = visible.maxY + overscan + (direction > 0 ? ahead : behind)
+            let width = doc.bounds.width
             for (id, entry) in shown {
                 if let i = index[id], range.contains(i) { continue }
+                // A row whose text holds the selection stays, out of view, while it is the same.
+                if id == pinned, let v = entry.view as? NativeRowView, v.holdsSelection, let i = index[id], slots[i].version == entry.version {
+                    let frame = CGRect(x: 0, y: offsets[i], width: width, height: slots[i].height)
+                    if v.frame != frame { v.frame = frame }
+                    continue
+                }
+                if id == pinned { pinned = nil }
                 recycle(entry.view)
                 shown[id] = nil
             }
-            let width = doc.bounds.width
             for i in range {
                 let s = slots[i]
                 let id = s.row.id
                 let frame = CGRect(x: 0, y: offsets[i], width: width, height: s.height)
                 let current = shown[id]
                 guard let layout = s.layout else { continue }
+                if layout.hosted {
+                    let cell = (current?.view as? HostedRowCell) ?? dequeueHosted(doc)
+                    if cell.frame != frame { cell.frame = frame }
+                    if current?.version != s.version || current?.view !== cell {
+                        let key = AnyHashable(hostedKey(s))
+                        if cell.key != key {
+                            cell.host.rootView = hostedContent(s)
+                            cell.key = key
+                        }
+                        cell.rowID = id
+                        cell.contentHeight = s.height
+                    }
+                    shown[id] = (cell, s.version)
+                    continue
+                }
                 let v = (current?.view as? NativeRowView) ?? dequeueRow(doc)
                 if v.frame != frame { v.frame = frame }
                 if current?.version != s.version || current?.view !== v {
                     v.rowID = id
-                    v.show(layout, origin: CGPoint(x: (width - inner) / 2, y: s.top), linkRouter: links)
+                    // Before showing: its scrolling parts take these from it.
                     v.onHit = { [weak self] action in self?.perform(action, row: id) }
                     v.beforeLive = { [weak self] in self?.waitForStreaming() }
+                    v.onLive = { [weak self] in self?.pinned = id }
+                    v.show(layout, origin: CGPoint(x: (width - inner) / 2, y: s.top), linkRouter: links)
+                    v.setMarked(s.marked, content: contentRect(i), color: style.focus, animated: false)
+                    if layout.images != nil, case .item(let item) = s.row, case .user(_, let keys) = item.kind {
+                        v.showImages(keys.map { .remote($0) }, style: style, load: { [weak self] key in await self?.loadImage(key) },
+                                     open: { [weak self] image, key in self?.onViewImage(image, key) })
+                    }
                 }
                 let y = offsets[i]
                 v.refreshTiles(want: CGRect(x: 0, y: wantTop - y, width: width, height: wantBottom - wantTop),
@@ -545,7 +851,7 @@ struct NativeTranscript: NSViewRepresentable {
             }
             // Rows ahead that have no view yet.
             for i in rows(from: wantTop, to: wantBottom) where !range.contains(i) {
-                guard let layout = slots[i].layout else { continue }
+                guard let layout = slots[i].layout, !layout.hosted else { continue }
                 let top = offsets[i] + slots[i].top
                 let want = CGRect(x: -NativeTileGrid.pad, y: wantTop - top, width: inner + 2 * NativeTileGrid.pad, height: wantBottom - wantTop)
                 let place = CGPoint(x: (width - inner) / 2, y: top)
@@ -561,7 +867,7 @@ struct NativeTranscript: NSViewRepresentable {
             doc.updateHover()
         }
 
-    private func dequeueRow(_ doc: NSView) -> NativeRowView {
+        private func dequeueRow(_ doc: NSView) -> NativeRowView {
             if let v = freeRows.popLast() {
                 v.isHidden = false
                 return v
@@ -578,17 +884,41 @@ struct NativeTranscript: NSViewRepresentable {
             if let v = view as? NativeRowView {
                 v.recycle()
                 freeRows.append(v)
+            } else if let c = view as? HostedRowCell {
+                // A few are kept for the next ones; each holds its views' layers.
+                if freeHosted.count < 6 {
+                    freeHosted.append(c)
+                } else {
+                    c.removeFromSuperview()
+                }
             }
+        }
+
+        // MARK: Images
+
+        private var images: [String: NSImage] = [:]
+        private var imageOrder: [String] = []
+
+        /// An image of the transcript, loaded once while the transcript is open.
+        private func loadImage(_ key: String) async -> NSImage? {
+            if let image = images[key] { return image }
+            guard let source = environment.imageSource, let image = await source.load(key) else { return nil }
+            if images[key] == nil {
+                images[key] = image
+                imageOrder.append(key)
+                if imageOrder.count > 48 { images[imageOrder.removeFirst()] = nil }
+            }
+            return image
         }
 
         // MARK: Layout off the main thread
 
         /// Sends the rows without a layout to the workers, nearest to the view first.
         private func schedule() {
-            guard let style, let scroll else { return }
+            guard let style, let scroll, !torn else { return }
             let center = row(at: scroll.contentView.bounds.midY)
             var jobs: [(distance: Int, id: String, input: NativeRowInput)] = []
-            for (i, s) in slots.enumerated() where s.layout == nil && queued[s.row.id] != generation {
+            for (i, s) in slots.enumerated() where s.layout == nil && !s.hosted && queued[s.row.id] != generation {
                 jobs.append((abs(i - center), s.row.id, input(s)))
                 queued[s.row.id] = generation
             }
@@ -598,12 +928,19 @@ struct NativeTranscript: NSViewRepresentable {
         }
 
         private func deliver(_ results: [(String, NativeRowLayout)]) {
+            guard !torn else { return }
             var first = Int.max
+            var stale = false
             for (id, layout) in results {
                 if queued[id] == layout.input.generation { queued[id] = nil }
                 guard layout.input.generation == generation, let i = index[id], i < slots.count else { continue }
                 let s = slots[i]
-                guard s.row.id == id, s.layout == nil, s.open == layout.input.open, s.row == layout.input.row else { continue }
+                guard s.row.id == id, s.layout == nil else { continue }
+                guard current(layout, for: s) else {
+                    // The row changed while it was laid out: again, for what it is now.
+                    stale = true
+                    continue
+                }
                 slots[i].layout = layout
                 slots[i].version = nextVersion()
                 if s.line == nil, s.content != layout.height {
@@ -617,6 +954,7 @@ struct NativeTranscript: NSViewRepresentable {
                     resizeDocument()
                 }
             }
+            if stale { schedule() }
             tile()
         }
 
@@ -637,14 +975,18 @@ struct NativeTranscript: NSViewRepresentable {
             }
         }
 
-        /// Rows opened or closed change kind and height.
+        /// Rows opened or closed change kind and height. Taken up before
+        /// anything is drawn: a SwiftUI row updates itself in the same turn.
         private func watchExpansion() {
             withObservationTracking { _ = expansion.open } onChange: { [weak self] in
-                DispatchQueue.main.async {
-                    guard let self else { return }
-                    self.expansionChanged()
-                    self.watchExpansion()
+                RunLoop.main.perform(inModes: [.common]) {
+                    MainActor.assumeIsolated {
+                        guard let self, !self.torn else { return }
+                        self.expansionChanged()
+                        self.watchExpansion()
+                    }
                 }
+                CFRunLoopWakeUp(CFRunLoopGetMain())
             }
         }
 
@@ -657,11 +999,9 @@ struct NativeTranscript: NSViewRepresentable {
                 for i in changed {
                     slots[i].open.toggle()
                     slots[i].line = line(slots[i].row, open: slots[i].open)
-                    slots[i].version = nextVersion()
+                    slots[i].hosted = isHosted(slots[i].row, open: slots[i].open)
                     // Laid out now, so the row opens or closes at its height.
-                    let layout = NativeLayout.make(input(slots[i]), style: style)
-                    slots[i].layout = layout
-                    slots[i].content = slots[i].line.map(style.height) ?? layout.height
+                    take(makeLayout(slots[i], style: style), at: i, style: style)
                 }
                 recomputeOffsets(from: first)
                 resizeDocument()
@@ -688,6 +1028,9 @@ struct NativeTranscript: NSViewRepresentable {
                     queued.removeAll()
                     // Rows keep their last height until laid out again; those in view are, right away.
                     for i in slots.indices { slots[i].layout = nil }
+                } else {
+                    // SwiftUI rows fill the document's width: measured again.
+                    for i in slots.indices where slots[i].hosted { slots[i].layout = nil }
                 }
                 for i in slots.indices { slots[i].version = nextVersion() }
                 resizeDocument()
@@ -747,6 +1090,8 @@ struct NativeTranscript: NSViewRepresentable {
         }
 
         func scrollToEnd() {
+            // BINARY_SCROLL_TOP: transcripts stay at the top, as the table's do.
+            if DebugHooks.scrollTop && model?.atBottom == false { return }
             guard let scroll, let doc else { return }
             moveTo(y: max(0, doc.frame.height - scroll.contentView.bounds.height))
         }
@@ -760,13 +1105,32 @@ struct NativeTranscript: NSViewRepresentable {
 
         func reveal(_ uuid: String) -> Bool {
             guard let i = slots.firstIndex(where: { $0.row.item.map { $0.id == uuid || $0.id.hasPrefix(uuid + "-") } ?? false }),
-                  let scroll, let doc else { return false }
+                  scroll != nil else { return false }
             pendingBottom = nil
             model?.atBottom = false
+            center(slots[i].row.id)
+            // Rows that come into view are laid out as they do; center it again once they are.
+            let id = slots[i].row.id
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in self?.center(id) }
+            return true
+        }
+
+        /// Centers a row, its height and those of the rows around it laid out first so it lands where it should.
+        private func center(_ id: String) {
+            guard let scroll, let doc, let style, let i = index[id], i < slots.count else { return }
             let clip = scroll.contentView
+            var lo = i, hi = i
+            var above: CGFloat = 0, below: CGFloat = 0
+            while lo > 0, above < clip.bounds.height { lo -= 1; above += slots[lo].height }
+            while hi < slots.count - 1, below < clip.bounds.height { hi += 1; below += slots[hi].height }
+            let missing = (lo...hi).filter { slots[$0].layout == nil }
+            if let first = missing.first {
+                layOut(missing, style: style)
+                recomputeOffsets(from: first)
+                resizeDocument()
+            }
             let mid = offsets[i] + slots[i].height / 2
             moveTo(y: min(max(0, mid - clip.bounds.height / 2), max(0, doc.frame.height - clip.bounds.height)))
-            return true
         }
 
         // MARK: Probe
@@ -782,7 +1146,7 @@ struct NativeTranscript: NSViewRepresentable {
                 let s = slots[i]
                 var content = s.content
                 if exact {
-                    content = s.line.map { style.height($0) } ?? NativeLayout.make(input(s), style: style).height
+                    content = s.line.map { style.height($0) } ?? makeLayout(s, style: style).height
                 }
                 var toggle: CGPoint?
                 var tool = false
@@ -794,6 +1158,9 @@ struct NativeTranscript: NSViewRepresentable {
                     } else {
                         toggle = CGPoint(x: x + 13, y: mid)
                     }
+                } else if s.hosted, case .item(let item)? = Optional(s.row), case .tool = item.kind {
+                    // An opened card closes from its header (ToolCallView): 36 pt tall, its icon 10 pt in.
+                    toggle = CGPoint(x: x + 21, y: offsets[i] + s.top + 18)
                 } else if let t = s.layout?.toggle {
                     toggle = CGPoint(x: x + t.x, y: offsets[i] + s.top + t.y)
                 }
@@ -801,6 +1168,25 @@ struct NativeTranscript: NSViewRepresentable {
                                 contentHeight: s.top + content + s.bottom, hasView: shown[s.row.id]?.version == s.version,
                                 isCollapsedTool: tool, toggle: toggle)
             }
+        }
+    }
+}
+
+/// Rows the transcript shows with their SwiftUI views (TableRowContent) rather
+/// than drawing them: rare on screen, with controls of their own. They are
+/// measured on the main thread ahead of the view and built as they come near it.
+enum NativeHosted {
+    static func hosts(_ row: TableRow, open: Bool) -> Bool {
+        guard case .item(let item) = row else { return false }
+        switch item.kind {
+        case .system(let subtype, _, _, _, _):
+            // Task notifications ("View output"), desktop app events, restarts, compaction summaries.
+            return ["task_notification", "app_event", "binary_restart", "compact_summary"].contains(subtype)
+        case .tool(let use, _):
+            // Opened cards with a subagent button, a plan or questions.
+            return open && ["Task", "Agent", "ExitPlanMode", "AskUserQuestion", "ask_question"].contains(use.name ?? "")
+        default:
+            return false
         }
     }
 }

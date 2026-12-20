@@ -181,7 +181,7 @@ enum DebugHooks {
                     func scrollViews(_ v: NSView) -> [NSScrollView] {
                         ((v as? NSScrollView).map { [$0] } ?? []) + v.subviews.flatMap(scrollViews)
                     }
-                    guard let root = w.contentView, let sv = scrollViews(root).first(where: { $0.documentView is TranscriptTableView }),
+                    guard let root = w.contentView, let sv = scrollViews(root).first(where: { $0.documentView is TranscriptTableView || $0.documentView is NativeDocumentView }),
                           let e = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: notches, wheel2: 0, wheel3: 0),
                           let ns = NSEvent(cgEvent: e) else { return }
                     let before = sv.contentView.bounds.minY
@@ -203,7 +203,7 @@ enum DebugHooks {
                     }
                     guard let root = w.contentView else { return }
                     let all = scrollViews(root)
-                    guard let sv = all.first(where: { $0.documentView is TranscriptTableView })
+                    guard let sv = all.first(where: { $0.documentView is TranscriptTableView || $0.documentView is NativeDocumentView })
                             ?? all.max(by: { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }),
                           let doc = sv.documentView else { return }
                     var o = sv.contentView.bounds.origin
