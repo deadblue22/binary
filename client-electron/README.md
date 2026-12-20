@@ -30,10 +30,24 @@ main process (src/main)          network utility process (src/net)        render
   `npm run check:wire` type-checks them against the server's own sources
   (`test/wire-compat.ts`; needs `cd ../server && npm ci`). A changed or
   missing field on either side fails that check.
-- **State.** `state/session-list.ts` is an incremental model. A session update
-  re-places only that session: a binary search plus a splice in its section's
-  sorted array. Time-driven moves ("just now" ending, the 3-day Recent window
-  closing) come from a timer heap, one session at a time. `state/session.ts`
+- **State.** `state/session-list.ts` is an incremental model. Each session is
+  a node that knows its root list (a sorted array: Pinned, a group, a project
+  folder, a server's ungrouped rows, a flat list, the Activity View timeline),
+  its nesting parent, and what it adds to its ancestors' counters (pending,
+  running, children). A session update re-classifies that node, moves it with
+  a binary search and a splice, and walks up its ancestors; its descendants
+  are visited only when what they depend on changed (the parent's group,
+  folder or visibility); mirrors are re-decided for that session id only.
+  Facet counts and header sums are kept as running totals. Time-driven moves
+  ("just now" ending, the 3-day Recent window closing) come from a timer
+  heap, one session at a time. Rows are never materialized: display blocks
+  (a header, a slice of a root list with the rows expanded under some roots,
+  footer lines) know their row counts and heights, so a frame costs the
+  blocks plus the rows in view. A new query, filter, sort or grouping
+  rebuilds. `state/sidebar-organizer.ts` holds `sidebar.json` (options,
+  folds, pinned / archived per server, the group order) and syncs pinned,
+  archived and the group order with the servers (`PUT /layout`, the `layout`
+  event: newer stamp wins, the first sync is a union). `state/session.ts`
   is one open session's controller. Chrome-level state uses
   `@preact/signals`, so a summary update re-renders only the header and the
   composer that read it.
@@ -113,10 +127,11 @@ Add `BINARY_ELECTRON_BACKGROUND=1` to open the window without taking focus.
 ```bash
 npm run typecheck && npm test          # unit tests (node:test, TypeScript run directly)
 npm run check:wire                     # wire types against the server's
-npm run e2e                            # sandbox binaryd + the app (test/e2e/drive.cjs), offline and back (cache.cjs), the composer twice (composer.cjs: drafts survive), the app shell (shell.cjs)
+npm run e2e                            # sandbox binaryd + the app (test/e2e/drive.cjs), offline and back (cache.cjs), the composer twice (composer.cjs: drafts survive), the app shell (shell.cjs),
+                                       # the session list with a second sandbox on port+10 (sidebar.cjs, twice: folds kept across a restart)
 E2E_PORT=7402 E2E_ONLY=shell node test/e2e/run.mjs                                 # the shell run alone, on another port
 BINARY_HOME=$(mktemp -d) BINARY_ELECTRON_DIR=$(mktemp -d) BINARY_ELECTRON_BACKGROUND=1 \
-  BINARY_ELECTRON_E2E=$PWD/test/e2e/sidebar-perf.cjs node_modules/.bin/electron .   # list under load
+  BINARY_ELECTRON_E2E=$PWD/test/e2e/sidebar-perf.cjs node_modules/.bin/electron .   # list under load: grouped, by project, status filter, changing search
 node ../bench/run.mjs --stack electron-app                                         # transcript benchmark
 ```
 
@@ -127,13 +142,21 @@ node ../bench/run.mjs --stack electron-app                                      
   - Add Server takes a URL and token and tests the connection.
   - Several servers can connect at once, each showing a status dot, an
     offline message and Reconnect.
-- Session list:
-  - Grouped like the Swift sidebar's defaults: Pinned, groups, then per
-    server, with nested children folded.
-  - The Recent filter, with "N older hidden · Show more".
-  - Status indicators, relative times and `[status]` title chips.
-  - Search and selection.
-  - Live updates.
+- Session list (PARITY WP-D):
+  - Recent, Follow-up, All, Archived; the four sorts; "Ungrouped Sessions
+    by Project" (starred projects, Other Projects); Pinned and groups merged
+    across servers; nested children with tree lines; mirrors hidden behind
+    the copy that runs; Activity View by day; the filter bar (quick status
+    chips, agent and status menu) with facet counts.
+  - Search: local matches at once, content matches (`GET /search`) after
+    250 ms with snippets that open the session at the message.
+  - ⌘/⇧-click batches, double-click rename, ↑/↓ in the list, reveal on a
+    selection made elsewhere; context menus and prompts for every action;
+    drag sessions onto Pinned or a group, drag groups to reorder.
+  - Mount points: `sidebar/slots.ts` `usageFooter` (under the list);
+    `state/sidebar-projects.ts` `provideSidebarProjects()` (saved and
+    starred projects; until provided, project sections are named by folder
+    and Star / Edit / Delete are left out of the menus).
 - Session view:
   - The transcript shows user, assistant, thinking, tool (paired with its
     result), system and result rows.
@@ -186,7 +209,7 @@ node ../bench/run.mjs --stack electron-app                                      
 |---|---|---|
 | Theme, components, i18n, settings | `renderer/theme/`, `renderer/ui/`, `styles/kit.css`, `renderer/settings/`, `shared/i18n.ts`, `src/main/appearance.ts`, `src/main/ui.ts`, `src/main/settings-window.ts` | theme tokens, the UI kit, `tr()`, `state/actions.ts`, `state/appearance.ts` |
 | Menus, shortcuts, notifications, lifecycle | `src/main/` (menus, dock, single instance), `renderer/app/` | `state/navigation.ts`, `shared/shortcuts.ts`, `state/shortcuts.ts`, `app/lifecycle.ts` |
-| Sidebar | `renderer/sidebar/`, `state/session-list.ts`, `styles/sidebar.css` | `ui/status.ts`, `ui/format.ts`, `ui/title-status.ts` |
+| Sidebar | `renderer/sidebar/`, `state/session-list.ts`, `state/sidebar-organizer.ts`, `state/sidebar-projects.ts`, `styles/sidebar.css` | `ui/status.ts`, `ui/format.ts`, `ui/title-status.ts` |
 | Cache, resume, offline | `src/net/` (cache next to `session-stream.ts`), `state/session.ts` | `shared/protocol.ts` |
 | Transcript engine and rows | `renderer/transcript/` (`transcript.ts`, `items.ts`, `prep.ts`) | `prep.ts` layout constants, `ui/format.ts` |
 | Tool cards, Markdown, file preview | `renderer/transcript/tools/` (new), `prep.ts` `toolInputHtml` | `tool-info.ts` |
