@@ -43,3 +43,37 @@ export function newSession(opts: Omit<NewSessionDraft, 'serial'> = {}): void {
   draft.value = { serial: (draft.peek()?.serial ?? 0) + 1, ...opts };
   selection.value = null;
 }
+
+/** A transcript row to scroll to (a search snippet); the transcript takes it once it shows that session. */
+export interface TranscriptJump {
+  ref: SessionRef;
+  /** The entry: rows of one entry have it as their id or id prefix. */
+  uuid: string;
+  serial: number;
+}
+
+export const jump = signal<TranscriptJump | null>(null);
+
+/** Opens a session at one of its messages. */
+export function open(ref: SessionRef, uuid: string): void {
+  jump.value = { ref, uuid, serial: (jump.peek()?.serial ?? 0) + 1 };
+  select(ref);
+}
+
+/** A selection made on a sidebar row (a click, an arrow key): already in view, so the sidebar doesn't reveal it. */
+export let pickedInSidebar: SessionRef | null = null;
+
+export function pick(ref: SessionRef): void {
+  if (!sameRef(ref, selection.peek())) pickedInSidebar = ref;
+  select(ref);
+}
+
+/** Read (and cleared) by the sidebar when the selection changes. */
+export function takePicked(): SessionRef | null {
+  const p = pickedInSidebar;
+  pickedInSidebar = null;
+  return p;
+}
+
+/** Bumped to focus the sidebar's search field (⌘K). */
+export const searchRequest = signal(0);

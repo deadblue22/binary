@@ -5,9 +5,10 @@
 
 import { effect, signal } from '@preact/signals';
 import type { ConnStatus, ServerView } from '../../shared/protocol.ts';
-import type { GlobalEvent, ServerInfo, Summary } from '../../shared/wire.ts';
+import type { ServerInfo, Summary } from '../../shared/wire.ts';
 import { NetClient } from './net-client.ts';
 import { SessionListModel } from './session-list.ts';
+import { Organizer } from './sidebar-organizer.ts';
 import { isUnseen } from '../ui/status.ts';
 import { hiddenServers } from './server-visibility.ts';
 
@@ -18,7 +19,9 @@ export interface ServerState {
 }
 
 export const net = new NetClient();
-export const list = new SessionListModel();
+/** How the sidebar organizes sessions (sidebar.json, layout sync): state/sidebar.ts installs its persistence and requests. */
+export const organizer = new Organizer();
+export const list = new SessionListModel(organizer, { viewOnly: (server, s) => isViewOnlyNow(server, s) });
 export const servers = signal<ServerState[]>([]);
 /** Bumped (at most once per frame) when the session list changed. */
 export const listVersion = signal(0);
@@ -43,7 +46,7 @@ export function summaryOf(server: string, id: string): Summary | undefined {
  * their list events are kept here instead of in the list model, and handed
  * to it when the server is shown again.
  */
-const stash = new Map<string, { sessions: Map<string, Summary>; layout?: Extract<GlobalEvent, { type: 'layout' }>['layout'] }>();
+const stash = new Map<string, { sessions: Map<string, Summary> }>();
 
 /** A summary from any stream (global or a session's): the list and watchers get it. */
 export function upsertSummary(server: string, s: Summary): void {
@@ -66,10 +69,10 @@ function syncListServers(): void {
     if (hidden.has(id) && !stash.has(id)) {
       // Hide: keep what the list had.
       const e = list.server(id);
-      stash.set(id, { sessions: new Map(e ? [...e.nodes.values()].map((n) => [n.s.id, n.s]) : []), layout: undefined });
+      stash.set(id, { sessions: new Map(e ? [...e.nodes.values()].map((n) => [n.s.id, n.s]) : []) });
     }
   }
-  list.setServers(servers.peek().filter((s) => !hidden.has(s.view.id)).map((s) => ({ id: s.view.id, name: displayName(s) })));
+  list.setServers(servers.peek().filter((s) => !hidden.has(s.view.id)).map((s) => ({ id: s.view.id, name: displayName(s), os: s.info?.os })));
   for (const s of servers.peek()) {
     const id = s.view.id;
     const st = stash.get(id);
@@ -78,7 +81,6 @@ function syncListServers(): void {
       stash.delete(id);
       list.setOnline(id, s.status.kind === 'online');
       list.setSessions(id, [...st.sessions.values()]);
-      if (st.layout) list.setLayout(id, st.layout);
     }
   }
   for (const id of [...stash.keys()]) if (!servers.peek().some((s) => s.view.id === id)) stash.delete(id);
@@ -86,7 +88,8 @@ function syncListServers(): void {
 }
 
 let scheduled = false;
-function scheduleList(): void {
+/** Repaints the list once in the next frame. */
+export function scheduleList(): void {
   if (scheduled) return;
   scheduled = true;
   requestAnimationFrame(() => {
@@ -122,6 +125,7 @@ export function startServers(opts: { sessions?: boolean } = {}): void {
         setServer(m.server, (s) => ({ ...s, status: m.status, info: m.info ?? s.info }));
         if (!sessions) return;
         list.setOnline(m.server, m.status.kind === 'online');
+        if (m.info) list.setInfo(m.server, { os: m.info.os });
         if (m.info && !servers.value.find((s) => s.view.id === m.server)?.view.name) syncListServers();
         break;
       case 'global': {
@@ -131,12 +135,16 @@ export function startServers(opts: { sessions?: boolean } = {}): void {
           return;
         }
         if (!sessions) return;
+        // Pinned, archived and the group order sync whether the server is shown or not.
+        if (ev.type === 'layout') {
+          organizer.receive(m.server, ev.layout);
+          break;
+        }
         const st = stash.get(m.server);
         if (st) {
           if (ev.type === 'sessions') st.sessions = new Map(ev.sessions.map((x) => [x.id, x]));
           else if (ev.type === 'session') upsertSummary(m.server, ev.session);
           else if (ev.type === 'removed') st.sessions.delete(ev.id);
-          else if (ev.type === 'layout') st.layout = ev.layout;
           return;
         }
         if (ev.type === 'sessions') list.setSessions(m.server, ev.sessions);
@@ -144,7 +152,6 @@ export function startServers(opts: { sessions?: boolean } = {}): void {
           upsertSummary(m.server, ev.session);
           return;
         } else if (ev.type === 'removed') list.remove(m.server, ev.id);
-        else if (ev.type === 'layout') list.setLayout(m.server, ev.layout);
         else return;
         break;
       }
@@ -190,6 +197,14 @@ export function markFolderMissing(server: string, id: string): void {
   const k = folderKey(server, id);
   if (missingFolders.peek().has(k)) return;
   missingFolders.value = new Set([...missingFolders.peek(), k]);
+  // The row shows it view-only, and a copy elsewhere may now be the one to show.
+  list.touch(server, id);
+  scheduleList();
+}
+
+/** isViewOnly without subscribing (the list model asks while placing rows). */
+function isViewOnlyNow(server: string, s: Summary): boolean {
+  return !!s.sshHost || s.cwdExists === false || missingFolders.peek().has(folderKey(server, s.id));
 }
 
 /**
