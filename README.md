@@ -269,6 +269,7 @@ The following behavior applies to **Claude Code**.
 - Collapsed tool calls and thinking are a single line of faint small text, consecutive ones packed tightly together, so the main text is easier to read; click to expand into the full card.
 - Press **⌘F** to find text in the current conversation (including subagents). Search loads earlier history, lists matching messages newest first, and highlights keywords (orange in the selected message, yellow in other matches). Tool and thinking content are excluded by default and can be enabled separately in Search Options. Search expands and marks the selected message, and wraps with **⌘G** / **⇧⌘G** (next / previous); Escape in the search field closes it. **⌘K** searches sessions in the sidebar. If history cannot be loaded, the search bar indicates that results cover loaded messages only.
 - While a session runs, the view follows new content when you're at the bottom; scrolling up won't pull you back down, and "Latest" appears at the bottom right.
+- If the conversation looks or behaves wrong, the previous transcript (an `NSTableView` of SwiftUI rows: slower with long sessions, otherwise the same) is still there: `defaults write dev.binary.client transcript table` and restart Binary (`defaults delete dev.binary.client transcript` to go back), or start it with `BINARY_TRANSCRIPT=table` for one run.
 - Unsent text in each session's message box is kept across switching sessions and restarting Binary (attached images are kept only until Binary quits).
 - Long conversations open with only the latest 60 messages fetched and rendered; click "Load earlier messages" at the top to load more, a chunk at a time.
 - Local cache: recently opened conversations are saved locally and show instantly when reopened, with a small "Updating…" note at the top ("Offline · saved copy" when the server can't be reached); the server only sends what's new since the cache. Each server's session list and the images in conversations are cached too, so at launch the sidebar first shows the last list. Switching sessions on a slow remote server is almost instant.
@@ -393,6 +394,8 @@ Development environment variables for the client (for checking the UI without sc
 | `BINARY_WINDOW=<w>x<h>` | Main window size |
 | `BINARY_FLAT=1` | Flat layout for screenshots (translucent material areas can't be captured) |
 | `BINARY_SCROLL_TOP=1` / `BINARY_EXPAND_TOOLS=1` | Start the conversation at the top / expand tool cards by default |
+| `BINARY_TRANSCRIPT=table` | Show conversations in the previous transcript (see Conversation) |
+| `BINARY_AX_DUMP=<file>` | Write the conversation's accessibility tree (what VoiceOver reads) to a file after 6 seconds |
 | `BINARY_SET_LANGUAGE=en\|zh` / `BINARY_TOGGLE_INSPECTOR=1` / `BINARY_MOVE=<id>=<group>` | After launch, switch language / toggle the info panel / move a session into a group |
 | `BINARY_ATTACH=<a.png,b.jpg>` | Put these images in the message box |
 | `BINARY_PROJECT_PICKER=1` / `BINARY_EDIT_PROJECT=new\|current` | With `BINARY_NEW_SESSION`: open the project list / the project editor |

@@ -1,5 +1,5 @@
 {
   "stack": "binary-macos",
   "build": "OUT=\"$PWD/client/.build/bench\" client/scripts/build-app.sh",
-  "run": "BINARY_BENCH_SCENARIO=\"{scenario}\" BINARY_BENCH_FIXTURE=\"{fixture}\" BINARY_BENCH_OUT=\"{out}\" BINARY_BENCH_REV=\"$(git rev-parse --short HEAD)\" client/.build/bench/Binary.app/Contents/MacOS/Binary"
+  "run": "BINARY_TRANSCRIPT=table BINARY_BENCH_SCENARIO=\"{scenario}\" BINARY_BENCH_FIXTURE=\"{fixture}\" BINARY_BENCH_OUT=\"{out}\" BINARY_BENCH_REV=\"$(git rev-parse --short HEAD)\" client/.build/bench/Binary.app/Contents/MacOS/Binary"
 }

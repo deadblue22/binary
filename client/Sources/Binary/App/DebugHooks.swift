@@ -21,7 +21,7 @@ import AppKit
 ///   BINARY_CLICKS=<x,y|x,y|…>      after 5 s (BINARY_CLICKS_DELAY), click these points of the main
 ///                                  window (points from its top left), 0.5 s apart; "s:dy" scrolls
 ///                                  the transcript dy points toward its start instead, "w:n" turns
-///                                  a mouse wheel n notches over it
+///                                  a mouse wheel n notches over it, "d:x,y>x2,y2" drags from one point to the other
 ///   BINARY_SETTINGS=1              open the settings window (rendered too)
 ///   BINARY_FLAT=1                  sidebar without split-view vibrancy
 ///   BINARY_SCROLL_TOP=1            open transcripts at the top
@@ -216,6 +216,23 @@ enum DebugHooks {
                     sv.contentView.scroll(to: o)
                     sv.reflectScrolledClipView(sv.contentView)
                     log("scroll \(dy) \(type(of: doc)) to \(Int(sv.contentView.bounds.minY)) of \(Int(doc.frame.height))")
+                    return
+                }
+                if step.hasPrefix("d:") {
+                    // A drag (selecting text): down, moves, up, as the window would get them.
+                    let pts = step.dropFirst(2).split(separator: ">").map { $0.split(separator: ",").compactMap { Double($0) } }
+                    guard pts.count == 2, pts.allSatisfy({ $0.count == 2 }) else { return }
+                    let a = NSPoint(x: pts[0][0], y: w.frame.height - pts[0][1]), b = NSPoint(x: pts[1][0], y: w.frame.height - pts[1][1])
+                    func send(_ type: NSEvent.EventType, _ p: NSPoint) {
+                        if let e = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                      windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+                            w.postEvent(e, atStart: false)
+                        }
+                    }
+                    send(.leftMouseDown, a)
+                    for k in 1...8 { send(.leftMouseDragged, NSPoint(x: a.x + (b.x - a.x) * CGFloat(k) / 8, y: a.y + (b.y - a.y) * CGFloat(k) / 8)) }
+                    send(.leftMouseUp, b)
+                    log("drag \(step)")
                     return
                 }
                 let xy = step.split(separator: ",").compactMap { Double($0) }
