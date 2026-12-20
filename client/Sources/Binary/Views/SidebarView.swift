@@ -196,6 +196,7 @@ struct SidebarView: View {
                 if store.orderedConnections.count > 1 {
                     serverToggles
                 }
+                Toggle(tr("Hide External History"), isOn: Binding(get: { org.hideExternalHistory }, set: { org.hideExternalHistory = $0 }))
                 Toggle(tr("Show Status Tags"), isOn: Binding(get: { org.showStatusTags }, set: { org.showStatusTags = $0 }))
                 Toggle(tr("Show Agent Icons"), isOn: Binding(get: { org.showAgentIcons }, set: { org.showAgentIcons = $0 }))
                 Toggle(tr("Show Status on Agent Icons"), isOn: Binding(get: { org.statusOnAgentIcon }, set: { org.statusOnAgentIcon = $0 }))
@@ -214,7 +215,7 @@ struct SidebarView: View {
                     Button(tr("Agent settings…")) { agentSettings = true }
                 }
             } label: {
-                let plain = org.filter == .recent && org.sort == .updated && org.grouping == .groups
+                let plain = org.filter == .recent && org.sort == .updated && org.grouping == .groups && !org.hideExternalHistory
                 Image(systemName: plain ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
                     .font(.system(size: theme.size(.body) + 2))
                     .foregroundStyle(plain ? theme.c.textMuted : theme.c.focus)

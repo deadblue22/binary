@@ -125,6 +125,7 @@ struct SessionListView: View {
                 Picker(tr("Show"), selection: Binding(get: { org.filter }, set: { org.activityView = false; activityFilter = []; org.filter = $0 })) {
                     ForEach(SessionFilter.allCases) { f in Text(f.label).tag(f) }
                 }
+                Toggle(tr("Hide External History"), isOn: Binding(get: { org.hideExternalHistory }, set: { org.hideExternalHistory = $0 }))
                 Toggle(tr("Show Status Tags"), isOn: Binding(get: { org.showStatusTags }, set: { org.showStatusTags = $0 }))
                 Toggle(tr("Show Agent Icons"), isOn: Binding(get: { org.showAgentIcons }, set: { org.showAgentIcons = $0 }))
                 Toggle(tr("Show Status on Agent Icons"), isOn: Binding(get: { org.statusOnAgentIcon }, set: { org.statusOnAgentIcon = $0 }))
@@ -157,7 +158,7 @@ struct SessionListView: View {
                     Button(tr("Agent settings…")) { agentSettings = true }
                 }
             } label: {
-                Label(tr("Show and Sort"), systemImage: org.filter == .recent && org.sort == .updated && org.grouping == .groups
+                Label(tr("Show and Sort"), systemImage: org.filter == .recent && org.sort == .updated && org.grouping == .groups && !org.hideExternalHistory
                       ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
             }
             Button { nav.newSession() } label: {

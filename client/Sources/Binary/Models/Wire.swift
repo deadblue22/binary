@@ -229,6 +229,9 @@ extension SessionSummary {
     /// Held by another program (newer servers say which).
     var hold: ExternalHold? { status == .external ? external : nil }
 
+    /// Imported history from another client (not started in Binary).
+    var isExternalHistory: Bool { requiresHandoff == true && agentSource != "Binary" }
+
     /// Status in words. A turn running elsewhere names the program.
     var statusText: String {
         if requiresHandoff == true {

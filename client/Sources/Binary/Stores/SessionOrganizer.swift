@@ -85,6 +85,8 @@ final class SessionOrganizer {
     var grouping: SessionGrouping = .groups { didSet { save() } }
     /// Show This Mac's view-only copies of sessions another server runs.
     var showMirrors = false { didSet { save() } }
+    /// Hide read-only external history sessions imported from other clients.
+    var hideExternalHistory = false { didSet { save() } }
     /// Show a title's leading `[status]` as a chip; off shows the title as written.
     var showStatusTags = true { didSet { save() } }
     /// Show each session row's agent icon; off leaves the width to the title.
@@ -160,6 +162,7 @@ final class SessionOrganizer {
         var activityView: Bool?
         var grouping: SessionGrouping?
         var showMirrors: Bool?
+        var hideExternalHistory: Bool?
         var showStatusTags: Bool?
         var showAgentIcons: Bool?
         var statusOnAgentIcon: Bool?
@@ -186,6 +189,7 @@ final class SessionOrganizer {
         collapsedProjects = s.collapsedProjects ?? []
         openOtherProjects = s.openOtherProjects ?? []
         showMirrors = s.showMirrors ?? false
+        hideExternalHistory = s.hideExternalHistory ?? false
         showStatusTags = s.showStatusTags ?? true
         showAgentIcons = s.showAgentIcons ?? true
         statusOnAgentIcon = s.statusOnAgentIcon ?? false
@@ -471,7 +475,7 @@ final class SessionOrganizer {
 
     private func save() {
         guard !loading else { return }
-        let stored = Stored(sort: sort, filter: filter, activityView: activityView, grouping: grouping, showMirrors: showMirrors, showStatusTags: showStatusTags, showAgentIcons: showAgentIcons, statusOnAgentIcon: statusOnAgentIcon,
+        let stored = Stored(sort: sort, filter: filter, activityView: activityView, grouping: grouping, showMirrors: showMirrors, hideExternalHistory: hideExternalHistory, showStatusTags: showStatusTags, showAgentIcons: showAgentIcons, statusOnAgentIcon: statusOnAgentIcon,
                             keepUnseenInFollowUp: keepUnseenInFollowUp, hiddenServers: hiddenServers.isEmpty ? nil : hiddenServers.sorted { $0.uuidString < $1.uuidString },
                             groupOrder: groupOrder, groupOrderAt: groupOrderAt, collapsedGroups: collapsedGroups, pinnedCollapsed: pinnedCollapsed,
                             collapsedProjects: collapsedProjects, openOtherProjects: openOtherProjects,

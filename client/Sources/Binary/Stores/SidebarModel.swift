@@ -335,6 +335,7 @@ enum SidebarBuilder {
         // agents or states always shows the number of matching rows.
         let all = conn.sessions.filter { id, session in
             guard !hidden.contains(id), q.isEmpty || hits[id] != nil || matches(session, q) else { return false }
+            if org.hideExternalHistory && session.isExternalHistory { return false }
             if org.activityView && q.isEmpty && activity.isEmpty && layout.archived.contains(id) { return false }
             let state = SessionActivity(session)
             let agentMatches = agent == nil || session.provider == agent

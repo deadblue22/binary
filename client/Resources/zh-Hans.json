@@ -616,6 +616,7 @@
  "Run {0} on this server and refresh.": "在此服务器上运行 {0}，然后刷新。",
  "Effort": "推理强度",
  "External history": "外部会话 · 只读",
+ "Hide External History": "隐藏外部历史会话",
  "Binary cannot see whether the original client is still running. Stop it before resuming here. A fork shares the working directory.": "Binary 无法判断原客户端是否仍在运行。续聊前请先停止原任务。分叉会话与原会话共用工作目录。",
  "Resume original": "续聊原会话",
  "Continue in a fork": "分叉续聊",

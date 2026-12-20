@@ -201,6 +201,48 @@ final class AgentTests: XCTestCase {
         XCTAssertEqual(matches.flat?.map(\.session.id), ["codex-native"])
     }
 
+    @MainActor
+    func testHideExternalHistoryFiltersSidebarAndCounts() {
+        let conn = ServerConnection(config: ServerConfig(name: "Mac", url: "http://localhost", token: "test"))
+        let regular = session(nil)
+        var externalHistory = session("agy")
+        externalHistory.id = "ext-history"
+        externalHistory.requiresHandoff = true
+        externalHistory.agentSource = "CLI"
+        var interrupted = session("codex")
+        interrupted.id = "binary-interrupted"
+        interrupted.requiresHandoff = true
+        interrupted.agentSource = "Binary"
+        for s in [regular, externalHistory, interrupted] { conn.upsert(s) }
+
+        XCTAssertFalse(regular.isExternalHistory)
+        XCTAssertTrue(externalHistory.isExternalHistory)
+        XCTAssertFalse(interrupted.isExternalHistory)
+
+        let org = SessionOrganizer()
+        let wasHide = org.hideExternalHistory
+        let wasActivity = org.activityView
+        defer {
+            org.hideExternalHistory = wasHide
+            org.activityView = wasActivity
+        }
+
+        org.hideExternalHistory = false
+        let shownAll = SidebarBuilder.build(conn, org: org, query: "")
+        XCTAssertEqual(shownIDs(shownAll).sorted(), [regular.id, externalHistory.id, interrupted.id].sorted())
+        XCTAssertEqual(shownAll.activityCounts[.history], 1)
+
+        org.hideExternalHistory = true
+        let filtered = SidebarBuilder.build(conn, org: org, query: "")
+        XCTAssertEqual(shownIDs(filtered).sorted(), [regular.id, interrupted.id].sorted())
+        XCTAssertNil(filtered.activityCounts[.history])
+        XCTAssertNil(filtered.agentCounts[.agy])
+
+        org.activityView = true
+        let timelineSection = SidebarBuilder.build(conn, org: org, query: "")
+        XCTAssertEqual(SidebarBuilder.timeline([timelineSection]).map(\.id.session).sorted(), [regular.id, interrupted.id].sorted())
+    }
+
     /// Every session row a section lists, flat or grouped.
     @MainActor
     private func shownIDs(_ s: SidebarSection) -> [String] {
