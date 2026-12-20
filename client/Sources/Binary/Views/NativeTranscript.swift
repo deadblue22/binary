@@ -31,7 +31,11 @@ struct NativeTranscript: View {
     static let enabled = choose(environment: ProcessInfo.processInfo.environment["BINARY_TRANSCRIPT"],
                                 defaults: UserDefaults.standard.string(forKey: defaultsKey))
 
+    /// The rows, without what the tail adds.
     let rows: [TableRow]
+    /// The empty-transcript row and the row at the end (streaming, activity), read under
+    /// observation by the transcript itself, so its SwiftUI parent isn't rebuilt for each chunk.
+    let tail: () -> NativeTail
     /// Images of the outgoing messages, by message.
     let outgoingImages: [UUID: [PlatformImage]]
     let busy: Bool
@@ -51,14 +55,23 @@ struct NativeTranscript: View {
     }
 
     var body: some View {
-        NativeTranscriptList(rows: rows, outgoingImages: outgoingImages, busy: busy, cwd: cwd, marks: marks, expansion: expansion,
+        NativeTranscriptList(rows: rows, tail: tail, outgoingImages: outgoingImages, busy: busy, cwd: cwd, marks: marks, expansion: expansion,
                              model: model, onNearTop: onNearTop, onViewImage: { viewing = ViewedImage(image: $0, key: $1) })
             .sheet(item: $viewing) { v in ImageViewer(image: v.image, key: v.key) }
     }
 }
 
+/// What the end of the transcript shows.
+struct NativeTail: Equatable {
+    /// "No messages yet" (after the loading row).
+    var empty = false
+    /// A streaming message or the activity line.
+    var row: TableRow?
+}
+
 struct NativeTranscriptList: NSViewRepresentable {
     let rows: [TableRow]
+    let tail: () -> NativeTail
     let outgoingImages: [UUID: [PlatformImage]]
     let busy: Bool
     let cwd: String?
@@ -250,12 +263,55 @@ struct NativeTranscriptList: NSViewRepresentable {
             marks = view.marks
             let images = outgoingImages.mapValues { $0.map(ObjectIdentifier.init) } != view.outgoingImages.mapValues { $0.map(ObjectIdentifier.init) }
             outgoingImages = view.outgoingImages
-            setRows(view.rows, invalidate: invalidate, tools: tools, agents: agents, images: images)
+            base = view.rows
+            tailSource = view.tail
+            tail = watchTail()
+            setRows(composed(), invalidate: invalidate, tools: tools, agents: agents, images: images)
             if oldMarks != marks { marksChanged(from: oldMarks) }
             // All rows fit: nothing to scroll toward the top, so fetch the earlier ones now.
             if case .loading? = slots.first?.row, offsets.last! <= scroll.contentView.bounds.height + 1 {
                 DispatchQueue.main.async { [onNearTop] in onNearTop() }
             }
+        }
+
+        // MARK: Tail
+
+        /// The rows SwiftUI gives, and what the end shows (NativeTail), which comes on its own.
+        private var base: [TableRow] = []
+        private var tailSource: () -> NativeTail = { NativeTail() }
+        private var tail = NativeTail()
+        private var tailWatch = 0
+
+        private func composed() -> [TableRow] {
+            var rows = base
+            if tail.empty { rows.insert(.empty, at: rows.first == .loading ? 1 : 0) }
+            if let row = tail.row { rows.append(row) }
+            return rows
+        }
+
+        /// Reads the tail, and takes it again when what it read changes (a chunk streamed in),
+        /// before anything is drawn.
+        private func watchTail() -> NativeTail {
+            tailWatch += 1
+            let mine = tailWatch
+            return withObservationTracking(tailSource) { [weak self] in
+                RunLoop.main.perform(inModes: [.common]) {
+                    MainActor.assumeIsolated {
+                        guard let self, !self.torn, self.tailWatch == mine else { return }
+                        self.tailChanged()
+                    }
+                }
+                CFRunLoopWakeUp(CFRunLoopGetMain())
+            }
+        }
+
+        private func tailChanged() {
+            let next = watchTail()
+            guard next != tail else { return }
+            let sameStart = next.empty == tail.empty
+            tail = next
+            // Only the end changed: the rows above aren't compared.
+            setRows(composed(), invalidate: false, tools: false, agents: false, images: false, known: sameStart ? base.count : 0)
         }
 
         // MARK: Rows
@@ -349,10 +405,11 @@ struct NativeTranscriptList: NSViewRepresentable {
 
         /// Takes the new rows: usually a few changed at the end (new content,
         /// a streaming message) or many added at the start (earlier history).
-        private func setRows(_ list: [TableRow], invalidate: Bool, tools: Bool, agents: Bool, images: Bool) {
+        /// `known`: this many rows at the start are the same as before.
+        private func setRows(_ list: [TableRow], invalidate: Bool, tools: Bool, agents: Bool, images: Bool, known: Int = 0) {
             guard let style else { return }
             let old = slots
-            var head = 0
+            var head = min(known, old.count, list.count)
             while head < min(old.count, list.count), old[head].row == list[head] { head += 1 }
             var tail = 0
             while tail < min(old.count, list.count) - head, old[old.count - 1 - tail].row == list[list.count - 1 - tail] { tail += 1 }
@@ -422,14 +479,16 @@ struct NativeTranscriptList: NSViewRepresentable {
                         next[i].version = nextVersion()
                     }
                 }
-                assignGaps(&next, style: style)
+                // Gaps depend on the row before; the rows before the changed ones keep theirs and their places.
+                let from = invalidate || tools || agents || images ? 0 : max(0, head - 1)
+                assignGaps(&next, from: from, style: style)
                 let idsChanged = old.count != next.count || head + tail < old.count
                     || zip(old[head..<(old.count - tail)], next[head..<(next.count - tail)]).contains { $0.row.id != $1.row.id }
                 slots = next
                 if idsChanged || index.count != slots.count {
                     index = Dictionary(uniqueKeysWithValues: slots.enumerated().map { ($1.row.id, $0) })
                 }
-                recomputeOffsets(from: 0)
+                recomputeOffsets(from: from)
                 resizeDocument()
             }
             if invalidate {
@@ -640,8 +699,8 @@ struct NativeTranscriptList: NSViewRepresentable {
         }
 
         /// Space above and below each row, as the table transcript has it.
-        private func assignGaps(_ list: inout [Slot], style: NativeStyle) {
-            for i in list.indices {
+        private func assignGaps(_ list: inout [Slot], from: Int, style: NativeStyle) {
+            for i in min(from, list.count)..<list.count {
                 let row = list[i].row
                 let top: CGFloat
                 if i == 0 {
@@ -663,8 +722,11 @@ struct NativeTranscriptList: NSViewRepresentable {
         }
 
         private func recomputeOffsets(from start: Int) {
-            if offsets.count != slots.count + 1 {
-                offsets = [CGFloat](repeating: 0, count: slots.count + 1)
+            // Rows before `start` are where they were: their tops stay.
+            if offsets.count < slots.count + 1 {
+                offsets += [CGFloat](repeating: 0, count: slots.count + 1 - offsets.count)
+            } else if offsets.count > slots.count + 1 {
+                offsets.removeLast(offsets.count - slots.count - 1)
             }
             let from = min(start, slots.count)
             var y = offsets[from]

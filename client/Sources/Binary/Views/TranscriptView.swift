@@ -120,14 +120,37 @@ struct TranscriptView<Source: TranscriptSource>: View {
         return rows
     }
 
+    /// The rows above the end, for the native transcript: it takes what streams in at the
+    /// end (tail) on its own, so a chunk doesn't rebuild this view and every row with it.
+    private var nativeRows: [TableRow] {
+        var rows: [TableRow] = []
+        if source.hasMore { rows.append(.loading) }
+        rows += source.items.map(TableRow.item)
+        rows += source.outgoing.map { .outgoing(id: $0.id, text: $0.text, sent: $0.sent) }
+        return rows
+    }
+
+    /// What the native transcript shows at the end; read there, under observation, not in this body.
+    private static func tail(_ source: Source) -> NativeTail {
+        let busy = source.transcriptBusy
+        var row: TableRow?
+        if let p = source.partial {
+            row = .partial(p)
+        } else if busy, let text = source.activityText {
+            row = .activity(text: text, waiting: source.waitingForApproval)
+        }
+        return NativeTail(empty: source.items.isEmpty && source.partial == nil && !busy, row: row)
+    }
+
     private var tableTranscript: some View {
         let marks = TableMarks(query: searching ? query : "", matches: searching ? Set(matches) : [],
                                selected: searching ? selectedMatch : nil, flash: highlighted)
         let images = Dictionary(source.outgoing.map { ($0.id, $0.images) }, uniquingKeysWith: { a, _ in a })
         return Group {
             if NativeTranscript.enabled {
-                NativeTranscript(rows: tableRows, outgoingImages: images, busy: source.transcriptBusy, cwd: source.cwd,
-                                 marks: marks, expansion: expansion, model: table, onNearTop: { loadEarlier() })
+                NativeTranscript(rows: nativeRows, tail: { [source] in Self.tail(source) }, outgoingImages: images,
+                                 busy: source.transcriptBusy, cwd: source.cwd, marks: marks, expansion: expansion, model: table,
+                                 onNearTop: { loadEarlier() })
             } else {
                 TableTranscript(rows: tableRows, outgoingImages: images, busy: source.transcriptBusy, cwd: source.cwd,
                                 marks: marks, expansion: expansion, model: table, onNearTop: { loadEarlier() })
