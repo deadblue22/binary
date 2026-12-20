@@ -1,0 +1,16 @@
+{
+  "name": "transcript-bench-electron",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Electron prototype for the transcript rendering benchmark (see ../../SPEC.md)",
+  "main": "src/main.js",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "esbuild": "0.28.2",
+    "markdown-it": "15.1.1"
+  }
+}

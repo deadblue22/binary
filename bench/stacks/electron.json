@@ -1,0 +1,5 @@
+{
+  "stack": "electron",
+  "build": "cd bench/prototypes/electron && npm ci && npm run build",
+  "run": "bench/prototypes/electron/node_modules/.bin/electron bench/prototypes/electron --scenario {scenario} --fixture {fixture} --out {out}"
+}
