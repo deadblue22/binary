@@ -1,0 +1,97 @@
+// Servers and their connection state, plus the session list model, fed by
+// the network process's events. Views read the signals; the sidebar's list
+// reads the model directly and repaints once per frame when `listVersion`
+// changes.
+
+import { signal } from '@preact/signals';
+import type { ConnStatus, ServerView } from '../../shared/protocol.ts';
+import type { ServerInfo, Summary } from '../../shared/wire.ts';
+import { NetClient } from './net-client.ts';
+import { SessionListModel } from './session-list.ts';
+
+export interface ServerState {
+  view: ServerView;
+  status: ConnStatus;
+  info?: ServerInfo;
+}
+
+export const net = new NetClient();
+export const list = new SessionListModel();
+export const servers = signal<ServerState[]>([]);
+/** Bumped (at most once per frame) when the session list changed. */
+export const listVersion = signal(0);
+
+/** Listeners for one session's summary (the open session's header and controller). */
+const summaryWatchers = new Map<string, Set<(s: Summary) => void>>();
+
+export function watchSummary(server: string, id: string, fn: (s: Summary) => void): () => void {
+  const key = server + '\n' + id;
+  let set = summaryWatchers.get(key);
+  if (!set) summaryWatchers.set(key, (set = new Set()));
+  set.add(fn);
+  return () => set!.delete(fn);
+}
+
+export function summaryOf(server: string, id: string): Summary | undefined {
+  return list.server(server)?.nodes.get(id)?.s;
+}
+
+/** A summary from any stream (global or a session's): the list and watchers get it. */
+export function upsertSummary(server: string, s: Summary): void {
+  list.upsert(server, s);
+  scheduleList();
+  for (const fn of summaryWatchers.get(server + '\n' + s.id) ?? []) fn(s);
+}
+
+let scheduled = false;
+function scheduleList(): void {
+  if (scheduled) return;
+  scheduled = true;
+  requestAnimationFrame(() => {
+    scheduled = false;
+    listVersion.value = list.version;
+  });
+}
+
+function setServer(id: string, f: (s: ServerState) => ServerState): void {
+  servers.value = servers.value.map((s) => (s.view.id === id ? f(s) : s));
+}
+
+export function startServers(): void {
+  net.on((m) => {
+    switch (m.t) {
+      case 'servers': {
+        const old = new Map(servers.value.map((s) => [s.view.id, s]));
+        servers.value = m.servers.map((v) => ({ view: v, status: old.get(v.id)?.status ?? { kind: 'connecting' }, info: old.get(v.id)?.info }));
+        list.setServers(m.servers.map((v) => ({ id: v.id, name: v.name || v.url })));
+        break;
+      }
+      case 'status':
+        setServer(m.server, (s) => ({ ...s, status: m.status, info: m.info ?? s.info }));
+        list.setOnline(m.server, m.status.kind === 'online');
+        if (m.info && !servers.value.find((s) => s.view.id === m.server)?.view.name) list.setServers(servers.value.map((s) => ({ id: s.view.id, name: s.view.name || s.info?.name || s.view.url })));
+        break;
+      case 'global': {
+        const ev = m.ev;
+        if (ev.type === 'sessions') list.setSessions(m.server, ev.sessions);
+        else if (ev.type === 'session') {
+          upsertSummary(m.server, ev.session);
+          return;
+        } else if (ev.type === 'removed') list.remove(m.server, ev.id);
+        else if (ev.type === 'layout') list.setLayout(m.server, ev.layout);
+        else if (ev.type === 'models' || ev.type === 'agents') {
+          setServer(m.server, (s) => (s.info ? { ...s, info: { ...s.info, ...(ev.type === 'models' ? { models: ev.models } : { agents: ev.agents }) } } : s));
+          return;
+        } else return;
+        break;
+      }
+      default:
+        return;
+    }
+    scheduleList();
+  });
+  // Time moves rows by itself ("just now" ends, the Recent window closes).
+  setInterval(() => {
+    if (list.tick()) scheduleList();
+  }, 1000);
+}

@@ -1,0 +1,23 @@
+/* Message box and permission cards, pinned below the transcript. */
+
+.composer { flex: none; padding: 8px var(--gutter) 16px; }
+.composer.readonly { color: var(--text-faint); font-size: var(--callout); text-align: center; }
+.composer-hint { font-size: var(--caption); color: var(--text-muted); margin: 0 0 6px 4px; }
+.composer-box { max-width: var(--reading-width); margin: 0 auto; display: flex; align-items: flex-end; gap: 8px; padding: 8px 8px 8px 14px; border-radius: var(--card-radius); border: 1px solid var(--border-strong); background: var(--input); box-shadow: 0 1px 3px var(--shadow); }
+.composer-box:focus-within { border-color: color-mix(in srgb, var(--focus) 60%, var(--border-strong)); }
+.composer textarea { flex: 1 1 auto; resize: none; border: 0; outline: none; background: transparent; font-size: var(--base); line-height: 22px; padding: 3px 0; max-height: 40vh; user-select: text; }
+.composer .round { flex: none; width: 28px; height: 28px; padding: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; border: 0; }
+.composer .round.send { background: var(--accent); }
+.composer .round.send:disabled { background: var(--border-strong); opacity: 1; }
+.composer .round.send span { width: 14px; height: 14px; background: var(--on-accent); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='2'%3E%3Cpath d='M8 13V3M3.5 7.5L8 3l4.5 4.5'/%3E%3C/svg%3E") center / 14px no-repeat; }
+.composer .round.stop { background: var(--text); }
+.composer .round.stop span { width: 9px; height: 9px; border-radius: 2px; background: var(--background); }
+
+.permissions { flex: none; padding: 0 var(--gutter); display: flex; flex-direction: column; gap: 8px; max-height: 45vh; overflow-y: auto; }
+.perm-card { max-width: var(--reading-width); width: 100%; margin: 0 auto; box-sizing: border-box; padding: 12px 14px; border-radius: var(--card-radius); background: var(--surface); border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--border)); box-shadow: 0 2px 8px var(--shadow); user-select: text; }
+.perm-head { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.perm-icon { width: 16px; height: 16px; border-radius: 50%; background: var(--warning); }
+.perm-desc, .perm-summary { font-size: var(--callout); color: var(--text-muted); margin-top: 4px; }
+.perm-summary { font-family: var(--font-mono); font-size: var(--mono-small); }
+.perm-input { margin: 8px 0 0; max-height: 160px; overflow: auto; padding: 6px 9px; border-radius: 8px; background: var(--code); font: var(--mono-small)/18px var(--font-mono); white-space: pre-wrap; }
+.perm-card .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
