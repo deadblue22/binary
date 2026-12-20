@@ -3,12 +3,13 @@
 // reads the model directly and repaints once per frame when `listVersion`
 // changes.
 
-import { signal } from '@preact/signals';
+import { effect, signal } from '@preact/signals';
 import type { ConnStatus, ServerView } from '../../shared/protocol.ts';
-import type { ServerInfo, Summary } from '../../shared/wire.ts';
+import type { GlobalEvent, ServerInfo, Summary } from '../../shared/wire.ts';
 import { NetClient } from './net-client.ts';
 import { SessionListModel } from './session-list.ts';
 import { isUnseen } from '../ui/status.ts';
+import { hiddenServers } from './server-visibility.ts';
 
 export interface ServerState {
   view: ServerView;
@@ -37,11 +38,51 @@ export function summaryOf(server: string, id: string): Summary | undefined {
   return list.server(server)?.nodes.get(id)?.s;
 }
 
+/**
+ * Servers hidden from the sidebar ("Show in Sidebar" off) stay connected;
+ * their list events are kept here instead of in the list model, and handed
+ * to it when the server is shown again.
+ */
+const stash = new Map<string, { sessions: Map<string, Summary>; layout?: Extract<GlobalEvent, { type: 'layout' }>['layout'] }>();
+
 /** A summary from any stream (global or a session's): the list and watchers get it. */
 export function upsertSummary(server: string, s: Summary): void {
-  list.upsert(server, s);
-  scheduleList();
+  const st = stash.get(server);
+  if (st) st.sessions.set(s.id, s);
+  else {
+    list.upsert(server, s);
+    scheduleList();
+  }
   for (const fn of summaryWatchers.get(server + '\n' + s.id) ?? []) fn(s);
+}
+
+const displayName = (s: ServerState) => s.view.name || s.info?.name || s.view.url;
+
+/** The list model's servers: the configured ones, in order, minus the hidden ones. */
+function syncListServers(): void {
+  const hidden = hiddenServers.peek();
+  for (const s of servers.peek()) {
+    const id = s.view.id;
+    if (hidden.has(id) && !stash.has(id)) {
+      // Hide: keep what the list had.
+      const e = list.server(id);
+      stash.set(id, { sessions: new Map(e ? [...e.nodes.values()].map((n) => [n.s.id, n.s]) : []), layout: undefined });
+    }
+  }
+  list.setServers(servers.peek().filter((s) => !hidden.has(s.view.id)).map((s) => ({ id: s.view.id, name: displayName(s) })));
+  for (const s of servers.peek()) {
+    const id = s.view.id;
+    const st = stash.get(id);
+    if (st && !hidden.has(id)) {
+      // Show: the list gets the sessions that arrived meanwhile.
+      stash.delete(id);
+      list.setOnline(id, s.status.kind === 'online');
+      list.setSessions(id, [...st.sessions.values()]);
+      if (st.layout) list.setLayout(id, st.layout);
+    }
+  }
+  for (const id of [...stash.keys()]) if (!servers.peek().some((s) => s.view.id === id)) stash.delete(id);
+  scheduleList();
 }
 
 let scheduled = false;
@@ -58,32 +99,53 @@ function setServer(id: string, f: (s: ServerState) => ServerState): void {
   servers.value = servers.value.map((s) => (s.view.id === id ? f(s) : s));
 }
 
-export function startServers(): void {
+/**
+ * Follows the network process: servers, their status and info, and (unless
+ * `sessions` is false, as in the Settings window) the session list.
+ */
+export function startServers(opts: { sessions?: boolean } = {}): void {
+  const sessions = opts.sessions !== false;
+  if (sessions) effect(() => {
+    void hiddenServers.value;
+    syncListServers();
+  });
   net.on((m) => {
     switch (m.t) {
       case 'servers': {
         const old = new Map(servers.value.map((s) => [s.view.id, s]));
         servers.value = m.servers.map((v) => ({ view: v, status: old.get(v.id)?.status ?? { kind: 'connecting' }, info: old.get(v.id)?.info }));
-        list.setServers(m.servers.map((v) => ({ id: v.id, name: v.name || v.url })));
-        break;
+        if (!sessions) return;
+        syncListServers();
+        return;
       }
       case 'status':
         setServer(m.server, (s) => ({ ...s, status: m.status, info: m.info ?? s.info }));
+        if (!sessions) return;
         list.setOnline(m.server, m.status.kind === 'online');
-        if (m.info && !servers.value.find((s) => s.view.id === m.server)?.view.name) list.setServers(servers.value.map((s) => ({ id: s.view.id, name: s.view.name || s.info?.name || s.view.url })));
+        if (m.info && !servers.value.find((s) => s.view.id === m.server)?.view.name) syncListServers();
         break;
       case 'global': {
         const ev = m.ev;
+        if (ev.type === 'models' || ev.type === 'agents') {
+          setServer(m.server, (s) => (s.info ? { ...s, info: { ...s.info, ...(ev.type === 'models' ? { models: ev.models } : { agents: ev.agents }) } } : s));
+          return;
+        }
+        if (!sessions) return;
+        const st = stash.get(m.server);
+        if (st) {
+          if (ev.type === 'sessions') st.sessions = new Map(ev.sessions.map((x) => [x.id, x]));
+          else if (ev.type === 'session') upsertSummary(m.server, ev.session);
+          else if (ev.type === 'removed') st.sessions.delete(ev.id);
+          else if (ev.type === 'layout') st.layout = ev.layout;
+          return;
+        }
         if (ev.type === 'sessions') list.setSessions(m.server, ev.sessions);
         else if (ev.type === 'session') {
           upsertSummary(m.server, ev.session);
           return;
         } else if (ev.type === 'removed') list.remove(m.server, ev.id);
         else if (ev.type === 'layout') list.setLayout(m.server, ev.layout);
-        else if (ev.type === 'models' || ev.type === 'agents') {
-          setServer(m.server, (s) => (s.info ? { ...s, info: { ...s.info, ...(ev.type === 'models' ? { models: ev.models } : { agents: ev.agents }) } } : s));
-          return;
-        } else return;
+        else return;
         break;
       }
       default:
@@ -91,6 +153,7 @@ export function startServers(): void {
     }
     scheduleList();
   });
+  if (!sessions) return;
   // Time moves rows by itself ("just now" ends, the Recent window closes).
   setInterval(() => {
     if (list.tick()) scheduleList();
