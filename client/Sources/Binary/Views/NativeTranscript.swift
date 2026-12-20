@@ -103,6 +103,13 @@ struct NativeTranscript: NSViewRepresentable {
         private var queued: [String: Int] = [:]
         private let worker = NativeLayoutWorker()
         private var tiling = false
+        /// Pictures of the rows, drawn off the main thread.
+        private let raster = NativeRaster()
+        /// Where the visible area was at the last placing, and which way it went.
+        private var lastTop: CGFloat = 0
+        private var direction: CGFloat = 0
+        private static let debug = ProcessInfo.processInfo.environment["NATIVE_DEBUG"] == "1"
+        private var debugAt = 0.0
         /// Rows within this distance of the visible area are laid out and placed.
         private let overscan: CGFloat = 120
 
@@ -395,6 +402,16 @@ struct NativeTranscript: NSViewRepresentable {
             guard let scroll, let doc, let style else { return }
             let visible = scroll.contentView.bounds
             let range = rows(from: visible.minY - overscan, to: visible.maxY + overscan)
+            raster.setLook(of: doc)
+            raster.tick()
+            if abs(visible.minY - lastTop) > 0.5 { direction = visible.minY < lastTop ? -1 : 1 }
+            let speed = abs(visible.minY - lastTop)
+            lastTop = visible.minY
+            // Tiles are drawn ahead of the scrolling: a screen or more that way, a little the other.
+            let ahead = max(visible.height, speed * 10)
+            let behind = visible.height / 4
+            let wantTop = visible.minY - overscan - (direction < 0 ? ahead : behind)
+            let wantBottom = visible.maxY + overscan + (direction > 0 ? ahead : behind)
             for (id, entry) in shown {
                 if let i = index[id], range.contains(i) { continue }
                 recycle(entry.view)
@@ -414,9 +431,35 @@ struct NativeTranscript: NSViewRepresentable {
                     v.show(layout, origin: CGPoint(x: (width - inner) / 2, y: s.top), linkRouter: links)
                     v.onHit = { [weak self] action in self?.perform(action, row: id) }
                 }
+                let y = offsets[i]
+                v.refreshTiles(want: CGRect(x: 0, y: wantTop - y, width: width, height: wantBottom - wantTop),
+                               visible: CGRect(x: 0, y: visible.minY - y, width: width, height: visible.height))
                 shown[id] = (v, s.version)
             }
+            // Rows ahead that have no view yet.
+            for i in rows(from: wantTop, to: wantBottom) where !range.contains(i) {
+                guard let layout = slots[i].layout else { continue }
+                let top = offsets[i] + slots[i].top
+                let want = CGRect(x: -NativeTileGrid.pad, y: wantTop - top, width: inner + 2 * NativeTileGrid.pad, height: wantBottom - wantTop)
+                let place = CGPoint(x: (width - inner) / 2, y: top)
+                raster.prefetch(source: layout.serial, NativePicture(ops: layout.ops, texts: layout.texts),
+                                size: NativeRowView.size(layout), at: place, want: want)
+                for sc in layout.scrollers {
+                    let part = CGRect(origin: .zero, size: sc.frame.size)
+                    guard want.intersects(sc.frame) else { continue }
+                    raster.prefetch(source: sc.text.serial, NativePicture(ops: [.text(0)], texts: [sc.text]), size: sc.contentSize,
+                                    at: CGPoint(x: place.x + sc.frame.minX, y: place.y + sc.frame.minY), want: part)
+                }
+            }
             doc.updateHover()
+            if Self.debug {
+                let t = CACurrentMediaTime()
+                if t - debugAt > 0.25 {
+                    debugAt = t
+                    FileHandle.standardError.write(Data(String(format: "native %.2f top %.0f here %d ahead %d\n", t, visible.minY,
+                                                               raster.drawnHere, raster.drawnAhead).utf8))
+                }
+            }
         }
 
     private func dequeueRow(_ doc: NSView) -> NativeRowView {
@@ -425,6 +468,7 @@ struct NativeTranscript: NSViewRepresentable {
                 return v
             }
             let v = NativeRowView()
+            v.raster = raster
             doc.addSubview(v)
             return v
         }

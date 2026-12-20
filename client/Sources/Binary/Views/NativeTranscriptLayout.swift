@@ -148,6 +148,13 @@ final class NativeTextBox: @unchecked Sendable {
     /// Where the text sits in its view's content.
     var frame: CGRect = .zero
     let linkColor: NSColor?
+    /// Held while the text stack is used after the layout is made: drawn
+    /// (on any thread), changed, or handed to a text view.
+    let lock = NSLock()
+    /// A text view shows the text (and uses its stack on the main thread); not drawn from the layout then.
+    private var live = false
+    /// Changes whenever the text changes: names what a picture of it shows.
+    private(set) var serial = NativeSerial.next()
 
     /// Lays out `text` wrapped at `width`, or on unwrapped lines when nil.
     init(_ text: NSAttributedString, width: CGFloat?, maxLines: Int = 0, linkColor: NSColor? = nil) {
@@ -173,9 +180,18 @@ final class NativeTextBox: @unchecked Sendable {
         return CGSize(width: width ?? ceil(used.width), height: ceil(used.height))
     }
 
+    /// Before a text view takes the text (waits for a drawing in progress), and after it is gone.
+    func setLive(_ on: Bool) {
+        lock.lock()
+        live = on
+        lock.unlock()
+    }
+
     /// Makes the links real for a text view put over the text (only colors change, not the layout).
     @MainActor
     func activateLinks() {
+        lock.lock()
+        defer { lock.unlock() }
         let all = NSRange(location: 0, length: storage.length)
         var links: [(Any, NSRange)] = []
         storage.enumerateAttribute(.nativeLink, in: all) { v, range, _ in if let v { links.append((v, range)) } }
@@ -188,6 +204,8 @@ final class NativeTextBox: @unchecked Sendable {
     /// Back to drawing from the layout, after the text view is gone.
     @MainActor
     func deactivateLinks() {
+        lock.lock()
+        defer { lock.unlock() }
         let all = NSRange(location: 0, length: storage.length)
         var found = false
         storage.enumerateAttribute(.link, in: all) { v, _, stop in if v != nil { found = true; stop.pointee = true } }
@@ -204,6 +222,8 @@ final class NativeTextBox: @unchecked Sendable {
     /// laid out again (a streaming message grows at its end). Returns the y
     /// below which the text changed.
     func update(_ text: NSAttributedString) -> CGFloat {
+        lock.lock()
+        defer { lock.unlock() }
         let old = storage.string as NSString
         let new = text.string as NSString
         var p = 0
@@ -226,6 +246,7 @@ final class NativeTextBox: @unchecked Sendable {
         if start == old.length, start == new.length { return frame.height }
         let firstGlyph = start < old.length ? layoutManager.glyphIndexForCharacter(at: start) : nil
         let y0 = firstGlyph.map { layoutManager.lineFragmentRect(forGlyphAt: $0, effectiveRange: nil).minY } ?? frame.height
+        serial = NativeSerial.next()
         storage.beginEditing()
         storage.replaceCharacters(in: NSRange(location: start, length: old.length - start),
                                   with: text.attributedSubstring(from: NSRange(location: start, length: new.length - start)))
@@ -249,15 +270,20 @@ final class NativeTextBox: @unchecked Sendable {
         return true
     }
 
-    /// Draws the part of the text in `dirty` (content coordinates).
-    @MainActor
-    func draw(_ dirty: CGRect) {
+    /// Draws the part of the text in `dirty` (content coordinates) into the
+    /// current graphics context, on any thread. False when a text view has the text.
+    @discardableResult
+    func draw(_ dirty: CGRect) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !live else { return false }
         let local = dirty.offsetBy(dx: -frame.minX, dy: -frame.minY)
-        guard local.maxY > 0, local.minY < frame.height + 4 else { return }
+        guard local.maxY > 0, local.minY < frame.height + 4 else { return true }
         let glyphs = layoutManager.glyphRange(forBoundingRect: local, in: container)
-        guard glyphs.length > 0 else { return }
+        guard glyphs.length > 0 else { return true }
         layoutManager.drawBackground(forGlyphRange: glyphs, at: frame.origin)
         layoutManager.drawGlyphs(forGlyphRange: glyphs, at: frame.origin)
+        return true
     }
 }
 
@@ -280,6 +306,8 @@ private extension NSColor {
 /// Everything a row draws, laid out for one width.
 final class NativeRowLayout: @unchecked Sendable {
     let input: NativeRowInput
+    /// Names what the layout draws, for its pictures.
+    let serial = NativeSerial.next()
     /// Height of the content, without the gaps around the row.
     var height: CGFloat = 0
     var ops: [NativeOp] = []
@@ -310,6 +338,19 @@ final class NativeMarkdownParts: @unchecked Sendable {
     var parts: [Part] = []
 }
 
+/// Numbers that name contents, unique in the process.
+enum NativeSerial {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var last = 0
+
+    static func next() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        last += 1
+        return last
+    }
+}
+
 /// SF Symbols, made once per name, size and weight; tinted copies once per color.
 enum NativeSymbols {
     private static let lock = NSLock()
@@ -328,7 +369,7 @@ enum NativeSymbols {
 
     /// The symbol in `color`, rendered once per appearance and scale into a
     /// bitmap: drawing a symbol image renders its vector glyph each time.
-    @MainActor
+    /// Any thread; the color resolves for the thread's drawing appearance.
     static func tint(_ image: NSImage, _ color: NSColor, scale: CGFloat) -> NSImage {
         // Keyed by the color it resolves to: equal colors are often separate objects.
         let cgColor = color.cgColor
