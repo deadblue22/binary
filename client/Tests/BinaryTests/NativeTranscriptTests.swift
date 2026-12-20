@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import XCTest
 @testable import Binary
 
@@ -6,14 +7,14 @@ import XCTest
 final class NativeTranscriptTests: XCTestCase {
     private let theme = Theme(style: .binary, size: .medium, lang: .en)
 
-    private func layout(_ row: TableRow, open: Bool = false, search: SearchHighlight = SearchHighlight(), width: CGFloat = 600) -> NativeRowLayout {
+    private func layout(_ row: Binary.TableRow, open: Bool = false, search: SearchHighlight = SearchHighlight(), width: CGFloat = 600) -> NativeRowLayout {
         let style = NativeStyle(theme: theme)
         var input = NativeRowInput(row: row, open: open, busy: false, cwd: "/repo", width: width, generation: 0)
         input.extras.search = search
         return NativeLayout.make(input, style: style)
     }
 
-    private func item(_ kind: TranscriptItem.Kind, id: String = "a") -> TableRow {
+    private func item(_ kind: TranscriptItem.Kind, id: String = "a") -> Binary.TableRow {
         .item(TranscriptItem(id: id, kind: kind))
     }
 
@@ -119,5 +120,33 @@ final class NativeTranscriptTests: XCTestCase {
         let bash = item(.tool(use: Block(type: "tool_use", name: "Bash", input: .object([:])), result: nil))
         XCTAssertFalse(NativeHosted.hosts(bash, open: true))
         XCTAssertFalse(NativeHosted.hosts(item(.system(subtype: "interrupted", text: "x", isError: false, event: nil)), open: false))
+    }
+
+    /// Measured against SwiftUI's Grid in MarkdownTable: a table that fits keeps its natural columns; one that
+    /// doesn't gets equal ones (each cell fills what it is offered), however narrow a column's content.
+    func testTableColumnsAsMarkdownTableSizesThem() {
+        XCTAssertEqual(NativeBuilder.columnWidths(natural: [80, 60, 100], width: 600), [80, 60, 100])
+        XCTAssertEqual(NativeBuilder.columnWidths(natural: [400, 60, 300, 50], width: 720), [180, 180, 180, 180])
+    }
+
+    /// Texts SwiftUI shows as Text (bubbles, tool output, quotes) are as tall as SwiftUI makes them, in both styles and every size.
+    func testTextIsAsTallAsSwiftUIText() {
+        for size in [FontSizeLevel.small, .medium, .large, .xlarge] {
+            for style in [ThemeStyle.binary, .primary] {
+                let theme = Theme(style: style, size: size, lang: .en)
+                let native = NativeStyle(theme: theme)
+                for (role, spacing) in [(TextRole.body, theme.lineSpacing * 0.8), (.callout, theme.lineSpacing * 0.8), (.caption, 0),
+                                        (.small, 0), (.monoSmall, theme.monoLineSpacing)] {
+                    let font = role == .monoSmall ? native.monoSmall : theme.nsText(theme.size(role))
+                    for n in [1, 3, 10] {
+                        let text = Array(repeating: "Line of text", count: n).joined(separator: "\n")
+                        let host = NSHostingView(rootView: Text(text).font(theme.font(role)).lineSpacing(spacing)
+                            .fixedSize(horizontal: false, vertical: true).frame(width: 500, alignment: .leading))
+                        let box = NativeBuilder(style: native).box(text, font: font, color: .black, lineSpacing: spacing, width: 500)
+                        XCTAssertEqual(box.frame.height, host.fittingSize.height, "\(style) \(size) \(role) \(n) lines")
+                    }
+                }
+            }
+        }
     }
 }

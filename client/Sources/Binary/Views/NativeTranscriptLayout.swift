@@ -71,7 +71,13 @@ final class NativeStyle: @unchecked Sendable {
 
     func tint(_ tool: String) -> NSColor { tints[tool] ?? textMuted }
 
-    func lineHeight(_ font: NSFont) -> CGFloat { ceil(font.ascender - font.descender + font.leading) }
+    /// A line of SwiftUI Text in `font`: its ascender rounded and its descender rounded up (TextKit rounds
+    /// both, a point less at some sizes). Measured against Text in NativeTranscriptTests.
+    func lineHeight(_ font: NSFont) -> CGFloat { NativeStyle.textLine(font) }
+
+    nonisolated static func textLine(_ font: NSFont) -> CGFloat {
+        font.ascender.rounded() + ceil(-font.descender) + max(0, font.leading)
+    }
 
     func height(_ line: NativeLine) -> CGFloat {
         switch line {
@@ -622,16 +628,21 @@ struct NativeBuilder {
 
     // MARK: Pieces
 
-    static func paragraph(lineSpacing: CGFloat, breaks: NSLineBreakMode = .byWordWrapping) -> NSParagraphStyle {
+    /// Lines as SwiftUI Text lays them out, `line` points each (NativeStyle.textLine) when given.
+    static func paragraph(lineSpacing: CGFloat, breaks: NSLineBreakMode = .byWordWrapping, line: CGFloat? = nil) -> NSParagraphStyle {
         let p = NSMutableParagraphStyle()
         p.lineSpacing = lineSpacing
         p.lineBreakMode = breaks
+        if let line {
+            p.minimumLineHeight = line
+            p.maximumLineHeight = line
+        }
         return p
     }
 
     func attributed(_ s: String, font: NSFont, color: NSColor, lineSpacing: CGFloat = 0) -> NSAttributedString {
         NSAttributedString(string: s, attributes: [
-            .font: font, .foregroundColor: color, .paragraphStyle: Self.paragraph(lineSpacing: lineSpacing),
+            .font: font, .foregroundColor: color, .paragraphStyle: Self.paragraph(lineSpacing: lineSpacing, line: style.lineHeight(font)),
         ])
     }
 
@@ -1126,7 +1137,7 @@ struct NativeBuilder {
         switch block {
         case .quote(let s):
             let a = MarkdownAttributed.inline(s, theme: theme, size: size, color: style.textMuted,
-                                              paragraph: Self.paragraph(lineSpacing: theme.lineSpacing))
+                                              paragraph: Self.paragraph(lineSpacing: theme.lineSpacing, line: style.lineHeight(theme.nsText(size))))
             let box = NativeTextBox(highlighted(linked(a)), width: width - 28, linkColor: style.link)
             let h = box.frame.height + 18
             ops.append(.fill(CGRect(x: x, y: y0, width: width, height: h), style.quoteBackground, radius: theme.controlRadius - 2))
@@ -1145,12 +1156,19 @@ struct NativeBuilder {
         }
     }
 
+    /// MarkdownTable's columns: their natural widths when they all fit (its first, fixed-size
+    /// grid); else its second grid's, whose cells all fill what they are offered: equal shares.
+    static func columnWidths(natural: [CGFloat], width: CGFloat) -> [CGFloat] {
+        guard natural.reduce(0, +) > width, !natural.isEmpty else { return natural }
+        return natural.map { _ in width / CGFloat(natural.count) }
+    }
+
     /// MarkdownTable: columns at their natural widths when they fit, else shrunk and wrapped.
     mutating func table(_ rows: [[String]], role: TextRole, x: CGFloat, y y0: CGFloat, width: CGFloat) -> CGFloat {
         let columns = rows.map(\.count).max() ?? 0
         guard columns > 0 else { return 0 }
         let size = theme.size(role == .body ? .callout : role)
-        let p = Self.paragraph(lineSpacing: theme.lineSpacing * 0.5)
+        let p = Self.paragraph(lineSpacing: theme.lineSpacing * 0.5, line: style.lineHeight(theme.nsText(size)))
         let cells: [[NSAttributedString]] = rows.enumerated().map { ri, row in
             (0..<columns).map { ci in
                 highlighted(linked(MarkdownAttributed.inline(ci < row.count ? row[ci] : "", theme: theme, size: size,
@@ -1165,16 +1183,7 @@ struct NativeBuilder {
                                                                       options: [.usesLineFragmentOrigin]).width) + 24)
             }
         }
-        let sum = natural.reduce(0, +)
-        var widths = natural
-        if sum > width {
-            // Share the width out by natural width, keeping narrow columns whole.
-            let fair = width / CGFloat(columns)
-            let narrow = natural.filter { $0 <= fair }.reduce(0, +)
-            let wideSum = natural.filter { $0 > fair }.reduce(0, +)
-            let rest = width - narrow
-            widths = natural.map { $0 <= fair ? $0 : floor($0 / wideSum * rest) }
-        }
+        let widths = NativeBuilder.columnWidths(natural: natural, width: width)
         let tableW = min(widths.reduce(0, +), width)
         let mark = ops.count
         var cy = y0
@@ -1350,6 +1359,7 @@ struct NativeBuilder {
             symbol(icon, size: size, color: color, center: CGPoint(x: x + iconSize.width / 2, y: cy + lineH / 2))
             let text = status == "in_progress" ? (t["activeForm"]?.string ?? t["content"]?.string ?? "") : (t["content"]?.string ?? "")
             var attrs: [NSAttributedString.Key: Any] = [
+                .paragraphStyle: Self.paragraph(lineSpacing: 0, line: lineH),
                 .font: status == "in_progress" ? theme.nsText(size, weight: .medium) : style.callout,
                 .foregroundColor: status == "completed" ? style.textMuted : style.text,
             ]
