@@ -9,7 +9,7 @@ import { LocalCache } from './cache.ts';
 import { ServerConnection } from './connection.ts';
 import { SessionStream } from './session-stream.ts';
 import type { ConnStatus, FolderCheck, NetCalls, NetToRenderer, RendererToNet, ServerConfig, ServerView } from '../shared/protocol.ts';
-import type { Decision, EntriesPage, GlobalEvent, SendResult, ServerInfo, Summary, WireImage } from '../shared/wire.ts';
+import type { Decision, EntriesPage, ForkRequest, GlobalEvent, McpResponse, SendResult, ServerInfo, SettingsUpdate, SlashCommand, Summary, TakeoverResult, UpdateResult, WireImage } from '../shared/wire.ts';
 
 export interface NetClient {
   post(msg: NetToRenderer): void;
@@ -283,6 +283,44 @@ export class NetCore {
       },
       respond: async (server, session, request, decision: Decision) => {
         await this.api(server).post(`/sessions/${sid(session)}/permissions/${sid(request)}`, decision);
+      },
+      cancelQueued: async (server, session, queued) => {
+        await this.api(server).request('DELETE', `/sessions/${sid(session)}/queue/${sid(queued)}`);
+      },
+      fork: async (server, session, req: ForkRequest) => {
+        const body: ForkRequest = {};
+        if (req.title) body.title = req.title;
+        if (req.text) body.text = req.text;
+        if (req.images?.length) body.images = req.images;
+        const s = await this.api(server).post<Summary>(`/sessions/${sid(session)}/fork`, body);
+        this.onStreamSummary(server, s);
+        return s;
+      },
+      takeover: async (server, session) => {
+        const r = await this.api(server).post<TakeoverResult>(`/sessions/${sid(session)}/takeover`);
+        if (r.session) this.onStreamSummary(server, r.session);
+        return r;
+      },
+      update: async (server, session, u: SettingsUpdate) => {
+        const r = await this.api(server).request<UpdateResult>('PATCH', `/sessions/${sid(session)}`, { body: u });
+        if (r.session) this.onStreamSummary(server, r.session);
+        return r;
+      },
+      commands: async (server, where) => {
+        const q: Record<string, string> = {};
+        if (where.session) q.session = where.session;
+        else if (where.cwd) q.cwd = where.cwd;
+        try {
+          return (await this.api(server).get<{ commands: SlashCommand[] }>('/commands', q)).commands ?? null;
+        } catch {
+          // As the Swift client: no list (an older server, an error) is not an error to show.
+          return null;
+        }
+      },
+      mcpServers: (server, session) => this.api(server).get<McpResponse>(`/sessions/${sid(session)}/mcp`),
+      reconnectMcp: async (server, session, name) => {
+        // The server decodes path parameters, so a name with a slash or a space still arrives whole.
+        await this.api(server).post(`/sessions/${sid(session)}/mcp/${sid(name)}/reconnect`);
       },
       reconnect: (server) => {
         this.conns.get(server)?.reconnect();

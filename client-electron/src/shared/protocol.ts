@@ -7,7 +7,10 @@
 // transcript worker unparsed, so large histories are never parsed or
 // structured-cloned on the UI thread.
 
-import type { Decision, GlobalEvent, PartialBlock, PermissionRequest, SendResult, ServerInfo, Summary, WireImage } from './wire.ts';
+import type {
+  Decision, ForkRequest, GlobalEvent, McpResponse, PartialBlock, PermissionRequest, SendResult, ServerInfo, SettingsUpdate, SlashCommand, Summary,
+  TakeoverResult, UpdateResult, WireImage,
+} from './wire.ts';
 
 /** A configured server as renderers see it (no token). */
 export interface ServerView {
@@ -92,7 +95,22 @@ export interface NetCalls {
   send(server: string, session: string, text: string, opts?: { images?: WireImage[]; steer?: boolean }): SendResult;
   interrupt(server: string, session: string): void;
   stop(server: string, session: string): void;
+  /** POST /sessions/{id}/permissions/{reqId} with a PermissionDecision (`updatedInput` for questions, `remember` for Always Allow). */
   respond(server: string, session: string, request: string, decision: Decision): void;
+  /** DELETE /sessions/{id}/queue/{qid}: takes back a queued message (404: it was already sent). */
+  cancelQueued(server: string, session: string, queued: string): void;
+  /** POST /sessions/{id}/fork `{title?, text?, images?}`: the copy's summary (404 / 405 from older servers). */
+  fork(server: string, session: string, req: ForkRequest): Summary;
+  /** POST /sessions/{id}/takeover: ends the turn another program runs and makes this server the holder. */
+  takeover(server: string, session: string): TakeoverResult;
+  /** PATCH /sessions/{id} `{model?, effort?, permissionMode?, title?, tag?}`. */
+  update(server: string, session: string, u: SettingsUpdate): UpdateResult;
+  /** GET /commands?session= (or ?cwd= for a session not created yet): slash commands, or null when the server has none to give. */
+  commands(server: string, where: { session?: string; cwd?: string }): SlashCommand[] | null;
+  /** GET /sessions/{id}/mcp: the running process's MCP servers. */
+  mcpServers(server: string, session: string): McpResponse;
+  /** POST /sessions/{id}/mcp/{name}/reconnect. */
+  reconnectMcp(server: string, session: string, name: string): void;
   reconnect(server: string): void;
   /** POST /sessions/{id}/seen: the user has seen the session as it is now. Returns the server's summary. */
   markSeen(server: string, session: string): Summary;

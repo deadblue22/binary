@@ -189,3 +189,69 @@ test('NetCore: a new UI language changes Accept-Language and reconnects the glob
   core.shutdown();
   await s.close();
 });
+
+test('NetCore: composer and session-control calls (queue, fork, takeover, PATCH, commands, MCP, permission answers)', async () => {
+  const s = await fake((req, res, body) => {
+    const u = new URL(req.url!, 'http://x');
+    const json = (v: unknown, status = 200) => {
+      res.writeHead(status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(v));
+    };
+    if (u.pathname === '/api/v1/info') return json({ name: 'srv', models: [] });
+    if (u.pathname === '/api/v1/events') return void res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    if (req.method === 'DELETE' && u.pathname === '/api/v1/sessions/s1/queue/q1') return json({ ok: true });
+    if (req.method === 'DELETE') return json({ error: 'gone' }, 404);
+    if (u.pathname === '/api/v1/sessions/s1/fork') return json({ id: 'f1', title: 'Fork', echo: body }, 201);
+    if (u.pathname === '/api/v1/sessions/s1/takeover') return json({ session: { id: 's1', title: 'Mine' }, former: { holder: 'terminal', pid: 9, interrupted: true } });
+    if (req.method === 'PATCH' && u.pathname === '/api/v1/sessions/s1') return json({ session: { id: 's1', model: 'opus' }, warnings: ['restart'] });
+    if (u.pathname === '/api/v1/commands') return u.searchParams.get('session') === 's1' ? json({ commands: [{ name: 'compact', description: 'c' }] }) : json({ error: 'x' }, 500);
+    if (u.pathname === '/api/v1/sessions/s1/mcp') return json({ live: true, servers: [{ name: 'a b', status: 'pending', tools: 0 }] });
+    if (u.pathname === '/api/v1/sessions/s1/mcp/a%20b%2Fc/reconnect') return json({ ok: true });
+    if (u.pathname === '/api/v1/sessions/s1/permissions/r1') return json({ ok: true });
+    json({ error: 'not found' }, 404);
+  });
+  const core = new NetCore();
+  const msgs: NetToRenderer[] = [];
+  core.configure([{ id: 'S', name: 'srv', url: s.url, token: 't', local: false }]);
+  const send = core.attach({ post: (m) => msgs.push(m) });
+  let id = 0;
+  const call = async (method: string, ...args: unknown[]) => {
+    const n = ++id;
+    send({ t: 'call', id: n, method: method as never, args });
+    for (let i = 0; i < 200; i++) {
+      const r = msgs.find((m) => m.t === 'reply' && m.id === n);
+      if (r && r.t === 'reply') return r;
+      await new Promise((res) => setTimeout(res, 10));
+    }
+    throw new Error('no reply to ' + method);
+  };
+  assert.ok((await call('cancelQueued', 'S', 's1', 'q1')).ok);
+  const gone = await call('cancelQueued', 'S', 's1', 'q2');
+  assert.ok(!gone.ok && gone.status === 404);
+  const fork = await call('fork', 'S', 's1', { text: 'hi', images: [] });
+  assert.ok(fork.ok && (fork.value as { id: string }).id === 'f1');
+  assert.equal(s.seen.find((x) => x.url.endsWith('/fork'))?.body, '{"text":"hi"}', 'empty fields are left out');
+  const empty = await call('fork', 'S', 's1', {});
+  assert.ok(empty.ok);
+  assert.equal(s.seen.filter((x) => x.url.endsWith('/fork'))[1].body, '{}');
+  const take = await call('takeover', 'S', 's1');
+  assert.ok(take.ok && (take.value as { former: { holder: string } }).former.holder === 'terminal');
+  const up = await call('update', 'S', 's1', { model: 'opus' });
+  assert.ok(up.ok && (up.value as { warnings: string[] }).warnings[0] === 'restart');
+  const patch = s.seen.find((x) => x.method === 'PATCH')!;
+  assert.equal(patch.body, '{"model":"opus"}');
+  assert.equal(patch.headers['content-type'], 'application/json');
+  const cmds = await call('commands', 'S', { session: 's1' });
+  assert.ok(cmds.ok && (cmds.value as { name: string }[])[0].name === 'compact');
+  const none = await call('commands', 'S', { cwd: '/w' });
+  assert.ok(none.ok && none.value === null, 'a failed list is no list, not an error');
+  assert.ok(s.seen.some((x) => x.url === '/api/v1/commands?cwd=%2Fw'));
+  const mcp = await call('mcpServers', 'S', 's1');
+  assert.ok(mcp.ok && (mcp.value as { live: boolean }).live);
+  assert.ok((await call('reconnectMcp', 'S', 's1', 'a b/c')).ok, 'the server name is one path segment');
+  const decision = { behavior: 'allow', updatedInput: { questions: [], answers: { Q: 'a, b' } }, remember: true };
+  assert.ok((await call('respond', 'S', 's1', 'r1', decision)).ok);
+  assert.deepEqual(JSON.parse(s.seen.find((x) => x.url.endsWith('/permissions/r1'))!.body), decision);
+  core.shutdown();
+  await s.close();
+});

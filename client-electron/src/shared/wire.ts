@@ -216,6 +216,60 @@ export interface SendResult {
   queued?: string;
 }
 
+/** PATCH /sessions/{id} (server session.ts SettingsUpdate): only the fields given change; "" means Default. */
+export interface SettingsUpdate {
+  model?: string;
+  effort?: string;
+  permissionMode?: string;
+  title?: string;
+  /** Group name; "" removes the session from its group. */
+  tag?: string;
+}
+
+/** PATCH /sessions/{id}: the updated session, and warnings (a live process that could not take a change). */
+export interface UpdateResult {
+  session: Summary;
+  warnings?: string[];
+}
+
+/** POST /sessions/{id}/takeover: the refreshed session, and who held it before (Claude sessions). */
+export interface TakeoverResult {
+  session: Summary;
+  former?: { holder: Holder; pid: number; interrupted: boolean };
+}
+
+/** POST /sessions/{id}/fork: a copy, optionally sent a first message. Answers with the copy's summary. */
+export interface ForkRequest {
+  title?: string;
+  text?: string;
+  images?: WireImage[];
+}
+
+/** GET /commands: a slash command or skill Claude Code offers in the message box. */
+export interface SlashCommand {
+  name: string;
+  description: string;
+  argumentHint?: string;
+  aliases?: string[];
+  builtin?: boolean;
+}
+
+/** An MCP server of a session's running process. */
+export interface McpServer {
+  name: string;
+  /** connected, failed, needs-auth, pending or disabled. */
+  status: string;
+  error?: string;
+  scope?: string;
+  tools: number;
+}
+
+/** GET /sessions/{id}/mcp: none while the session has no running process. */
+export interface McpResponse {
+  live: boolean;
+  servers: McpServer[];
+}
+
 // ---- events -----------------------------------------------------------------
 
 /** GET /events */
