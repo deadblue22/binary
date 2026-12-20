@@ -6,6 +6,7 @@
 import { tr } from '../../shared/i18n.ts';
 import type { AgentId, AgentInfo, AgentModel, Holder, QueuedSummary, ServerInfo, Summary } from '../../shared/wire.ts';
 import { status, isBusy, shownState, busyTasks, agentTasks } from '../ui/status.ts';
+import { shortcutLabel } from '../state/actions.ts';
 
 /** A model as the server lists it; newer servers may add the id an alias resolves to. */
 export type ModelInfo = AgentModel & { resolvedModel?: string };
@@ -317,3 +318,26 @@ export function fileSize(bytes: number): string {
   }
   return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
 }
+
+// ---- what shows where --------------------------------------------------------
+
+export type BottomKind = 'viewOnly' | 'agentUnavailable' | 'handoff' | 'composer';
+
+/** Which bar shows, first match wins. */
+export function bottomKind(viewOnly: boolean, canStartAgent: boolean, s: Pick<Summary, 'requiresHandoff'> | undefined): BottomKind {
+  if (s && viewOnly) return 'viewOnly';
+  if (s && !canStartAgent) return 'agentUnavailable';
+  if (s?.requiresHandoff) return 'handoff';
+  return 'composer';
+}
+
+/** Why the level does what it does, by agent and state. */
+export function effortFootnote(o: { level: string; agent: string; live: boolean; applied?: string }): string {
+  if (o.level === 'persistent') return tr('Keep working on long-running tasks.');
+  if (o.agent !== 'claude') return tr('Applies to the next turn.');
+  if (o.live && o.level === 'max') return tr('Restarts the process before the next turn.');
+  if (!o.level) return o.applied === undefined ? tr("Uses Claude Code's own setting.") : tr("Claude Code's own setting, as applied on the last turn.");
+  const keys = shortcutLabel('lowerEffort', 'raiseEffort');
+  return keys ? tr('{0} lower or raise it from anywhere.', keys) : '';
+}
+

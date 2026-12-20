@@ -446,3 +446,39 @@ test('drafts: the buffer hands text over after 0.5 s, the file is written 0.8 s 
   buf.detach(host);
   assert.equal(buf.text, '  \n', 'kept when the field goes');
 });
+
+test('bottom bar: exactly one of view-only, agent unavailable, handoff, composer; effort footnotes per agent', async () => {
+  const { bottomKind, effortFootnote } = await import('../src/renderer/composer/format.ts');
+  assert.equal(bottomKind(true, false, summary({ requiresHandoff: true })), 'viewOnly');
+  assert.equal(bottomKind(false, false, summary({ requiresHandoff: true })), 'agentUnavailable');
+  assert.equal(bottomKind(false, true, summary({ requiresHandoff: true })), 'handoff');
+  assert.equal(bottomKind(false, true, summary()), 'composer');
+  assert.equal(bottomKind(true, false, undefined), 'composer', 'nothing known yet: the composer');
+  assert.equal(effortFootnote({ level: 'persistent', agent: 'codex', live: true }), 'Keep working on long-running tasks.');
+  assert.equal(effortFootnote({ level: 'high', agent: 'codex', live: true }), 'Applies to the next turn.');
+  assert.equal(effortFootnote({ level: 'max', agent: 'claude', live: true }), 'Restarts the process before the next turn.');
+  assert.equal(effortFootnote({ level: '', agent: 'claude', live: false }), "Uses Claude Code's own setting.");
+  assert.equal(effortFootnote({ level: '', agent: 'claude', live: false, applied: 'high' }), "Claude Code's own setting, as applied on the last turn.");
+  assert.match(effortFootnote({ level: 'high', agent: 'claude', live: true }), /lower or raise it from anywhere\.$/);
+});
+
+test('strings: every tr() key of the composer and session views is in the Swift zh-Hans table, but the listed new ones', async () => {
+  const { readFileSync, readdirSync } = await import('node:fs');
+  const root = new URL('../', import.meta.url);
+  const zh = JSON.parse(readFileSync(new URL('../client/Resources/zh-Hans.json', root), 'utf8'));
+  const files = [
+    ...readdirSync(new URL('src/renderer/composer/', root)).map((f) => 'src/renderer/composer/' + f),
+    ...readdirSync(new URL('src/renderer/session/', root)).map((f) => 'src/renderer/session/' + f),
+    'src/main/composer.ts', 'src/renderer/state/session.ts',
+  ];
+  const NEW = new Set(['Images and documents']);
+  const missing: string[] = [];
+  for (const f of files) {
+    const src = readFileSync(new URL(f, root), 'utf8');
+    for (const m of src.matchAll(/\btr\(\s*(['"])((?:\\.|(?!\1).)*)\1/g)) {
+      const k = m[2].replace(/\\'/g, "'").replace(/\\n/g, '\n');
+      if (!(k in zh) && !NEW.has(k)) missing.push(`${k} (${f})`);
+    }
+  }
+  assert.deepEqual(missing, []);
+});

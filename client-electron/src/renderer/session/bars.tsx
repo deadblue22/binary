@@ -9,21 +9,13 @@ import type { SessionController } from '../state/session.ts';
 import { isViewOnly, servers } from '../state/servers.ts';
 import { bridge, hasBridge } from '../ui/bridge.ts';
 import { AgentIcon, Button, confirm, Icon } from '../ui/kit.ts';
-import { agentName, agentOf, agentStatusLabel, canStart, provider, statusText } from '../composer/format.ts';
+import { agentName, agentOf, agentStatusLabel, bottomKind, canStart, provider, statusText } from '../composer/format.ts';
+
+export { bottomKind };
 import { Composer } from '../composer/composer.tsx';
 import type { Attachments } from '../composer/attach-state.ts';
 import { confirmFork } from './header.tsx';
 import { tildePath } from '../ui/format.ts';
-
-export type BottomKind = 'viewOnly' | 'agentUnavailable' | 'handoff' | 'composer';
-
-/** Which bar shows, first match wins. */
-export function bottomKind(viewOnly: boolean, canStartAgent: boolean, s: Pick<Summary, 'requiresHandoff'> | undefined): BottomKind {
-  if (s && viewOnly) return 'viewOnly';
-  if (s && !canStartAgent) return 'agentUnavailable';
-  if (s?.requiresHandoff) return 'handoff';
-  return 'composer';
-}
 
 export function BottomBar({ ctl, attachments }: { ctl: SessionController; attachments: Attachments }) {
   const s = ctl.summary.value;

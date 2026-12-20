@@ -9,7 +9,9 @@ import { theme } from '../state/appearance.ts';
 import { shortcutLabel } from '../state/actions.ts';
 import { cx, IconButton, Picker, Popover, showMenu } from '../ui/kit.ts';
 import { ControlLabel, modelMenuItems, pickModel, type ControlsModel } from './controls.tsx';
-import { effortLabel, effortSetting, modelSetting, settingText } from './format.ts';
+import { effortFootnote, effortLabel, effortSetting, modelSetting, settingText } from './format.ts';
+
+export { effortFootnote };
 import { ladderIndex, ladderRows, type HudState, type LadderRow, type StepHud } from './steps.ts';
 import type { ModelInfo, ScopedInfo } from './format.ts';
 
@@ -144,16 +146,6 @@ export function EffortButton({ m, showText }: { m: ControlsModel; showText: bool
       </Popover>
     </>
   );
-}
-
-/** Why the level does what it does, by agent and state. */
-export function effortFootnote(o: { level: string; agent: string; live: boolean; applied?: string }): string {
-  if (o.level === 'persistent') return tr('Keep working on long-running tasks.');
-  if (o.agent !== 'claude') return tr('Applies to the next turn.');
-  if (o.live && o.level === 'max') return tr('Restarts the process before the next turn.');
-  if (!o.level) return o.applied === undefined ? tr("Uses Claude Code's own setting.") : tr("Claude Code's own setting, as applied on the last turn.");
-  const keys = shortcutLabel('lowerEffort', 'raiseEffort');
-  return keys ? tr('{0} lower or raise it from anywhere.', keys) : '';
 }
 
 /** The popover: the level, the model, Back to Default and the slider. */
