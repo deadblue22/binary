@@ -9,7 +9,10 @@ import { selection } from '../state/navigation.ts';
 import { servers } from '../state/servers.ts';
 import { SessionController } from '../state/session.ts';
 import { Transcript } from '../transcript/transcript.ts';
-import { isBusy, shownState, stateLabel, status } from '../ui/status.ts';
+import { busyTasks, isBusy, shownState, stateLabel, status } from '../ui/status.ts';
+import { Button, IconTile, NoticeBar, Spinner, StatusDot } from '../ui/kit.ts';
+import { runAction, actionEnabled, shortcutLabel } from '../state/actions.ts';
+import { bridge, hasBridge } from '../ui/bridge.ts';
 import { tildePath } from '../ui/format.ts';
 import { Composer } from '../composer/composer.tsx';
 import { PermissionCards } from '../composer/permission-card.tsx';
@@ -29,7 +32,9 @@ export function SessionView() {
     const onResize = () => tr0.markResized();
     window.addEventListener('resize', onResize);
     new ResizeObserver(onResize).observe(host.current!);
+    let live = true;
     const idle = (d: IdleDeadline) => {
+      if (!live) return;
       tr0.premeasure(d);
       requestIdleCallback(idle, { timeout: 1000 });
     };
@@ -57,6 +62,8 @@ export function SessionView() {
       });
     });
     return () => {
+      // The view is rebuilt on a language switch: this transcript stops for good.
+      live = false;
       stop();
       prev?.close();
       window.removeEventListener('resize', onResize);
@@ -70,7 +77,7 @@ export function SessionView() {
         <div class="column" />
       </div>
       {ctl && <SavedCopyHint ctl={ctl} />}
-      {!ctl && <div class="placeholder">{tr('Select a session')}</div>}
+      {!ctl && <EmptyDetail />}
       {ctl && <Notice ctl={ctl} />}
       {ctl && <PermissionCards ctl={ctl} />}
       {ctl && <Composer ctl={ctl} />}
@@ -96,13 +103,13 @@ function Header({ ctl }: { ctl: SessionController }) {
         <span class="link-lost" role="img" title={tr('Lost the live connection to the server; reconnecting')} aria-label={tr('Lost the live connection to the server; reconnecting')} />
       )}
       <div class={'state ' + st}>
-        {s && (st !== 'idle' || s.live) && <span class={`ind dot dot-${st === 'starting' ? 'running' : st === 'idle' ? 'live' : st}`} />}
+        {s && (st !== 'idle' || s.live) && <StatusDot state={st} live={s.live} background={busyTasks(s).length > 0} />}
         {s && (busy ? (s.activity || stateLabel(st)) : stateLabel(st))}
       </div>
       {s?.live && (
-        <button class="secondary no-drag" title={tr('Stop the process (the session stays)')} onClick={() => void ctl.stop()}>
+        <Button compact class="no-drag" help={tr('Stop the process (the session stays)')} onClick={() => void ctl.stop()}>
           {tr('Stop Process')}
-        </button>
+        </Button>
       )}
     </header>
   );
@@ -111,10 +118,39 @@ function Header({ ctl }: { ctl: SessionController }) {
 function Notice({ ctl }: { ctl: SessionController }) {
   const text = ctl.notice.value;
   if (!text) return null;
+  return <NoticeBar text={text} onDismiss={() => (ctl.notice.value = null)} />;
+}
+
+/** Nothing selected (EmptyDetail), or no server yet (WelcomeView). */
+function EmptyDetail() {
+  if (!servers.value.length) return <Welcome />;
+  const key = shortcutLabel('newSession');
   return (
-    <div class="notice" role="status">
-      <span>{text}</span>
-      <button class="mini" onClick={() => (ctl.notice.value = null)}>×</button>
+    <div class="placeholder empty-detail">
+      <IconTile icon="rectangle.stack" tint="focus" size={54} />
+      <div class="empty-title">{tr('Select a Session')}</div>
+      <div class="empty-text">
+        {key ? tr('Pick a session on the left to follow it live, or press {0} to start a new one.', key) : tr('Pick a session on the left to follow it live, or start a new one.')}
+      </div>
+      <Button kind="primary" disabled={!actionEnabled('newSession').value} onClick={() => runAction('newSession')}>{tr('New Session')}</Button>
+    </div>
+  );
+}
+
+function Welcome() {
+  return (
+    <div class="placeholder welcome">
+      <div class="welcome-body">
+        <div class="welcome-title">{tr('Welcome to Binary')}</div>
+        <div class="welcome-text">{tr('Binary manages Claude Code sessions on this Mac or on remote servers through binaryd.')}</div>
+        <div class="welcome-step">{tr('1. Run the server on the machine you want to manage:')}</div>
+        <pre class="welcome-mono continuous">{tr('binaryd serve\nbinaryd token   # shows the address and token')}</pre>
+        <div class="welcome-step">{tr('2. A server on this Mac is found automatically; add remote servers in Settings.')}</div>
+        <div class="welcome-buttons">
+          <Button kind="primary" onClick={() => hasBridge() && void bridge().importLocalServer()}>{tr('Detect Local Server')}</Button>
+          <Button onClick={() => hasBridge() && void bridge().openSettings('servers')}>{tr('Open Settings…')}</Button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -125,7 +161,7 @@ function SavedCopyHint({ ctl }: { ctl: SessionController }) {
   const offline = servers.value.find((x) => x.view.id === ctl.server)?.status.kind !== 'online';
   return (
     <div class="saved-copy" role="status">
-      <span class={offline ? 'ic-offline' : 'spinner'} />
+      {offline ? <span class="ic-offline" /> : <Spinner mini />}
       {offline ? tr('Offline · saved copy') : tr('Updating…')}
     </div>
   );

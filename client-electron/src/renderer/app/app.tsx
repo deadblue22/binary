@@ -3,7 +3,6 @@
 import { useState } from 'preact/hooks';
 import { Sidebar } from '../sidebar/sidebar.tsx';
 import { SessionView } from '../session/session-view.tsx';
-import { AddServerDialog } from '../settings/add-server.tsx';
 
 const MIN = 220;
 const MAX = 480;
@@ -28,7 +27,6 @@ export function App() {
       <Sidebar />
       <div class="divider" onPointerDown={drag} />
       <SessionView />
-      <AddServerDialog />
     </div>
   );
 }

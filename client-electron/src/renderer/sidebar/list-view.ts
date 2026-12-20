@@ -8,7 +8,7 @@ import { tr } from '../../shared/i18n.ts';
 import type { ListRow, SessionListModel } from '../state/session-list.ts';
 import type { SessionRef } from '../state/navigation.ts';
 import { relative } from '../ui/format.ts';
-import { indicator, indicatorHtml } from '../ui/status.ts';
+import { indicator, indicatorHtml, statusChipHtml } from '../ui/status.ts';
 import { titleStatus, isDone } from '../ui/title-status.ts';
 import { esc } from '../transcript/prep.ts';
 
@@ -142,7 +142,7 @@ export class SessionListView {
           }
           html += '<span class="fill"></span>';
           if (e.pending) html += `<span class="pending-chip">${esc(tr('{0} pending', e.pending))}</span>`;
-          if (st.kind === 'offline') html += `<button class="mini" data-act="reconnect">${esc(tr('Reconnect'))}</button>`;
+          if (st.kind === 'offline') html += `<button class="k-btn k-secondary k-compact continuous" data-act="reconnect">${esc(tr('Reconnect'))}</button>`;
         } else {
           html += `<span class="name">${esc(sec.kind === 'pinned' ? tr('Pinned') : sec.title)}</span><span class="count">${r.count}</span>`;
         }
@@ -160,7 +160,7 @@ export class SessionListView {
         let html = `<span class="indent" style="width:${r.depth * 24}px"></span>`;
         html += r.children ? `<span class="chev${r.expanded ? ' open' : ''}" data-act="expand"></span>` : '<span class="chev-space"></span>';
         if (!r.depth) html += `<span class="agent agent-${s.agent ?? 'claude'}"></span>`;
-        if (st) html += `<span class="chip${isDone(st) ? ' done' : ''}">${esc(st.status)}</span>`;
+        if (st) html += statusChipHtml(st.status, isDone(st), isSel);
         html += `<span class="title">${esc(title)}</span>`;
         if (r.section.kind === 'pinned') html += '';
         if (multi && r.section.kind !== 'server') html += `<span class="stag">${esc(this.hooks.serverName(n.server))}</span>`;

@@ -1,18 +1,20 @@
 // The sidebar column: search field, the virtualized session list (a plain
 // class, not a component: see list-view.ts) and the server controls.
 
-import { useEffect, useRef } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { effect } from '@preact/signals';
 import { tr } from '../../shared/i18n.ts';
 import { list, listVersion, net, servers } from '../state/servers.ts';
 import { select, selection } from '../state/navigation.ts';
 import { SessionListView } from './list-view.ts';
-import { showAddServer } from '../settings/add-server.tsx';
+import { Button, SearchField } from '../ui/kit.ts';
+import { bridge, hasBridge } from '../ui/bridge.ts';
 
 export let listView: SessionListView | null = null;
 
 export function Sidebar() {
   const host = useRef<HTMLDivElement>(null);
+  const [query, setQuery] = useState('');
   useEffect(() => {
     const view = new SessionListView(host.current!, list, {
       select: (ref) => select(ref),
@@ -45,21 +47,21 @@ export function Sidebar() {
     <aside class="sidebar">
       <div class="titlebar drag" />
       <div class="search">
-        <input
-          type="search"
+        <SearchField
+          value={query}
           placeholder={tr('Search')}
-          spellcheck={false}
-          onInput={(e) => {
-            list.setQuery((e.target as HTMLInputElement).value);
+          onValue={(q) => {
+            setQuery(q);
+            list.setQuery(q);
             listVersion.value = list.version;
           }}
         />
       </div>
       <div class="list" ref={host} />
       <div class="sidebar-footer">
-        <button class="ghost" onClick={() => showAddServer.value = true} title={tr('Add Server')}>
-          + {tr('Add Server')}
-        </button>
+        <Button kind="ghost" compact icon="plus" onClick={() => hasBridge() && void bridge().openSettings('servers', true)}>
+          {tr('Add Server')}
+        </Button>
       </div>
     </aside>
   );

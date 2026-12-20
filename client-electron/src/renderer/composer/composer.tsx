@@ -7,6 +7,7 @@ import { tr } from '../../shared/i18n.ts';
 import type { SessionController } from '../state/session.ts';
 import { isViewOnly } from '../state/servers.ts';
 import { isBusy, status } from '../ui/status.ts';
+import { isImeEnter, RoundButton } from '../ui/kit.ts';
 
 export function Composer({ ctl }: { ctl: SessionController }) {
   const [text, setText] = useState('');
@@ -48,7 +49,7 @@ export function Composer({ ctl }: { ctl: SessionController }) {
   return (
     <div class="composer">
       {queued && <div class="composer-hint">{tr('Queued: it will be sent when the current turn ends.')}</div>}
-      <div class="composer-box">
+      <div class="composer-box continuous">
         <textarea
           ref={box}
           rows={1}
@@ -57,7 +58,7 @@ export function Composer({ ctl }: { ctl: SessionController }) {
           spellcheck={false}
           onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.isComposing && e.keyCode !== 229) {
+            if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !isImeEnter(e)) {
               e.preventDefault();
               void send();
             } else if (e.key === '.' && e.metaKey && busy) {
@@ -66,14 +67,8 @@ export function Composer({ ctl }: { ctl: SessionController }) {
             }
           }}
         />
-        {busy && (
-          <button class="round stop" title={tr('Interrupt (⌘.)')} aria-label={tr('Interrupt')} onClick={() => void ctl.interrupt()}>
-            <span />
-          </button>
-        )}
-        <button class="round send" title={tr('Send')} aria-label={tr('Send')} disabled={!text.trim() || sending} onClick={() => void send()}>
-          <span />
-        </button>
+        {busy && <RoundButton kind="stop" icon="stop.fill" class="round stop" help={tr('Interrupt (⌘.)')} onClick={() => void ctl.interrupt()} />}
+        <RoundButton icon="arrow.up" class="round send" help={tr('Send')} disabled={!text.trim() || sending} onClick={() => void send()} />
       </div>
     </div>
   );
