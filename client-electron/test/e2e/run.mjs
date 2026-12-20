@@ -33,7 +33,7 @@ const signals = join(sb.root, 'signals');
 mkdirSync(clientDir, { recursive: true });
 mkdirSync(signals, { recursive: true });
 
-function runApp(driver, onSignal) {
+function runApp(driver, onSignal, extra = {}) {
   return new Promise((res) => {
     const child = spawn(join(APP, 'node_modules/.bin/electron'), [APP], {
       env: {
@@ -48,6 +48,7 @@ function runApp(driver, onSignal) {
         E2E_CLIENT_DIR: clientDir,
         E2E_SIGNALS: signals,
         E2E_SHOTS: process.env.E2E_SHOTS ?? '',
+        ...extra,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -119,6 +120,18 @@ try {
         writeFileSync(join(signals, 'second-done'), String(c ?? 1));
       });
     });
+  }
+  if (code === 0 && want('sidebar')) {
+    // The session list (sidebar.cjs) with a second sandbox to merge, then again after a restart (folds kept).
+    const sb2 = await startSandbox({ port: Number(process.env.E2E_PORT2 ?? port + 10), sessions: 200, log: () => {} });
+    console.log(`second sandbox binaryd pid ${sb2.pid} on ${sb2.url}`);
+    try {
+      const env = { E2E_URL: sb.url, E2E_TOKEN: sb.token, E2E_URL2: sb2.url, E2E_TOKEN2: sb2.token };
+      code = await runApp('sidebar.cjs', undefined, env);
+      if (code === 0) code = await runApp('sidebar.cjs', undefined, { ...env, E2E_PHASE: '2' });
+    } finally {
+      await sb2.stop();
+    }
   }
 } finally {
   await sb.stop();

@@ -53,10 +53,10 @@ exports.run = async ({ win: first, shell, openSettings }) => {
   await page('server online', `return B.servers.value[0]?.status.kind === 'online'`);
   await page('sessions listed', `const s = B.list.server(B.servers.value[0].view.id); return s && s.nodes.size > 1000`);
   await until('menu states from the page', () => item('action:previousSession')?.enabled);
-  for (const id of ['previousSession', 'nextSession', 'newSession', 'biggerText', 'smallerText', 'defaultTextSize']) {
+  for (const id of ['previousSession', 'nextSession', 'newSession', 'searchSessions', 'biggerText', 'smallerText', 'defaultTextSize']) {
     if (!item('action:' + id).enabled) throw new Error(`menu ${id} disabled`);
   }
-  for (const id of ['find', 'searchSessions', 'lowerEffort', 'raiseEffort', 'lowerEffort:2', 'previousModel', 'nextModel']) {
+  for (const id of ['find', 'lowerEffort', 'raiseEffort', 'lowerEffort:2', 'previousModel', 'nextModel']) {
     if (item('action:' + id).enabled) throw new Error(`menu ${id} enabled without a handler`);
   }
   // A view registering a handler enables its item; unregistering disables it again.

@@ -126,7 +126,7 @@ exports.run = async ({ win, evaluate, openSettings }) => {
   log('interrupted a running turn');
 
   // 7. Search narrows the list.
-  await js(`const i = document.querySelector('.search input'); i.value = 'Say hello'; i.dispatchEvent(new Event('input', { bubbles: true })); return true`);
+  await js(`const i = document.querySelector('.sb-top input'); i.value = 'Say hello'; i.dispatchEvent(new Event('input', { bubbles: true })); return true`);
   const found = await until('search results', `const r = B.list.rows(0, B.list.count()).filter((x) => x.t === 'session'); return r.length >= 1 && r.length`);
   log(`search "Say hello": ${found} row(s)`);
   await shot('7-search');
@@ -205,7 +205,7 @@ exports.run = async ({ win, evaluate, openSettings }) => {
 
   // 10. Language: the whole UI switches; streams reconnect (the server words its text in the new language).
   await sclick(segment('中文'));
-  await until('Chinese in the main window', `return document.documentElement.lang === 'zh-Hans' && document.querySelector('.sidebar-footer')?.textContent.includes('添加服务器')`);
+  await until('Chinese in the main window', `return document.documentElement.lang === 'zh-Hans' && document.querySelector('.sb-top input')?.placeholder === '搜索标题、目录、内容、分组'`);
   await suntil('Chinese in Settings', `return [...document.querySelectorAll('.settings-tab')].some((t) => t.textContent.includes('外观'))`);
   await until('server back online after the switch', `return B.servers.value[0]?.status.kind === 'online'`);
   await until('list again', `const s = B.list.server(B.servers.value[0].view.id); return s && s.nodes.size > 1000`);
@@ -213,7 +213,7 @@ exports.run = async ({ win, evaluate, openSettings }) => {
   await shot('12-chinese');
   await sshot('12-settings-chinese');
   await sclick(segment('English'));
-  await until('English again', `return document.querySelector('.sidebar-footer')?.textContent.includes('Add Server')`);
+  await until('English again', `return document.querySelector('.sb-top input')?.placeholder === 'Search titles, folders, content, groups'`);
   if (readJson('appearance.json')?.language !== 'en') throw new Error('language not saved');
   log('language: switched to Chinese and back; the window rebuilt, the server reconnected');
 
