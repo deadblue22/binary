@@ -192,6 +192,8 @@ exports.run = async ({ win, evaluate }) => {
   await click(`document.querySelector('.inspector .igroup-btn')`);
   await until('group prompt', `return !!document.querySelector('.k-alert input')`);
   await js(`const i = document.querySelector('.k-alert input'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, 'Inspector Group'); i.dispatchEvent(new Event('input', { bubbles: true })); return true`);
+  // Return creates only once the prompt has taken the name (its Create button is enabled after the next render).
+  await until('Create enabled', `const b = [...document.querySelectorAll('.k-alert button')].find((x) => x.textContent === 'Create'); return !!b && !b.disabled`);
   key('Return');
   await serverUntil('tag on the server', async () => (await api('GET', `/sessions/${rows}`))?.tag === 'Inspector Group').catch(async (err) => {
     log('menu offered:', JSON.stringify(lastMenu), 'tag:', (await api('GET', `/sessions/${rows}`))?.tag, 'alert:', await js(`return document.querySelector('.k-alert')?.outerHTML?.slice(0, 300) ?? null`));
