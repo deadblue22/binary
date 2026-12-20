@@ -10,6 +10,7 @@
 //            [--checks on|off] [--input offset|events] [--display main|internal|<index>]
 //            [--overscan <viewports>] [--premeasure on|off] [--keepalive on|off]
 //            [--shots <dir>] [--slow-frames] [--fault measure|anchor]
+//            [--inspector on|off]   (or BENCH_INSPECTOR=1: the real inspector column beside the transcript, its summary updated every second)
 
 import { app, BrowserWindow, ipcMain, protocol, screen, type Display } from 'electron';
 import { createHash } from 'node:crypto';
@@ -48,6 +49,9 @@ if (!opts.scenario || !opts.fixture || !opts.out) {
 }
 
 const DIST = path.join(__dirname, '..');
+const inspector = (args.inspector ?? (process.env.BENCH_INSPECTOR === '1' ? 'on' : 'off')) === 'on';
+/** The inspector's default width at the medium text size, plus its divider. */
+const INSPECTOR_PX = 281;
 const scenario = JSON.parse(fs.readFileSync(opts.scenario, 'utf8'));
 const t0 = Date.now();
 
@@ -206,7 +210,9 @@ app.whenReady().then(async () => {
   });
 
   display = pickDisplay();
-  const { width: vw, height: vh } = scenario.viewport;
+  const { width: vw0, height: vh } = scenario.viewport;
+  // The inspector column (280 px and its divider) sits beside the scenario's viewport, which the transcript keeps.
+  const vw = vw0 + (inspector ? INSPECTOR_PX : 0);
   const wa = display.workArea;
   win = new BrowserWindow({
     x: Math.round(wa.x + (wa.width - vw) / 2),
@@ -259,6 +265,7 @@ app.whenReady().then(async () => {
       fault: args.fault ?? null,
       premeasure: (args.premeasure ?? 'on') !== 'off',
       keepalive: (args.keepalive ?? 'on') !== 'off',
+      inspector,
     };
   });
   ipcMain.handle('bench:metrics', async () => {

@@ -12,7 +12,7 @@ import { Checker, quantiles, type CheckResult } from './metrics.ts';
 interface Host {
   config(): Promise<{
     scenario: Scenario; fixtureUrl: string; refreshHz: number; checks: boolean; input: string; overscan: number;
-    shots: boolean; debug: boolean; fault: 'measure' | 'anchor' | null; premeasure: boolean; keepalive: boolean;
+    shots: boolean; debug: boolean; fault: 'measure' | 'anchor' | null; premeasure: boolean; keepalive: boolean; inspector?: boolean;
   }>;
   metrics(): Promise<Metrics>;
   click(x: number, y: number): Promise<void>;
@@ -34,6 +34,8 @@ const r1 = (x: number) => Math.round(x * 10) / 10;
 const cfg = await host.config();
 const sc = cfg.scenario;
 const period = 1000 / cfg.refreshHz;
+// The real inspector column beside the transcript (--inspector on / BENCH_INSPECTOR=1).
+if (cfg.inspector) (await import('./inspector.tsx')).mountInspector(document.body);
 const tr = new Transcript(scroller, { overscan: cfg.overscan, fault: cfg.fault });
 const checker = new Checker(tr, scroller);
 const invalid: string[] = [];

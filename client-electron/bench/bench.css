@@ -5,3 +5,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--backgr
    has damage; Chromium otherwise skips every other main frame while idle. */
 .keepalive { position: fixed; left: 0; bottom: 0; width: 1px; height: 1px; background: var(--background); pointer-events: none; will-change: opacity; animation: keepalive 1s linear infinite; }
 @keyframes keepalive { from { opacity: 0.98; } to { opacity: 1; } }
+/* --inspector on: the real inspector column at the right; the transcript keeps the scenario's viewport. */
+body.with-inspector #scroller { right: 281px; }
+.bench-inspector { position: fixed; top: 0; right: 0; bottom: 0; display: flex; }
+.bench-inspector > .divider { width: 1px; }
