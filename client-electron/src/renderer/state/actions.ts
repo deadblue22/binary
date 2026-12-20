@@ -11,15 +11,11 @@
 
 import { computed, signal, type ReadonlySignal } from '@preact/signals';
 
-/** The configurable shortcuts' actions, as shortcuts.json names them. */
-export const ACTION_IDS = [
-  'newSession', 'find', 'searchSessions', 'previousSession', 'nextSession', 'interrupt',
-  'lowerEffort', 'raiseEffort', 'previousModel', 'nextModel',
-  'toggleSidebar', 'sessionInfo', 'biggerText', 'smallerText', 'defaultTextSize',
-  'previousMatch', 'nextMatch', 'refreshSubagent',
-] as const;
+// The ids and their order live with the shortcut model (shared/shortcuts.ts),
+// which the main process's menus use too.
+import { ACTION_IDS, type ActionId } from '../../shared/shortcuts.ts';
 
-export type ActionId = (typeof ACTION_IDS)[number];
+export { ACTION_IDS, type ActionId };
 
 export interface Action {
   run(): void;
