@@ -104,6 +104,15 @@ function installLog(): void {
   }
   // Monitor only: Electron's own handling of an uncaught exception stays as it is.
   process.on('uncaughtExceptionMonitor', (err, origin) => log.error('main', `${origin}: ${err?.stack ?? String(err)}`));
+  // (Read here: this runs before the module's `e2e` constant is set.)
+  if (__BINARY_TEST_BUILD__ && process.env.BINARY_ELECTRON_E2E) {
+    // An end-to-end run: an uncaught exception fails the run (the runner sees the exit code) instead of
+    // leaving Electron's error dialog on the screen. Production keeps Electron's handling.
+    process.on('uncaughtException', (err) => {
+      console.error('E2E FAILED: uncaught exception in the main process:', err?.stack ?? String(err));
+      app.exit(1);
+    });
+  }
   process.on('unhandledRejection', (reason) => log.error('main', `unhandled rejection: ${reason instanceof Error ? reason.stack : String(reason)}`));
   app.on('child-process-gone', (_e, d) => log.error('main', `${d.type}${d.name ? ` (${d.name})` : ''} process gone: ${d.reason}, exit code ${d.exitCode}`));
   app.on('web-contents-created', (_e, wc) => {

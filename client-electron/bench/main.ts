@@ -240,6 +240,12 @@ async function finish(result: PageResult) {
   app.exit(out.valid ? 0 : 1);
 }
 
+// An uncaught exception fails the run (a non-zero exit the runner reports) instead of Electron's error dialog.
+process.on('uncaughtException', (err) => {
+  console.error('BENCH FAILED: uncaught exception in the main process:', err?.stack ?? String(err));
+  app.exit(1);
+});
+
 app.whenReady().then(async () => {
   setTimeout(() => {
     invalid.push(`timed out after ${opts.timeoutS}s`);
