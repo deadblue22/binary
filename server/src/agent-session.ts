@@ -374,7 +374,13 @@ export class AgentSession extends Session {
           if (thread && thread.title !== title) { thread.title = title; dirty = true; }
           if (!this.replay) {
             const rec = this.store.get(this.id);
-            if (rec && rec.title !== title) { this.store.update(this.id, r => { r.title = title; }); dirty = true; }
+            if (rec && (!rec.title || rec.agyAutoTitle) && rec.title !== title) {
+              this.store.update(this.id, r => {
+                r.title = title;
+                r.agyAutoTitle = true;
+              });
+              dirty = true;
+            }
           }
           if (dirty) this.host.markDirty(this.id);
         }

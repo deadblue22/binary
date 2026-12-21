@@ -1634,6 +1634,7 @@ export class Manager implements SessionHost, SessionToolHost {
       if (created) {
         r.agentSource = 'Binary';
         r.title = titleFromPrompt(req.prompt || '');
+        if (a === 'agy' && !req.title?.trim()) r.agyAutoTitle = true;
       }
       if (req.title?.trim()) r.title = req.title.trim();
       if (req.model) r.model = req.model;
@@ -1685,6 +1686,7 @@ export class Manager implements SessionHost, SessionToolHost {
         r.agentSource = 'Binary';
         r.cwd = s.cwd;
         r.title = req.title?.trim() || (typeof summary.title === 'string' ? summary.title : '');
+        if (s.agent === 'agy' && !req.title?.trim()) r.agyAutoTitle = true;
         r.parentId = id;
         r.model = summary.model;
         r.effort = summary.effort;
@@ -1739,7 +1741,10 @@ export class Manager implements SessionHost, SessionToolHost {
       if (u.title?.trim() && s.owned) await s.rename(u.title.trim());
       this.store.update(id, r => {
         if (!r.cwd) r.cwd = s.cwd;
-        if (u.title?.trim()) r.title = u.title.trim();
+        if (u.title?.trim()) {
+          r.title = u.title.trim();
+          delete r.agyAutoTitle;
+        }
         if (u.tag !== undefined) r.tag = u.tag.trim() || undefined;
         if (u.model !== undefined) {
           r.model = u.model;

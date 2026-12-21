@@ -11,6 +11,8 @@ export interface SessionRecord {
   id: string;
   cwd?: string;
   title?: string;
+  /** Only known automatic titles may be replaced by ACP. Older titles may be manual. */
+  agyAutoTitle?: boolean;
   model?: string;
   effort?: string;
   permissionMode?: string;

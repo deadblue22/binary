@@ -438,6 +438,19 @@ test('Antigravity slash commands, title, and mode sync from ACP session updates'
   ]);
 });
 
+test('Antigravity keeps a manual title after restart, history load and a late ACP title', async t => {
+  const { h, m } = await setup(t);
+  const { id } = await m.create({ cwd: h.cwd, agent: 'agy' });
+  await m.update(id, { title: 'Manual name' });
+  await h.restart();
+  const reopened = h.manager.session(id)!;
+  await reopened.ensureLoaded();
+  assert.equal(h.manager.summary(id)?.title, 'Manual name');
+  await reopened.send('meta-updates');
+  await waitFor('late ACP update', () => reopened.state === 'idle' && h.manager.summary(id)?.permissionMode === 'plan');
+  assert.equal(h.manager.summary(id)?.title, 'Manual name');
+});
+
 test('Antigravity background tasks, running subagents, and task output log tailing', async t => {
   const { h, m } = await setup(t);
   const home = join(h.root, 'agy-home');
