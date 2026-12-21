@@ -5,8 +5,9 @@ native SwiftUI client and replaced it (same name, same bundle id
 `dev.binary.client`, same settings folder). It talks to binaryd over its HTTP
 API and event streams. Long transcripts and the session list are
 virtualized, so no frame and no update does work in proportion to the total
-number of rows. "The Swift client" below means the former native app, whose
-behavior PARITY.md records.
+number of rows. "The Swift client" below (and in source comments) means the
+former native app, whose behavior PARITY.md records; its sources were removed
+on 2026-12-21 and can be read at commit `06549ec`.
 
 ## Architecture
 

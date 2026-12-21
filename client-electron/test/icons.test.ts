@@ -5,38 +5,43 @@ import { join } from 'node:path';
 import { SYMBOLS, AGENTS } from '../src/renderer/ui/icons.generated.ts';
 import { icon, agentIcon, iconUrl } from '../src/renderer/ui/icons.ts';
 
-const SRC = new URL('../../client/Sources/Binary/', import.meta.url).pathname;
+const SRC = new URL('../src/', import.meta.url).pathname;
 const ASSETS = new URL('../../client/Resources/BinaryAgents.xcassets/', import.meta.url).pathname;
 
-function swiftFiles(dir: string): string[] {
+function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((f) => {
     const p = join(dir, f);
-    return statSync(p).isDirectory() ? swiftFiles(p) : p.endsWith('.swift') ? [p] : [];
+    if (statSync(p).isDirectory()) return sourceFiles(p);
+    return /\.tsx?$/.test(p) && !p.endsWith('icons.generated.ts') ? [p] : [];
   });
 }
 
-/** Every SF Symbol name in the Swift sources: dotted literals that aren't files, key paths or type ids, plus the one-word names. */
-function swiftSymbols(): Set<string> {
-  const ONE_WORD = ['archivebox', 'bell', 'calendar', 'checklist', 'checkmark', 'circle', 'clock', 'cpu', 'doc', 'ellipsis', 'eye', 'flowchart', 'folder', 'globe', 'hourglass', 'house', 'keyboard', 'lock', 'macwindow', 'magnifyingglass', 'minus', 'moon', 'network', 'number', 'paintpalette', 'pencil', 'person', 'photo', 'pin', 'plus', 'shippingbox', 'sparkle', 'square', 'star', 'tag', 'terminal', 'tray', 'waveform', 'xmark'];
-  const out = new Set<string>();
-  for (const f of swiftFiles(SRC)) {
-    // The benchmark harness draws no icons; its dotted strings are file names.
-    if (f.includes('/Bench/')) continue;
+/**
+ * Every icon name the app's sources ask for as a literal: icon('…') and
+ * iconUrl('…'), <Icon name=…>, icon=… props and `icon: '…'` fields (menus,
+ * settings tabs), and the values of *_SYMBOL(S) tables. Names stay the SF
+ * Symbol names the former Swift client used.
+ */
+function usedIcons(): Map<string, string> {
+  const out = new Map<string, string>();
+  // Quoted names in an expression, leaving out what is compared against (`kind === 'hold' ? …`).
+  const quoted = (text: string) => [...text.replace(/[!=]==\s*(['"])[^'"]*\1/g, '').matchAll(/'([a-z][a-z0-9]*(?:\.[a-z0-9]+)*)'|"([a-z][a-z0-9]*(?:\.[a-z0-9]+)*)"/g)].map((m) => m[1] ?? m[2]);
+  for (const f of sourceFiles(SRC)) {
     const text = readFileSync(f, 'utf8');
-    for (const m of text.matchAll(/"([a-z][a-z0-9]*(?:\.[a-z0-9]+)+)"/g)) {
-      const n = m[1];
-      if (/\.json$|^(com|org|public|net|hw|transform)\.|github\.com/.test(n)) continue;
-      out.add(n);
-    }
-    for (const w of ONE_WORD) if (text.includes(`"${w}"`)) out.add(w);
+    const add = (names: string[]) => names.forEach((n) => out.set(n, f.slice(SRC.length)));
+    for (const m of text.matchAll(/\biconUrl\(\s*'([^']+)'|\bicon\(\s*'([^']+)'/g)) add([m[1] ?? m[2]]);
+    for (const m of text.matchAll(/<Icon\b[^>]*?\bname=(?:"([^"]+)"|\{([^}]*)\})/g)) add(m[1] ? [m[1]] : quoted(m[2]));
+    for (const m of text.matchAll(/\bicon=(?:"([^"]+)"|\{([^}]*)\})/g)) add(m[1] ? [m[1]] : quoted(m[2]));
+    for (const m of text.matchAll(/\bicon:\s*'([a-z][a-z0-9.]*)'/g)) add([m[1]]);
+    for (const m of text.matchAll(/[A-Z_]*SYMBOLS?\b[^=\n]*=\s*\{([^}]*)\}/g)) add(quoted(m[1].replace(/^\s*['"]?[\w.-]+['"]?\s*:/gm, '')));
   }
   return out;
 }
 
-test('every SF Symbol the Swift client names has an icon', () => {
-  const names = swiftSymbols();
-  assert.ok(names.size > 120, String(names.size));
-  const missing = [...names].filter((n) => !(n in SYMBOLS));
+test('every icon the app asks for by name exists', () => {
+  const used = usedIcons();
+  assert.ok(used.size > 60, `found only ${used.size} icon names: the scan lost track of the sources`);
+  const missing = [...used].filter(([n]) => !(n in SYMBOLS)).map(([n, f]) => `${n} (${f})`);
   assert.deepEqual(missing, []);
 });
 

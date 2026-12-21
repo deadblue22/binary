@@ -1,5 +1,10 @@
 # Parity checklist for the Electron port
 
+> The native macOS app's Swift sources this checklist cites (`client/Sources/Binary`,
+> `client/Resources/Info.plist`, `client/scripts/build-app.sh`, …) were removed on
+> 2026-12-21, when this Electron app became Binary.app. Read them at commit `06549ec`
+> (`git show 06549ec:client/Sources/Binary/<path>`).
+
 What the macOS client (`client/Sources/Binary`) does that a user can see or rely
 on, read from its code on 2026-12-21. The Electron port in this folder is done
 when every item here is either implemented or listed with a decision not to.
