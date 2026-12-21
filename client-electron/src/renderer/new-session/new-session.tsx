@@ -104,7 +104,6 @@ export class NewSessionModel {
       model: () => this.config.value.model,
       levels: () => this.levels.value,
       models: () => this.scoped.value.models,
-      defaultModelName: () => tr('Default'),
       apply: (u) => {
         if (u.model !== undefined) this.setModel(u.model);
         if (u.effort !== undefined) this.config.value = { ...this.config.peek(), effort: u.effort };

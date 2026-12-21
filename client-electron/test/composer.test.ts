@@ -204,20 +204,41 @@ const models = [
   { value: 'sonnet', displayName: 'Sonnet' },
   { value: 'claude-haiku-4-5-20251001', displayName: 'Haiku 4.5' },
   { value: 'fable', displayName: 'Fable' },
-  { value: 'gpt-x', displayName: 'Other' },
 ];
 
-test('ladder: newest of each family, most capable first, an alias beats a claude- id, custom models in place, Default last', () => {
+test('ladder: Claude aliases win ties and old, custom and default selections add no rows', () => {
   assert.deepEqual(version('claude-opus-4-1-20250805'), [4, 1]);
-  const rows = ladderRows(models, '', 'Default · Opus');
-  assert.deepEqual(rows.map((r) => [r.value, r.power]), [['fable', 4], ['opus', 3], ['sonnet', 2], ['claude-haiku-4-5-20251001', 1], ['', undefined]]);
-  assert.equal(rows.at(-1)!.name, 'Default · Opus');
-  const older = ladderRows(models, 'claude-opus-4-1-20250805', 'D');
-  assert.deepEqual(older.map((r) => r.value), ['fable', 'opus', 'claude-opus-4-1-20250805', 'sonnet', 'claude-haiku-4-5-20251001', ''], 'an older opus right after the opus row');
-  const custom = ladderRows(models, 'my-model', 'D');
-  assert.deepEqual(custom.map((r) => r.value).slice(-2), ['my-model', ''], 'an unknown family goes before Default');
-  assert.equal(ladderIndex('claude-opus-5-5', ladderRows(models, 'claude-opus-5-5', 'D'), models), 1, 'the same resolved model lands on the alias');
-  assert.equal(ladderIndex('default', rows, models), rows.length - 1);
+  const rows = ladderRows(models);
+  assert.deepEqual(rows.map(r => [r.value, r.power]), [['fable', 4], ['opus', 3], ['sonnet', 2], ['claude-haiku-4-5-20251001', 1]]);
+  assert.equal(ladderIndex('claude-opus-4-1-20250805', rows, models), 1);
+  assert.equal(ladderIndex('claude-opus-5-5', rows, models), 1);
+  assert.equal(ladderIndex('my-model', rows, models), -1);
+  assert.equal(ladderIndex('default', rows, models, 'sonnet'), 2);
+});
+
+const catalog = (...ids: string[]) => ids.map(value => ({ value, displayName: value }));
+
+test('Codex keeps the newest numeric version per variant and cycles from the effective default', () => {
+  const list = catalog('gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.10-astra', 'gpt-6.1-terra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-luna');
+  const { src } = source({ models: () => list.map(m => ({ ...m, isDefault: m.value === 'gpt-6.10-astra' })) });
+  const steps = new SettingSteps(src, clock().timers);
+  assert.deepEqual(steps.ladder().rows.map(r => r.value), ['gpt-6.10-astra', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna']);
+  assert.equal(steps.stepModel(-1), 'gpt-6-luna');
+  assert.equal(steps.stepModel(1), 'gpt-6.10-astra');
+});
+
+test('Antigravity groups Gemini and Claude and cycles across the divider', () => {
+  const list = catalog('gemini-4-neon', 'claude-sonnet-5-5', 'gemini-3-neon', 'gemini-4-carbon', 'gemini-helium',
+    'gemini-4-hydrogen', 'gemini-pro-orchestrator-neon', 'gemini-pro-orchestrator', 'claude-opus-5', 'claude-opus-5-5');
+  const { src } = source({ models: () => list, lastModel: () => 'gemini-4-neon' });
+  const steps = new SettingSteps(src, clock().timers);
+  const { rows } = steps.ladder();
+  assert.deepEqual(rows.map(r => r.value), ['gemini-4-neon', 'gemini-4-carbon', 'gemini-helium', 'gemini-4-hydrogen',
+    'gemini-pro-orchestrator-neon', 'gemini-pro-orchestrator', 'claude-opus-5-5', 'claude-sonnet-5-5']);
+  assert.deepEqual(rows.map(r => r.group), [...Array(6).fill('gemini'), 'claude', 'claude']);
+  assert.equal(steps.stepModel(-1), 'claude-sonnet-5-5');
+  assert.equal(steps.stepModel(-1), 'claude-opus-5-5');
+  assert.equal(steps.stepModel(-1), 'gemini-pro-orchestrator');
 });
 
 test('effort steps: clamped, from Default via the applied level, else high / medium', () => {
@@ -237,7 +258,7 @@ function source(over: Partial<StepSource> = {}) {
   const state = { effort: '', model: '', applied: undefined as string | undefined };
   const src: StepSource = {
     effort: () => state.effort, appliedEffort: () => state.applied, model: () => state.model,
-    levels: () => ['low', 'medium', 'high', 'xhigh', 'max'], models: () => models, defaultModelName: () => 'Default',
+    levels: () => ['low', 'medium', 'high', 'xhigh', 'max'], models: () => models,
     apply: (u) => {
       sent.push(u);
       if (u.effort !== undefined) state.effort = u.effort;
@@ -284,8 +305,8 @@ test('steps: effort presses end in one update after 0.3 s; the model in one afte
   assert.equal(steps.stepModel(1), 'sonnet', 'back where it was');
   await c.advance(1400);
   assert.equal(sent.length, 1, 'no update when the model did not change');
-  assert.equal(steps.stepModel(-10), 'fable', 'clamped at the top');
-  assert.equal(steps.stepModel(10), '', 'and at Default');
+  assert.equal(steps.stepModel(-2), 'fable');
+  assert.equal(steps.stepModel(-1), 'claude-haiku-4-5-20251001', 'wraps past the top');
 });
 
 test('HUD: shows 1.3 s after the last press, the model HUD wins', async () => {

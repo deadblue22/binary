@@ -11,19 +11,23 @@ import type { ModelInfo } from './format.ts';
 // ---- the model ladder --------------------------------------------------------
 
 export interface LadderRow {
-  /** "" for Default. */
+  family: string;
+  group: string;
   value: string;
   name: string;
-  /** 4 for Fable down to 1 for Haiku; undefined for Default or an unknown family. */
+  /** 4 for Fable down to 1 for Haiku; undefined outside the Claude tiers. */
   power?: number;
 }
 
-export const FAMILIES = ['fable', 'opus', 'sonnet', 'haiku'];
+const tiers = ['fable', 'opus', 'sonnet', 'haiku'];
 
-function power(s: string): number | undefined {
-  const l = s.toLowerCase();
-  const i = FAMILIES.findIndex((f) => l.includes(f));
-  return i < 0 ? undefined : FAMILIES.length - i;
+// Keep named variants (Astra, Sol, Flash Lite, Orchestrator Neon, ...)
+// distinct, regardless of whether the version precedes or follows them.
+function identity(id: string) {
+  const parts = id.toLowerCase().split(/[-_ .]+/).filter(part => part && !/^v?\d+$/.test(part));
+  const tier = tiers.indexOf(parts[0] === 'claude' ? parts[1] : parts[0]);
+  if (tier >= 0 && parts[0] !== 'claude') parts.unshift('claude');
+  return { family: parts.join('-') || id, group: parts[0] || id, power: tier < 0 ? undefined : tiers.length - tier };
 }
 
 /** 5.5 from claude-opus-5-5; numbers of 100 or more (a date suffix) end it. */
@@ -46,53 +50,32 @@ function precedes(a: number[], b: number[]): boolean {
 
 const same = (a: number[], b: number[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
-/**
- * The models the step shortcuts walk: the newest of each family, most
- * capable first, then the current model when it is custom or older (in its
- * family's place), then Default.
- */
-export function ladderRows(models: ModelInfo[], current: string, defaultName: string): LadderRow[] {
-  const best = new Map<number, ModelInfo>();
+// Preserve catalog order within each provider, except for Claude's known tiers.
+export function ladderRows(models: ModelInfo[]): LadderRow[] {
+  const groups = new Map<string, Map<string, LadderRow & { revision: number[] }>>();
   for (const m of models) {
-    if (m.value === 'default') continue;
-    const p = power(m.resolvedModel ?? m.value);
-    if (p === undefined) continue;
-    const b = best.get(p);
-    if (!b) {
-      best.set(p, m);
-      continue;
+    if (!m.value || m.value === 'default') continue;
+    const id = m.resolvedModel || m.value;
+    const { family, group, power } = identity(id);
+    let rows = groups.get(group);
+    if (!rows) groups.set(group, rows = new Map());
+    const prev = rows.get(family);
+    const revision = version(id);
+    if (!revision.length) revision.push(...version(m.displayName));
+    const alias = tiers.includes(m.value);
+    if (!prev || precedes(prev.revision, revision) || (same(prev.revision, revision) && alias)) {
+      rows.set(family, { family, group, power, revision, value: m.value, name: m.displayName });
     }
-    const vm = version(m.resolvedModel ?? m.value);
-    const vb = version(b.resolvedModel ?? b.value);
-    // Newer wins; at the same version a bare alias beats a claude- id.
-    if (precedes(vb, vm) || (same(vm, vb) && b.value.startsWith('claude-') && !m.value.startsWith('claude-'))) best.set(p, m);
   }
-  const rows: LadderRow[] = [...best.keys()].sort((a, b) => b - a).map((p) => ({ value: best.get(p)!.value, name: best.get(p)!.displayName, power: p }));
-  const cur = current === 'default' ? '' : current;
-  const resolvedCurrent = models.find((m) => m.value === cur)?.resolvedModel;
-  const isLatest = rows.some((r) => r.value === cur || (resolvedCurrent !== undefined && models.find((m) => m.value === r.value)?.resolvedModel === resolvedCurrent));
-  if (cur && !isLatest) {
-    // An older or custom model sits in its family's place.
-    const p = power(resolvedCurrent ?? cur);
-    const name = models.find((m) => m.value === cur)?.displayName ?? cur;
-    const at = p !== undefined ? rows.findIndex((r) => (r.power ?? 0) < p) : -1;
-    rows.splice(at < 0 ? rows.length : at, 0, { value: cur, name, power: p });
-  }
-  rows.push({ value: '', name: defaultName });
-  return rows;
+  return [...groups.values()].flatMap(rows => [...rows.values()].sort((a, b) => (b.power ?? 0) - (a.power ?? 0)));
 }
 
-/** The row the current setting lands on: the exact value, else the row of the same resolved model, else Default. */
-export function ladderIndex(current: string, rows: LadderRow[], models: ModelInfo[]): number {
-  const cur = current === 'default' ? '' : current;
-  const i = rows.findIndex((r) => r.value === cur);
-  if (i >= 0) return i;
-  const resolved = models.find((m) => m.value === cur)?.resolvedModel;
-  if (resolved !== undefined) {
-    const j = rows.findIndex((r) => models.find((m) => m.value === r.value)?.resolvedModel === resolved);
-    if (j >= 0) return j;
-  }
-  return rows.length - 1;
+// Anchor Default and older versions to their family without adding a stop.
+export function ladderIndex(current: string, rows: LadderRow[], models: ModelInfo[], last?: string): number {
+  const id = current && current !== 'default' ? current : last || models.find(m => m.isDefault)?.value || 'default';
+  const resolved = models.find(m => m.value === id)?.resolvedModel || id;
+  const { family } = identity(resolved);
+  return rows.findIndex(r => r.value === id || r.family === family);
 }
 
 /**
@@ -126,8 +109,7 @@ export interface StepSource {
   /** The levels the current model offers. */
   levels(): string[];
   models(): ModelInfo[];
-  /** Default's name in the ladder ("Default · Opus"). */
-  defaultModelName(): string;
+  lastModel?(): string | undefined;
   /** Saves a change (an open session: PATCH; the new-session screen: its own state). */
   apply(u: { effort?: string; model?: string }): Promise<void> | void;
 }
@@ -202,15 +184,16 @@ export class SettingSteps {
   /** The ladder for the model shown now. */
   ladder(current = this.modelDraft.peek() ?? this.src.model()): { rows: LadderRow[]; index: number } {
     const models = this.src.models();
-    const rows = ladderRows(models, current, this.src.defaultModelName());
-    return { rows, index: ladderIndex(current, rows, models) };
+    const rows = ladderRows(models);
+    return { rows, index: ladderIndex(current, rows, models, this.src.lastModel?.()) };
   }
 
-  /** One model up (more capable, d = -1) or down the ladder, clamped; one update once the presses stop. */
+  /** Cycle through the displayed models in either direction; one update once the presses stop. */
   stepModel(d: number, delay = MODEL_DELAY): string | undefined {
     const { rows, index } = this.ladder();
     if (!rows.length) return undefined;
-    const next = rows[Math.max(0, Math.min(rows.length - 1, index + d))].value;
+    const start = index < 0 && d < 0 ? 0 : index;
+    const next = rows[(start + d % rows.length + rows.length) % rows.length].value;
     this.modelDraft.value = next;
     this.timers.clear(this.modelTimer);
     const serial = ++this.modelSerial;

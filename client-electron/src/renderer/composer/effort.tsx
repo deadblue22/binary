@@ -198,11 +198,11 @@ export function StepHudView({ hud, levels, info, lastModel }: { hud: StepHud; le
 
 const tierColor = (r: LadderRow) => (r.power === undefined ? 'var(--accent)' : effortColorAt((r.power - 1) / 3));
 
-/** The ladder, most capable on top, the chosen model lit in its tier's color with power bars. */
+/** The ladder, the chosen model lit in its tier's color with power bars. */
 export function ModelHud({ current, info, lastModel }: { current: string; info: ScopedInfo; lastModel?: string }) {
   const models: ModelInfo[] = info.models;
-  const rows = ladderRows(models, current, settingText(modelSetting(undefined, lastModel, info)));
-  const at = ladderIndex(current, rows, models);
+  const rows = ladderRows(models);
+  const at = ladderIndex(current, rows, models, lastModel);
   const k = scaled(1.25);
   return (
     <div class="model-hud continuous" style={{ width: 220 * k + 16 + 'px' }}>
@@ -211,7 +211,7 @@ export function ModelHud({ current, info, lastModel }: { current: string; info: 
         const color = tierColor(r);
         return (
           <>
-            {r.power === undefined && i > 0 && <div class="hud-divider" />}
+            {i > 0 && rows[i - 1].group !== r.group && <div class="hud-divider" />}
             <div class={cx('hud-row', on && 'on')} style={{ '--tier': color } as CSSProperties}>
               <span class="hud-dot" />
               <span class="hud-name" style={{ fontSize: (on ? 17 : 13) * k + 'px' }}>{r.name}</span>

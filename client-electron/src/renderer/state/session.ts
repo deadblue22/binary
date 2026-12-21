@@ -21,7 +21,7 @@ import type { FromWorker, ToWorker } from '../transcript/worker-protocol.ts';
 import { isBusy, isUnseen, stateLabel, status } from '../ui/status.ts';
 import { NetError } from './net-client.ts';
 import { checkFolder, isViewOnly, markFolderMissing, markSeen, net, servers, summaryOf, upsertSummary, watchSummary } from './servers.ts';
-import { canForkSession, levelsFor, modelSetting, provider, scoped, settingText, type ScopedInfo } from '../composer/format.ts';
+import { canForkSession, levelsFor, provider, scoped, type ScopedInfo } from '../composer/format.ts';
 import { SettingSteps } from '../composer/steps.ts';
 
 /** Entries the first snapshot asks for (Swift: TranscriptWindow.initial). */
@@ -115,7 +115,7 @@ export class SessionController {
       model: () => this.summary.value?.model ?? '',
       levels: () => this.effortLevels.peek(),
       models: () => this.info.peek().models,
-      defaultModelName: () => settingText(modelSetting(undefined, this.summary.peek()?.lastModel, this.info.peek())),
+      lastModel: () => this.summary.peek()?.lastModel,
       apply: (u) => this.update(u),
     });
     this.view = openWorkerView((m) => this.fromWorker(m));
