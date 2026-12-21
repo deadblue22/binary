@@ -18,6 +18,10 @@ import SwiftUI
 ///   BENCH_PLACE=left|right             the window's corner of the screen (default top left)
 ///   BENCH_CLOCK=cvdisplaylink|cadisplaylink  what clocks the frames (default cvdisplaylink, see DisplayClock)
 ///   BINARY_BENCH_FRAMES=<file.csv>     write one line per frame: timing, main-thread CPU, check cost
+///   BINARY_BENCH_HUD=1                 show the performance overlay over the transcript and print each
+///                                      of its readings ("bench: hud …"), to compare it with the result
+///   BINARY_BENCH_HUD_SNAPSHOT=<file>   with BINARY_BENCH_HUD: render the window to this PNG as the first
+///                                      segment ends
 ///   BENCH_GLASS=<dir>                  take part in the glass handshake (SPEC "Glass"): announce the
 ///                                      window in <dir>/window.json once the transcript is open, and wait
 ///                                      for <dir>/ready or <dir>/failed (at most 10 s) before the first step
@@ -66,12 +70,14 @@ enum BenchApp {
 /// it, with the default theme.
 private struct BenchTranscript: View {
     let source: BenchSource
+    let hud: Bool
     @State private var nav = Navigation()
 
     var body: some View {
         let theme = Theme(style: .binary, size: .medium, lang: .en)
         TranscriptView(source: source)
             .environment(nav)
+            .environment(\.performanceHUD, hud)
             .environment(\.theme, theme)
             .tint(theme.c.focus)
             .font(theme.font(.body))
@@ -203,7 +209,17 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
         window.tabbingMode = .disallowed
         // Above other apps' windows, which the user may bring forward during the run.
         window.level = .floating
-        let host = NSHostingView(rootView: BenchTranscript(source: source))
+        let hud = ProcessInfo.processInfo.environment["BINARY_BENCH_HUD"] == "1"
+        if hud {
+            notes["hud"] = "performance overlay shown"
+            PerformanceSampler.onReading = { [weak self] r in
+                guard let self else { return }
+                let label = self.step?.segment.map { self.segments[$0].label } ?? "-"
+                self.log(String(format: "hud %.2f [%@] FPS %@ | Frame %@ | Main %@ | Memory %@", CACurrentMediaTime() - self.loadStart,
+                                label, r.fps, r.frame, r.main, r.memory))
+            }
+        }
+        let host = NSHostingView(rootView: BenchTranscript(source: source, hud: hud))
         // The window keeps the viewport's size, whatever SwiftUI would like.
         host.sizingOptions = []
         window.contentView = host
@@ -661,6 +677,10 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
             segments[index].auditEnd = auditCPU
             segments[index].appEnd = BenchCPU.appMs()
             BenchCPU.windowServerMs { [weak self] in self?.segments[index].windowServerEnd = $0 }
+            if index == 0, let file = ProcessInfo.processInfo.environment["BINARY_BENCH_HUD_SNAPSHOT"],
+               let view = window.contentView, let png = DebugHooks.render(view) {
+                try? png.write(to: URL(fileURLWithPath: file))
+            }
             if case .toggle(let t) = run.action, t.next < t.clicks.count { problems.append("toggle: \(t.clicks.count - t.next) clicks not made") }
             // Rows still wrong 700 ms later, or when the next step that moves
             // anything starts, if that is sooner.
