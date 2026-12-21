@@ -12,9 +12,7 @@ struct TranscriptView<Source: TranscriptSource>: View {
     @State private var query = ""
     @State private var matches: [String] = []
     @State private var selectedMatch: String?
-    @State private var finding = false
     @State private var searchOptions = TranscriptSearch.Options()
-    @FocusState private var searchFocused: Bool
     @State private var atBottom = true
     /// Last seen position of the transcript's end within its content.
     @State private var contentEnd: CGFloat = 0
@@ -36,9 +34,6 @@ struct TranscriptView<Source: TranscriptSource>: View {
     @State private var highlighted: String?
     /// Earlier rows are being added: keep the distance to the end, not to the top.
     @State private var holdingEnd = false
-    #if os(macOS)
-    @State private var table = TableTranscriptModel()
-    #endif
 
     init(source: Source, jump: TranscriptJump? = nil, onJumped: @escaping () -> Void = {}) {
         self.source = source
@@ -84,145 +79,6 @@ struct TranscriptView<Source: TranscriptSource>: View {
     }
 
     var body: some View {
-        #if os(macOS)
-        tableTranscript
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if searching { searchBar }
-            }
-            .onChange(of: nav.transcriptSearchRequest) { _, _ in
-                searching = true
-                searchFocused = true
-            }
-            .task(id: [searching ? query : "", String(searchOptions.tools), String(searchOptions.thinking)]) { await find() }
-            .onChange(of: source.items) { _, _ in
-                if searching { updateMatches() }
-            }
-        #else
-        scrollTranscript
-        #endif
-    }
-
-    #if os(macOS)
-    /// The rows of the table: the transcript with what is loading above it and
-    /// what is on its way below it.
-    private var tableRows: [TableRow] {
-        let busy = source.transcriptBusy
-        var rows: [TableRow] = []
-        if source.hasMore { rows.append(.loading) }
-        if source.items.isEmpty && source.partial == nil && !busy { rows.append(.empty) }
-        rows += source.items.map(TableRow.item)
-        rows += source.outgoing.map { .outgoing(id: $0.id, text: $0.text, sent: $0.sent) }
-        if let p = source.partial {
-            rows.append(.partial(p))
-        } else if busy, let text = source.activityText {
-            rows.append(.activity(text: text, waiting: source.waitingForApproval))
-        }
-        return rows
-    }
-
-    /// The rows above the end, for the native transcript: it takes what streams in at the
-    /// end (tail) on its own, so a chunk doesn't rebuild this view and every row with it.
-    private var nativeRows: [TableRow] {
-        var rows: [TableRow] = []
-        if source.hasMore { rows.append(.loading) }
-        rows += source.items.map(TableRow.item)
-        rows += source.outgoing.map { .outgoing(id: $0.id, text: $0.text, sent: $0.sent) }
-        return rows
-    }
-
-    /// What the native transcript shows at the end; read there, under observation, not in this body.
-    private static func tail(_ source: Source) -> NativeTail {
-        let busy = source.transcriptBusy
-        var row: TableRow?
-        if let p = source.partial {
-            row = .partial(p)
-        } else if busy, let text = source.activityText {
-            row = .activity(text: text, waiting: source.waitingForApproval)
-        }
-        return NativeTail(empty: source.items.isEmpty && source.partial == nil && !busy, row: row)
-    }
-
-    private var tableTranscript: some View {
-        let marks = TableMarks(query: searching ? query : "", matches: searching ? Set(matches) : [],
-                               selected: searching ? selectedMatch : nil, flash: highlighted)
-        let images = Dictionary(source.outgoing.map { ($0.id, $0.images) }, uniquingKeysWith: { a, _ in a })
-        return Group {
-            if NativeTranscript.enabled {
-                NativeTranscript(rows: nativeRows, tail: { [source] in Self.tail(source) }, outgoingImages: images,
-                                 busy: source.transcriptBusy, cwd: source.cwd, marks: marks, expansion: expansion, model: table,
-                                 onNearTop: { loadEarlier() })
-            } else {
-                TableTranscript(rows: tableRows, outgoingImages: images, busy: source.transcriptBusy, cwd: source.cwd,
-                                marks: marks, expansion: expansion, model: table, onNearTop: { loadEarlier() })
-            }
-        }
-            .background(theme.c.background)
-            // Before the Latest button, which stays above it.
-            .performanceHUDCorner()
-            .overlay(alignment: .bottomTrailing) {
-                if !table.atBottom {
-                    Button { table.scrollToBottom() } label: {
-                        Label(tr("Latest"), systemImage: "arrow.down")
-                    }
-                    .buttonStyle(.themed(.secondary, compact: true))
-                    .padding(14)
-                    .transition(.opacity)
-                }
-            }
-            .task(id: jump?.serial) {
-                guard let jump else { return }
-                await reveal(jump.uuid)
-                if !Task.isCancelled { onJumped() }
-            }
-            .task(id: selectedMatch) {
-                guard searching, let selectedMatch else { return }
-                expansion.open[selectedMatch] = true
-                await reveal(selectedMatch)
-            }
-            .task {
-                guard let pages = Int(DebugHooks.env["BINARY_SCROLL_BENCH"] ?? "") else { return }
-                try? await Task.sleep(nanoseconds: 2_500_000_000)
-                for _ in 0..<pages { await source.loadOlder() }
-                DebugHooks.err("bench: \(source.items.count) rows")
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
-                DebugHooks.scrollBench()
-            }
-    }
-
-    /// Fetches older entries; the table keeps the rows in view where they are.
-    private func loadEarlier() {
-        guard source.hasMore, !source.loadingOlder else { return }
-        Task { await source.loadOlder() }
-    }
-
-    /// Scrolls to the first row of entry `uuid`, loading older pages until
-    /// it's there, and marks it.
-    private func reveal(_ uuid: String) async {
-        func sleep(_ ms: UInt64) async { try? await Task.sleep(nanoseconds: ms * 1_000_000) }
-        var pages = 0
-        while !Task.isCancelled {
-            if let row = source.items.first(where: { $0.id == uuid || $0.id.hasPrefix(uuid + "-") })?.id {
-                // Let the table take the rows just loaded.
-                await sleep(50)
-                guard !Task.isCancelled, table.reveal(row) else { return }
-                withAnimation(.easeOut(duration: 0.2)) { highlighted = row }
-                await sleep(1800)
-                withAnimation(.easeOut(duration: 0.6)) { if highlighted == row { highlighted = nil } }
-                return
-            }
-            if source.loadingOlder {
-                await sleep(100)
-            } else if source.hasMore && pages < 40 {
-                pages += 1
-                await source.loadOlder()
-            } else {
-                return
-            }
-        }
-    }
-    #endif
-
-    private var scrollTranscript: some View {
         let busy = source.transcriptBusy
         return GeometryReader { geo in
             ScrollViewReader { proxy in
@@ -270,7 +126,6 @@ struct TranscriptView<Source: TranscriptSource>: View {
                         Color.clear
                             .frame(height: 23)
                             .id("bottom")
-                            .onAppear { DebugHooks.mark("bottom visible") }
                             // Where the end of the transcript is: relative to the visible
                             // area, and within the content (which grows as rows arrive).
                             .background(GeometryReader { g in
@@ -368,96 +223,10 @@ struct TranscriptView<Source: TranscriptSource>: View {
         }
     }
 
-    #if os(macOS)
-    private var searchBar: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass")
-            PlainField(placeholder: tr("Find in conversation"), text: $query, focus: $searchFocused)
-                .onSubmit { stepMatch(1) }
-                .onExitCommand { closeSearch() }
-            Menu {
-                Toggle(tr("Include Tools"), isOn: $searchOptions.tools)
-                Toggle(tr("Include Thinking"), isOn: $searchOptions.thinking)
-            } label: {
-                Label(tr("Search Options"), systemImage: "line.3.horizontal.decrease.circle")
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            if finding { ProgressView().controlSize(.small) }
-            Text(query.isEmpty ? "" : "\(selectedMatch.flatMap { matches.firstIndex(of: $0) }.map { $0 + 1 } ?? 0) / \(matches.count)")
-                .monospacedDigit()
-                .help(tr("Matching messages"))
-            if source.hasMore && !finding && !query.isEmpty {
-                Text(tr("Loaded messages only"))
-            }
-            Button { stepMatch(-1) } label: {
-                Label(tr("Previous Match"), systemImage: "chevron.up")
-            }
-            .shortcut(.previousMatch)
-            .disabled(matches.isEmpty)
-            Button { stepMatch(1) } label: {
-                Label(tr("Next Match"), systemImage: "chevron.down")
-            }
-            .shortcut(.nextMatch)
-            .disabled(matches.isEmpty)
-            Button { closeSearch() } label: {
-                Label(tr("Close Search"), systemImage: "xmark")
-            }
-        }
-        .labelStyle(.iconOnly)
-        .buttonStyle(.plain)
-        .font(theme.font(.callout))
-        .foregroundStyle(theme.c.textMuted)
-        .padding(.horizontal, theme.gutter)
-        .padding(.vertical, 10)
-        .background(theme.c.surfaceAlt)
-    }
-    #endif
-
-    private func closeSearch() {
-        searching = false
-        searchFocused = false
-        query = ""
-        matches = []
-        selectedMatch = nil
-    }
-
-    private func stepMatch(_ delta: Int) {
-        guard !matches.isEmpty else { return }
-        let index = selectedMatch.flatMap { matches.firstIndex(of: $0) } ?? 0
-        selectedMatch = matches[(index + delta + matches.count) % matches.count]
-    }
-
     private func updateMatches() {
         matches = TranscriptSearch.matches(in: source.items, query: query, options: searchOptions)
         if selectedMatch.map({ !matches.contains($0) }) ?? true {
             selectedMatch = matches.first
-        }
-    }
-
-    private func find() async {
-        selectedMatch = nil
-        updateMatches()
-        guard searching, !query.isEmpty else { finding = false; return }
-        try? await Task.sleep(nanoseconds: 250_000_000)
-        guard !Task.isCancelled else { return }
-        finding = true
-        atBottom = false
-        #if os(macOS)
-        table.atBottom = false
-        #endif
-        defer { if !Task.isCancelled { finding = false } }
-        while source.hasMore && !Task.isCancelled {
-            if source.loadingOlder {
-                try? await Task.sleep(nanoseconds: 100_000_000)
-                continue
-            }
-            let first = source.items.first?.id
-            await source.loadOlder()
-            guard !Task.isCancelled else { return }
-            updateMatches()
-            // A failed/offline request must not loop or claim a complete search.
-            if source.items.first?.id == first { break }
         }
     }
 
@@ -524,41 +293,6 @@ struct TranscriptView<Source: TranscriptSource>: View {
         // Text views settle their heights after the first layout pass.
         DispatchQueue.main.asyncAfter(deadline: .now() + (delayed ? 0.15 : 0.05)) {
             proxy.scrollTo("bottom", anchor: .bottom)
-        }
-    }
-}
-
-enum TranscriptWindow {
-    static let initial = 60
-    static let step = 150
-
-    /// Rows rendered when a transcript opens: the latest ones until they fill
-    /// about two tall screens, at most `initial`. Heights are guessed low, so
-    /// the rows do fill the view (else earlier ones would load right away);
-    /// sessions with long messages then open with far fewer rows to build.
-    static func opening(_ items: [TranscriptItem]) -> Int {
-        var height: CGFloat = 0
-        for (n, item) in items.reversed().prefix(initial).enumerated() {
-            height += guessedHeight(item)
-            if height > 2600 { return n + 1 }
-        }
-        return initial
-    }
-
-    private static func guessedHeight(_ item: TranscriptItem) -> CGFloat {
-        // Lines of 110 characters, 20 pt each: low for the reading width.
-        func lines(_ s: Substring) -> CGFloat {
-            CGFloat(s.split(separator: "\n", omittingEmptySubsequences: false).reduce(0) { $0 + 1 + $1.count / 110 })
-        }
-        switch item.kind {
-        case .user(let text, let images):
-            // Long messages show their first 1600 characters until expanded.
-            return 36 + 20 * lines(text.prefix(1600)) + (images.isEmpty ? 0 : 60)
-        case .assistant(let text):
-            return 16 + 20 * lines(text[...])
-        default:
-            // A collapsed tool call or thinking block, a status line.
-            return 22
         }
     }
 }
@@ -962,19 +696,16 @@ private struct BottomMarker: PreferenceKey {
 }
 
 /// Tells whether a scroll is the reader's (dragging, flicking) on iOS 18 and
-/// later. The Mac goes by content and view size changes alone.
+/// later; earlier versions go by content and view size changes alone.
 private struct ScrollPhaseWatcher: ViewModifier {
     @Binding var userScrolling: Bool
 
     static var available: Bool {
-        #if os(iOS)
         if #available(iOS 18, *) { return true }
-        #endif
         return false
     }
 
     func body(content: Content) -> some View {
-        #if os(iOS)
         if #available(iOS 18, *) {
             content.onScrollPhaseChange { _, phase in
                 userScrolling = phase == .tracking || phase == .interacting || phase == .decelerating
@@ -982,9 +713,6 @@ private struct ScrollPhaseWatcher: ViewModifier {
         } else {
             content
         }
-        #else
-        content
-        #endif
     }
 }
 
@@ -1002,18 +730,6 @@ private struct PrependKeeper: View {
         Representable(holding: holding, onScroll: onScroll).allowsHitTesting(false)
     }
 
-    #if os(macOS)
-    private struct Representable: NSViewRepresentable {
-        let holding: Bool
-        let onScroll: (Bool) -> Void
-        func makeNSView(context: Context) -> PrependKeeperView { PrependKeeperView() }
-        func updateNSView(_ view: PrependKeeperView, context: Context) {
-            view.holding = holding
-            view.onScroll = onScroll
-            view.attach()
-        }
-    }
-    #else
     private struct Representable: UIViewRepresentable {
         let holding: Bool
         let onScroll: (Bool) -> Void
@@ -1024,70 +740,8 @@ private struct PrependKeeper: View {
             view.attach()
         }
     }
-    #endif
 }
 
-#if os(macOS)
-final class PrependKeeperView: NSView {
-    var holding = false
-    var onScroll: (Bool) -> Void = { _ in }
-    private weak var doc: NSView?
-    private var height: CGFloat = 0
-    private var nearTop = false
-    private var observers: [NSObjectProtocol] = []
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        attach()
-    }
-
-    func attach() {
-        guard let scroll = enclosingScrollView, let doc = scroll.documentView, doc !== self.doc else { return }
-        observers.forEach(NotificationCenter.default.removeObserver)
-        self.doc = doc
-        height = doc.frame.height
-        doc.postsFrameChangedNotifications = true
-        scroll.contentView.postsBoundsChangedNotifications = true
-        // Delivered as they happen (no queue), inside the layout pass.
-        observers = [
-            NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: doc, queue: nil) { [weak self] _ in
-                MainActor.assumeIsolated { self?.resized() }
-            },
-            NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: nil) { [weak self] _ in
-                MainActor.assumeIsolated { self?.scrolled() }
-            },
-        ]
-    }
-
-    private func resized() {
-        guard let doc, let scroll = enclosingScrollView else { return }
-        let added = doc.frame.height - height
-        height = doc.frame.height
-        guard holding, added > 0 else { return }
-        let clip = scroll.contentView
-        var origin = clip.bounds.origin
-        // Flipped (SwiftUI's): the origin counts from the top, so it moves down
-        // with the rows; unflipped it counts from the bottom and already holds.
-        if doc.isFlipped { origin.y += added }
-        clip.scroll(to: origin)
-        scroll.reflectScrolledClipView(clip)
-    }
-
-    private func scrolled() {
-        guard let doc, let clip = enclosingScrollView?.contentView else { return }
-        let fromTop = doc.isFlipped ? clip.bounds.minY : doc.frame.height - clip.bounds.maxY
-        let near = fromTop < clip.bounds.height
-        guard near != nearTop || near else { return }
-        nearTop = near
-        // Not from within the layout pass that moved it.
-        DispatchQueue.main.async { [onScroll] in onScroll(near) }
-    }
-
-    deinit {
-        observers.forEach(NotificationCenter.default.removeObserver)
-    }
-}
-#else
 final class PrependKeeperView: UIView {
     var holding = false
     var onScroll: (Bool) -> Void = { _ in }
@@ -1131,21 +785,19 @@ final class PrependKeeperView: UIView {
         DispatchQueue.main.async { [onScroll] in onScroll(near) }
     }
 }
-#endif
 
 /// Opens at the bottom (or top) without pinning there as content grows,
 /// which would pull a reader who scrolled up back down.
 private struct InitialAnchor: ViewModifier {
     let top: Bool
     func body(content: Content) -> some View {
-        if #available(macOS 15, iOS 18, *) {
+        if #available(iOS 18, *) {
             content.defaultScrollAnchor(top ? .top : .bottom, for: .initialOffset)
         } else {
             content.defaultScrollAnchor(top ? .top : .bottom)
         }
     }
 }
-
 
 /// Groups of transcript rows. Boundaries depend only on the rows' ids, so a
 /// group keeps its identity (and measured height) as rows arrive at the end

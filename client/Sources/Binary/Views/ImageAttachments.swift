@@ -1,27 +1,7 @@
 import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
-#if os(macOS)
-import AppKit
-#else
 import PhotosUI
-import UIKit
-#endif
-
-/// An image or document (PDF, text) waiting to be sent with a message.
-struct PendingImage: Identifiable, Equatable {
-    let id = UUID()
-    let data: Data
-    let mediaType: String
-    /// Nil for documents.
-    let thumbnail: PlatformImage?
-    /// A document's file name; nil for images.
-    var name: String?
-
-    var wire: WireImage { WireImage(mediaType: mediaType, data: data.base64EncodedString(), name: name) }
-
-    static func == (a: PendingImage, b: PendingImage) -> Bool { a.id == b.id }
-}
 
 /// Turns pasted, dropped or picked images into what the server accepts:
 /// PNG / JPEG / GIF / WebP, at most 5 MB each, long side at most 2000 px.
@@ -123,40 +103,6 @@ enum ImageProcessor {
         }
     }
 
-    #if os(macOS)
-    /// Image files or image data on the pasteboard. Text wins over image
-    /// data, so pasting rich text still pastes text.
-    static func images(from pb: NSPasteboard) -> [PendingImage] {
-        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] {
-            let imgs = urls.compactMap(prepare(url:))
-            if !imgs.isEmpty { return imgs }
-            if !urls.isEmpty { return [] }
-        }
-        if pb.string(forType: .string) != nil { return [] }
-        let types: [(NSPasteboard.PasteboardType, UTType?)] = [
-            (.png, .png), (NSPasteboard.PasteboardType("public.jpeg"), .jpeg),
-            (NSPasteboard.PasteboardType("com.compuserve.gif"), .gif),
-            (NSPasteboard.PasteboardType("org.webmproject.webp"), UTType("org.webmproject.webp")),
-            (.tiff, .tiff),
-        ]
-        for (t, ut) in types {
-            if let d = pb.data(forType: t), let img = prepare(d, type: ut) { return [img] }
-        }
-        return []
-    }
-
-    /// Opens a file panel for picking images.
-    @MainActor
-    static func pick() -> [PendingImage] {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image] + documentTypes
-        panel.allowsMultipleSelection = true
-        panel.canChooseDirectories = false
-        panel.prompt = tr("Attach")
-        guard panel.runModal() == .OK else { return [] }
-        return panel.urls.compactMap(prepare(url:))
-    }
-    #else
     /// Images on the clipboard, one per item, as copied (GIF and WebP stay animated).
     static func pasteboardImages() -> [PendingImage] {
         let pb = UIPasteboard.general
@@ -176,26 +122,11 @@ enum ImageProcessor {
         }
         return out
     }
-    #endif
 }
 
 /// The + at the left of the message box.
 struct AttachButton: View {
     let add: ([PendingImage]) -> Void
-    #if os(macOS)
-    var body: some View {
-        Button {
-            add(ImageProcessor.pick())
-        } label: {
-            Image(systemName: "plus")
-                .font(.system(size: 13, weight: .semibold))
-                .frame(width: 26, height: 28)
-        }
-        .buttonStyle(.icon(size: 26))
-        .help(tr("Attach files (or paste / drop them)"))
-        .accessibilityLabel(tr("Attach Files"))
-    }
-    #else
     @State private var picking = false
     @State private var pickingFile = false
     @State private var items: [PhotosPickerItem] = []
@@ -238,7 +169,6 @@ struct AttachButton: View {
             }
         }
     }
-    #endif
 }
 
 // MARK: - Views
@@ -304,54 +234,6 @@ struct AttachmentStrip: View {
     }
 }
 
-#if os(macOS)
-/// Catches ⌘V in the message box and takes images off the pasteboard; any
-/// other paste goes to the text field as usual. Setting `active` when the box
-/// gains focus remembers which field it is, and ⌘V is caught only while that
-/// field has the keyboard: a focus flag alone can go stale, or outlive its
-/// view, and then swallow every paste in the window.
-final class PasteCatcher {
-    var active = false {
-        // Focus lands a moment after the flag is set.
-        didSet { if active { DispatchQueue.main.async { [weak self] in self?.remember() } } }
-    }
-    var onImages: (([PendingImage]) -> Void)?
-    private var monitor: Any?
-    private weak var field: AnyObject?
-
-    private func remember() {
-        // The window need not be key yet (the app may be in the background).
-        if let f = NSApp.windows.lazy.compactMap(Self.focusedField(in:)).first { field = f }
-    }
-
-    /// The text field being edited: the field editor's delegate.
-    private static func focusedField(in window: NSWindow?) -> AnyObject? {
-        (window?.firstResponder as? NSTextView)?.delegate
-    }
-
-    func install() {
-        guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, let now = Self.focusedField(in: event.window),
-                  now === (self.field ?? (self.active ? now : nil)),
-                  event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-                      .subtracting([.capsLock, .numericPad, .function]) == .command,
-                  event.charactersIgnoringModifiers?.lowercased() == "v" else { return event }
-            let imgs = ImageProcessor.images(from: .general)
-            guard !imgs.isEmpty else { return event }
-            self.onImages?(imgs)
-            return nil
-        }
-    }
-
-    func remove() {
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
-    }
-
-    deinit { remove() }
-}
-#else
 /// iOS: images are pasted through the + menu (Paste Image); a text field
 /// only takes text.
 final class PasteCatcher {
@@ -360,7 +242,6 @@ final class PasteCatcher {
     func install() {}
     func remove() {}
 }
-#endif
 
 extension View {
     /// Accepts dropped image, PDF and text files and image data.
@@ -434,56 +315,6 @@ struct RemoteImageThumb: View {
     }
 }
 
-#if os(macOS)
-struct ImageViewer: View {
-    let image: NSImage
-    let key: String?
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.imageSource) private var source
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Image(nsImage: image)
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(maxWidth: 1100, maxHeight: 780)
-                .padding(16)
-            HStack {
-                Text("\(Int(image.size.width)) × \(Int(image.size.height))")
-                    .font(theme.font(.caption))
-                    .foregroundStyle(theme.c.textMuted)
-                Spacer()
-                Button(tr("Copy")) {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.writeObjects([image])
-                }
-                .buttonStyle(.themed(.secondary))
-                Button(tr("Open in Preview")) { openInPreview() }
-                    .buttonStyle(.themed(.secondary))
-                Button(tr("Done")) { dismiss() }
-                    .buttonStyle(.themed(.primary))
-                    .keyboardShortcut(.cancelAction)
-            }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 14)
-        }
-        .background(theme.c.background)
-    }
-
-    private func openInPreview() {
-        Task {
-            var data: Data? = nil
-            if let key, let source { data = await source.data(key) }
-            if data == nil, let tiff = image.tiffRepresentation { data = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) }
-            guard let data else { return }
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("binary-image-\(UUID().uuidString.prefix(8)).png")
-            try? data.write(to: url)
-            NSWorkspace.shared.open(url)
-        }
-    }
-}
-#else
 /// A message image full screen: pinch or double-tap to zoom, copy, share.
 struct ImageViewer: View {
     let image: UIImage
@@ -542,4 +373,3 @@ struct ImageViewer: View {
         }
     }
 }
-#endif

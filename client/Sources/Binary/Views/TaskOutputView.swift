@@ -1,17 +1,5 @@
 import SwiftUI
 
-struct TaskOutput: Decodable {
-    var text: String
-    var truncated: Bool
-}
-
-struct TaskOutputRequest: Identifiable {
-    var session: SessionRef
-    var task: String
-    var title: String
-    var id: String { task }
-}
-
 struct TaskOutputView: View {
     let request: TaskOutputRequest
     @Environment(ServerStore.self) private var store
@@ -61,9 +49,6 @@ struct TaskOutputView: View {
             .background(theme.c.code)
         }
         .padding(16)
-        #if os(macOS)
-        .frame(minWidth: 600, minHeight: 360)
-        #endif
         .task(id: running) {
             guard let connection else {
                 error = tr("Server unavailable")

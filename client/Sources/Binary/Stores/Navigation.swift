@@ -1,6 +1,24 @@
 import Foundation
 import Observation
 
+/// A file a message links to, opened in Binary instead of handed to the system
+/// (relative paths mean nothing to Finder, and the file may be on another machine).
+struct FilePreviewRequest: Identifiable, Equatable {
+    let server: UUID
+    let session: String
+    /// As written in the message: absolute, ~/…, or relative to the session's folder.
+    let path: String
+    var id: String { "\(server.uuidString)|\(session)|\(path)" }
+}
+
+/// A background task whose output is open.
+struct TaskOutputRequest: Identifiable {
+    var session: SessionRef
+    var task: String
+    var title: String
+    var id: String { task }
+}
+
 struct NewSessionDraft: Equatable {
     var serial: Int
     var parent: SessionRef?
@@ -42,12 +60,6 @@ final class Navigation {
     /// Sidebar rows in display order, kept current by the sidebar. Not
     /// observed: nothing draws from it.
     @ObservationIgnored var visibleOrder: [SessionRef] = []
-    /// Bumped to focus the sidebar search field.
-    var searchRequest = 0
-    /// Bumped to open search within the visible transcript.
-    var transcriptSearchRequest = 0
-    /// Bumped for the open session to ask for a new title (the info panel's Rename).
-    var renameRequest = 0
     /// A transcript row to scroll to, picked from a search match; the
     /// session's transcript takes it once it shows that session.
     var jump: TranscriptJump?

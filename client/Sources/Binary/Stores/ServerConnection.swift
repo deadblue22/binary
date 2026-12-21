@@ -1,10 +1,6 @@
 import Foundation
 import Observation
-#if os(macOS)
-import AppKit
-#else
-import UIKit
-#endif
+import SwiftUI
 
 enum ConnectionStatus: Equatable {
     case connecting
@@ -266,12 +262,6 @@ final class ServerConnection: Identifiable {
     func requireAPI() throws -> APIClient {
         guard let api else { throw APIError(message: tr("Invalid server address")) }
         return api
-    }
-
-    /// The server runs on this Mac, so its folders can be opened in Finder.
-    var isLocal: Bool {
-        guard let host = URL(string: config.url)?.host else { return false }
-        return host == "127.0.0.1" || host == "localhost" || host == "::1"
     }
 
     /// Ends the session's Claude Code process (the session stays).

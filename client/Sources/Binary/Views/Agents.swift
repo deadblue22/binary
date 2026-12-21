@@ -229,9 +229,6 @@ struct AgentSettings: View {
                     .navigationTitle(tr("Agent settings"))
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button(tr("Done")) { dismiss() } } }
             }
-            #if os(macOS)
-            .frame(width: 540, height: 550)
-            #endif
         }
     }
 

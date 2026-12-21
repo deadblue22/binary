@@ -1,7 +1,6 @@
-import AppKit
 import SwiftUI
 import XCTest
-@testable import Binary
+@testable import BinaryShared
 
 @MainActor
 final class ShortcutsTests: XCTestCase {
@@ -23,7 +22,7 @@ final class ShortcutsTests: XCTestCase {
             "newSession": "⌘N", "find": "⌘F", "searchSessions": "⌘K", "previousSession": "⌥⌘↑", "nextSession": "⌥⌘↓",
             "interrupt": "⌘.", "lowerEffort": "⌘[ ⌘←", "raiseEffort": "⌘] ⌘→", "previousModel": "⌘↑", "nextModel": "⌘↓",
             "toggleSidebar": "⌘B", "sessionInfo": "⌥⌘I", "biggerText": "⌘+", "smallerText": "⌘-", "defaultTextSize": "⌘0",
-            "previousMatch": "⇧⌘G", "nextMatch": "⌘G", "refreshSubagent": "⌘R", "performanceHUD": "⌥⌘P",
+            "previousMatch": "⇧⌘G", "nextMatch": "⌘G", "refreshSubagent": "⌘R",
         ])
         let all = ShortcutAction.allCases.flatMap(\.defaults)
         XCTAssertEqual(Set(all).count, all.count)
@@ -72,18 +71,5 @@ final class ShortcutsTests: XCTestCase {
         for c in ShortcutAction.allCases.flatMap(\.defaults) { XCTAssertEqual(KeyChord(text: c.text), c) }
         XCTAssertNil(KeyChord(text: ""))
         XCTAssertNil(KeyChord(text: "hyper x"))
-    }
-
-    func testRecordedKeys() throws {
-        func press(_ chars: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags) throws -> String? {
-            let e = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,
-                                                   context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code))
-            return KeyChord(event: e)?.label
-        }
-        XCTAssertEqual(try press("\u{F702}", 123, [.command, .numericPad, .function]), "⌘←")
-        XCTAssertEqual(try press("\u{F700}", 126, [.command, .option, .numericPad, .function]), "⌥⌘↑")
-        XCTAssertNil(try press("j", 38, []))
-        XCTAssertNil(try press("\r", 36, .command))
-        XCTAssertNil(try press("\u{7F}", 51, .command))
     }
 }

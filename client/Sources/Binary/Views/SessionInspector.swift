@@ -1,79 +1,7 @@
 import SwiftUI
-#if os(macOS)
-import AppKit
-#endif
 
-/// A subagent's own metadata and transcript, rather than its parent's usage.
-struct SubagentInspector: View {
-    let controller: SubagentController
-    @Environment(Navigation.self) private var nav
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        let info = controller.info
-        let entries = controller.entries
-        let model = entries.last { $0.model != nil && $0.model != "<synthetic>" }?.model
-        let started = entries.first?.time.flatMap(WireDate.parse) ?? info?.startedAt
-        let updated = entries.last?.time.flatMap(WireDate.parse) ?? info?.updatedAt
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                InspectorCard(title: tr("Subagent")) {
-                    Text(controller.title)
-                        .font(theme.font(.callout))
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                    InfoRow(icon: "number", label: "ID", value: controller.agentID, mono: true, scrollable: true) {
-                        Button { copy(controller.agentID) } label: { Image(systemName: "doc.on.doc") }
-                            .buttonStyle(.icon(size: 20))
-                            .help(tr("Copy"))
-                    }
-                    if let parent = controller.parent {
-                        Button {
-                            nav.selection = SessionRef(server: controller.conn.id, session: parent.id)
-                        } label: {
-                            Label(parent.title, systemImage: "arrow.turn.left.up")
-                        }
-                        .buttonStyle(.themed(.secondary, compact: true))
-                        .help(tr("Back to Parent Session"))
-                    }
-                }
-                GitHubReferenceCard(references: controller.references)
-                InspectorCard(title: tr("Usage")) {
-                    InfoRow(icon: "text.bubble", label: tr("Messages"),
-                            value: controller.loaded ? "\(entries.count)" : info?.entries.map(String.init) ?? "—")
-                    InfoRow(icon: "cpu", label: tr("Model"),
-                            value: model.map { Format.model($0, info: controller.conn.info) } ?? "—")
-                    if let started {
-                        InfoRow(icon: "calendar", label: tr("Created"),
-                                value: started.formatted(Date.FormatStyle().month().day().hour().minute().locale(Format.locale)))
-                    }
-                    if let updated {
-                        InfoRow(icon: "clock", label: tr("Updated"), value: Format.relative(updated))
-                    }
-                }
-                if let prompt = info?.prompt, !prompt.isEmpty {
-                    InspectorCard(title: tr("Prompt")) {
-                        Text(prompt)
-                            .font(theme.font(.caption))
-                            .foregroundStyle(theme.c.textMuted)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
-            .padding(12)
-            .slimScrollers()
-        }
-        .fillAvailable()
-        .background(theme.c.background)
-        .task(id: "\(controller.sessionID)|\(controller.agentID)") {
-            await controller.conn.loadSubagents(controller.sessionID)
-        }
-    }
-}
-
-/// The right-hand panel: where a session runs, how it is organized, what it
-/// has used, and the sessions and subagents it started.
+/// A session's details (the info sheet): where it runs, how it is organized,
+/// what it has used, and the sessions and subagents it started.
 struct SessionInspector: View {
     let conn: ServerConnection
     let sessionID: String
@@ -184,13 +112,6 @@ struct SessionInspector: View {
                 Button { copy(s.cwd) } label: { Image(systemName: "doc.on.doc") }
                     .buttonStyle(.icon(size: 20))
                     .help(tr("Copy path"))
-                #if os(macOS)
-                if conn.isLocal {
-                    Button { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: s.cwd) } label: { Image(systemName: "arrow.up.forward.app") }
-                        .buttonStyle(.icon(size: 20))
-                        .help(tr("Show in Finder"))
-                }
-                #endif
             }
             if let b = s.gitBranch, !b.isEmpty, b != "HEAD" {
                 InfoRow(icon: "arrow.triangle.branch", label: tr("Branch"), value: b, mono: true)
@@ -430,48 +351,6 @@ struct SessionInspector: View {
 
 // MARK: - Pieces
 
-#if os(macOS)
-/// Widths that keep sidebar + transcript + info panel inside the window. The
-/// split view holds the transcript at roughly 330pt and the panel at its
-/// starting width, so the window minimum has to cover all three.
-enum InspectorLayout {
-    static let minWidth: CGFloat = 240
-    static func width(_ theme: Theme) -> CGFloat { 280 * min(theme.scale, 1.1) }
-    static func windowMinWidth(inspector: Bool) -> CGFloat { inspector ? 1040 : 760 }
-}
-
-extension View {
-    /// Shows the session info panel on the right. Snapshot runs
-    /// (BINARY_FLAT) use a plain column, since the inspector's glass backing
-    /// can't be captured.
-    func sessionInspector<I: View>(isPresented: Binding<Bool>, width: CGFloat, @ViewBuilder _ panel: () -> I) -> some View {
-        modifier(InspectorHost(isPresented: isPresented, width: width, panel: panel()))
-    }
-}
-
-private struct InspectorHost<I: View>: ViewModifier {
-    @Binding var isPresented: Bool
-    let width: CGFloat
-    let panel: I
-    @Environment(\.theme) private var theme
-    /// Dragged width; 0 until the divider is first moved (then the theme's width applies).
-    @AppStorage("inspectorWidth") private var savedWidth = 0.0
-
-    func body(content: Content) -> some View {
-        // A plain column with a draggable divider, like the sidebar: the system
-        // inspector floats in an outlined panel on recent macOS.
-        HStack(spacing: 0) {
-            content
-            if isPresented {
-                ColumnDivider(width: Binding(get: { savedWidth > 0 ? savedWidth : Double(width) }, set: { savedWidth = $0 }),
-                              range: Double(InspectorLayout.minWidth)...440, side: .trailing)
-                panel.frame(width: savedWidth > 0 ? savedWidth : width)
-            }
-        }
-    }
-}
-#endif
-
 /// Older pages are scanned separately so opening the inspector doesn't expand the transcript.
 struct GitHubReferenceCard: View {
     var cache: GitHubIssueCache = .direct
@@ -636,17 +515,12 @@ struct InfoRow<Trailing: View>: View {
                 .fixedSize()
             }
             if scrollable {
-                #if os(macOS)
-                SelectablePath(value: value, mono: mono)
-                    .help(help ?? value)
-                #else
                 ScrollView(.horizontal) {
                     valueText.fixedSize(horizontal: true, vertical: false)
                 }
                 .scrollIndicators(.hidden)
                 .defaultScrollAnchor(.trailing)
                 .frame(height: theme.size(.callout) + 8)
-                #endif
             }
         }
     }
@@ -660,35 +534,6 @@ struct InfoRow<Trailing: View>: View {
             .help(help ?? value)
     }
 }
-
-#if os(macOS)
-/// A read-only field uses AppKit's selection autoscroll without scroll bars.
-private struct SelectablePath: NSViewRepresentable {
-    let value: String
-    let mono: Bool
-    @Environment(\.theme) private var theme
-
-    func makeNSView(context: Context) -> NSTextField {
-        let field = NSTextField(labelWithString: value)
-        field.isSelectable = true
-        field.lineBreakMode = .byClipping
-        field.usesSingleLineMode = true
-        field.cell?.isScrollable = true
-        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        return field
-    }
-
-    func updateNSView(_ field: NSTextField, context: Context) {
-        if field.stringValue != value { field.stringValue = value }
-        field.font = mono ? theme.nsMono(theme.size(.callout) - 1) : theme.nsText(theme.size(.callout))
-        field.textColor = NSColor(theme.c.text)
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSTextField, context: Context) -> CGSize? {
-        CGSize(width: proposal.width ?? nsView.intrinsicContentSize.width, height: nsView.intrinsicContentSize.height)
-    }
-}
-#endif
 
 extension InfoRow where Trailing == EmptyView {
     init(icon: String, label: String, value: String, mono: Bool = false, scrollable: Bool = false, help: String? = nil) {

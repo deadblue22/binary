@@ -1,7 +1,4 @@
 import SwiftUI
-#if os(iOS)
-import UIKit
-#endif
 
 // On iPhone and iPad a tap outside the text being edited puts the keyboard
 // away, as in Messages. SwiftUI has no such behavior of its own, and a tap
@@ -15,17 +12,11 @@ import UIKit
 
 extension View {
     /// While `active`, taps inside this view don't put the keyboard away.
-    /// Does nothing on macOS.
     func keepsKeyboard(while active: Bool = true) -> some View {
-        #if os(iOS)
         modifier(KeepsKeyboard(active: active))
-        #else
-        self
-        #endif
     }
 }
 
-#if os(iOS)
 private struct KeepsKeyboard: ViewModifier {
     let active: Bool
     @State private var id = UUID()
@@ -123,4 +114,3 @@ final class KeyboardDismisser: NSObject, UIGestureRecognizerDelegate {
         true
     }
 }
-#endif

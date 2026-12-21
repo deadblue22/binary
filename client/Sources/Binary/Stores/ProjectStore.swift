@@ -315,13 +315,6 @@ final class ProjectStore {
         changed(p.server)
     }
 
-    func markUsed(_ id: UUID) {
-        guard let i = projects.firstIndex(where: { $0.id == id }) else { return }
-        projects[i].lastUsed = Date()
-        persist()
-        changed(projects[i].server)
-    }
-
     // MARK: Sync with servers
 
     /// Follows the servers' projects from now on, and catches up with those

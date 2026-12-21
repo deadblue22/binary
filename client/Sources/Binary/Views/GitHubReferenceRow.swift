@@ -1,16 +1,9 @@
 import SwiftUI
-#if os(macOS)
-import AppKit
-#endif
 
 struct GitHubReferenceRow: View {
     let row: GitHubReference
     let lookup: GitHubIssueCache.Lookup?
     @Environment(\.theme) private var theme
-    #if os(macOS)
-    @State private var hovered = false
-    @State private var showPreview = false
-    #endif
 
     private var details: GitHubIssueDetails? { lookup?.details }
     private var kind: String? { details?.kind ?? row.kind }
@@ -48,37 +41,16 @@ struct GitHubReferenceRow: View {
             }
             .padding(.horizontal, 5)
             .frame(maxWidth: .infinity, alignment: .leading)
-            #if os(macOS)
-            .frame(minHeight: 26)
-            .background(hovered ? theme.c.hover : .clear, in: RoundedRectangle(cornerRadius: 5))
-            #else
             .frame(minHeight: 44)
-            #endif
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel([kind, row.id, title, status?.label].compactMap { $0 }.joined(separator: ", "))
-        #if os(macOS)
-        .onHover { hovered = $0 }
-        .task(id: hovered) {
-            showPreview = false
-            guard hovered else { return }
-            do { try await Task.sleep(for: .milliseconds(220)) } catch { return }
-            showPreview = true
-        }
-        .background {
-            if hovered && showPreview {
-                HoverCardAnchor(content: preview)
-                    .allowsHitTesting(false)
-            }
-        }
-        #else
         .contextMenu {
             Link(tr("Open on GitHub"), destination: row.url)
         } preview: {
             preview
         }
-        #endif
     }
 
     private var preview: some View {
@@ -188,67 +160,3 @@ private struct GitHubStateIcon: View {
         }
     }
 }
-
-#if os(macOS)
-/// A read-only hover card can extend outside the inspector without taking focus or intercepting clicks.
-private struct HoverCardAnchor<Content: View>: NSViewRepresentable {
-    let content: Content
-
-    func makeNSView(context: Context) -> Anchor {
-        Anchor(content: content)
-    }
-
-    func updateNSView(_ view: Anchor, context: Context) {
-        view.host.rootView = content
-        view.positionCard()
-    }
-
-    final class Anchor: NSView {
-        let host: NSHostingView<Content>
-        private let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-                                    backing: .buffered, defer: true)
-
-        init(content: Content) {
-            host = NSHostingView(rootView: content)
-            super.init(frame: .zero)
-            panel.contentView = host
-            panel.backgroundColor = .clear
-            panel.isOpaque = false
-            panel.hasShadow = true
-            panel.ignoresMouseEvents = true
-            panel.hidesOnDeactivate = true
-            panel.isReleasedWhenClosed = false
-            panel.isFloatingPanel = false
-        }
-
-        required init?(coder: NSCoder) { fatalError() }
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func viewWillMove(toWindow newWindow: NSWindow?) {
-            if panel.parent != newWindow {
-                panel.parent?.removeChildWindow(panel)
-                panel.orderOut(nil)
-            }
-            super.viewWillMove(toWindow: newWindow)
-        }
-
-        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); positionCard() }
-        override func layout() { super.layout(); positionCard() }
-
-        func positionCard() {
-            guard let window, let screen = window.screen, !visibleRect.isEmpty else { return }
-            let row = window.convertToScreen(convert(bounds, to: nil))
-            let area = screen.visibleFrame.insetBy(dx: 5, dy: 5)
-            let size = host.fittingSize
-            let left = row.minX - size.width - 8
-            let x = left >= area.minX ? left : min(row.maxX + 8, area.maxX - size.width)
-            let y = min(max(row.midY - size.height / 2, area.minY), area.maxY - size.height)
-            panel.setFrame(NSRect(origin: NSPoint(x: x, y: y), size: size), display: true)
-            if panel.parent == nil {
-                window.addChildWindow(panel, ordered: .above)
-                panel.orderFront(nil)
-            }
-        }
-    }
-}
-#endif

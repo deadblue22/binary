@@ -62,11 +62,7 @@ struct McpMenu: View {
     let close: () -> Void
     @Environment(\.theme) private var theme
 
-    #if os(macOS)
-    private static let rows = 8
-    #else
     private static let rows = 5
-    #endif
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: theme.controlRadius + 2, style: .continuous)
@@ -114,13 +110,6 @@ struct McpMenu: View {
                         .contentShape(Rectangle())
                         .onTapGesture { model.selected = i }
                 }
-                #if os(macOS)
-                Text(tr("↑↓ to choose, ↩ to reconnect, ⎋ to close"))
-                    .font(theme.font(.caption))
-                    .foregroundStyle(theme.c.textFaint)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                #endif
             }
         }
         .padding(4)

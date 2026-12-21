@@ -1,64 +1,8 @@
 import SwiftUI
-#if os(macOS)
-import AppKit
-#endif
-
-/// Suggestions for a message that starts with "/": the slash commands and
-/// skills Claude Code offers there, filtered as the name is typed.
-@MainActor @Observable
-final class SlashSuggestions {
-    private(set) var commands: [SlashCommand] = []
-    private(set) var loading = false
-    var selected = 0
-    /// The name Esc closed the menu for; typing on opens it again.
-    var dismissed: String?
-    private var key: String?
-    private var loadedAt = Date.distantPast
-
-    /// The name being typed: what follows a leading "/", up to a space.
-    static func query(_ text: String) -> String? {
-        guard text.hasPrefix("/") else { return nil }
-        let q = text.dropFirst()
-        return q.contains(where: \.isWhitespace) ? nil : String(q)
-    }
-
-    /// The exact name first, then names that start with it, aliases that do,
-    /// and names that contain it; each in the server's order.
-    func matches(_ query: String) -> [SlashCommand] {
-        let q = query.lowercased()
-        guard !q.isEmpty else { return commands }
-        var tiers: [[SlashCommand]] = [[], [], [], []]
-        for c in commands {
-            let name = c.name.lowercased()
-            if name == q { tiers[0].append(c) }
-            else if name.hasPrefix(q) { tiers[1].append(c) }
-            else if (c.aliases ?? []).contains(where: { $0.lowercased().hasPrefix(q) }) { tiers[2].append(c) }
-            else if name.contains(q) { tiers[3].append(c) }
-        }
-        return tiers.flatMap { $0 }
-    }
-
-    /// Reads the list again once it is half a minute old, or for another session or folder.
-    func load(conn: ServerConnection, session: String?, cwd: String?) async {
-        let k = "\(conn.id) \(session ?? "") \(cwd ?? "")"
-        guard k != key || Date().timeIntervalSince(loadedAt) > 30 else { return }
-        if k != key { commands = [] }
-        key = k
-        loading = true
-        let list = await conn.slashCommands(session: session, cwd: cwd)
-        guard k == key else { return }
-        loading = false
-        if let list {
-            commands = list
-            loadedAt = Date()
-        }
-    }
-}
 
 extension View {
     /// Offers slash commands above a message box while its text starts with
-    /// "/". Picking one fills in its name; on a Mac ↑↓ choose, ⇥ or ↩ fills
-    /// in, ↩ again sends the box, ⎋ closes.
+    /// "/". Picking one fills in its name.
     /// `mcp` is whether a session's /mcp list is open in the menu's place.
     func slashCommands(buffer: ComposerBuffer, focused: Bool, conn: ServerConnection?,
                        session: String? = nil, cwd: String? = nil, mcp: Binding<Bool>? = nil) -> some View {
@@ -76,9 +20,6 @@ private struct SlashMenuModifier: ViewModifier {
     @Binding var mcp: Bool
     @State private var s = SlashSuggestions()
     @State private var servers = McpServers()
-    #if os(macOS)
-    @State private var keys = MenuKeys()
-    #endif
 
     private var query: String? { buffer.slashQuery }
     private var open: Bool { focused && query != nil && s.dismissed != query }
@@ -132,11 +73,6 @@ private struct SlashMenuModifier: ViewModifier {
             // Typing a message closes the list.
             .onChange(of: buffer.isEmpty) { _, empty in if mcp && !empty { mcp = false } }
             .onChange(of: session) { _, _ in mcp = false }
-            #if os(macOS)
-            .onAppear { keys.install() }
-            .onDisappear { keys.remove() }
-            .onChange(of: open || mcpOpen, initial: true) { _, o in keys.handle = o ? { key($0) } : nil }
-            #endif
     }
 
     /// A command that takes arguments gets its name and a space; one that
@@ -157,80 +93,7 @@ private struct SlashMenuModifier: ViewModifier {
         buffer.replace(with: "/\(c.name) ")
     }
 
-    #if os(macOS)
-    /// Whether the key was the menu's.
-    private func key(_ e: NSEvent) -> Bool {
-        let mods = e.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
-        if mcpOpen { return mcpKey(e, mods: mods) }
-        if e.keyCode == 53 { // Esc
-            s.dismissed = query
-            return true
-        }
-        guard mods.isEmpty, !shown.isEmpty else { return false }
-        switch e.keyCode {
-        case 125: s.selected = (selected + 1) % shown.count       // ↓
-        case 126: s.selected = (selected - 1 + shown.count) % shown.count // ↑
-        case 48: complete(shown[selected])                      // Tab
-        case 36, 76:                                            // Return, keypad Enter
-            // Already filled in: the box sends it.
-            if query == shown[selected].name { return false }
-            accept(shown[selected])
-        default: return false
-        }
-        return true
-    }
-
-    /// ↑↓ choose a server, ↩ reconnects it, ⎋ closes the list.
-    private func mcpKey(_ e: NSEvent, mods: NSEvent.ModifierFlags) -> Bool {
-        if e.keyCode == 53 { // Esc
-            mcp = false
-            return true
-        }
-        let list = servers.servers
-        guard mods.isEmpty, !list.isEmpty, let conn, let session else { return false }
-        let i = min(servers.selected, list.count - 1)
-        switch e.keyCode {
-        case 125: servers.selected = (i + 1) % list.count                 // ↓
-        case 126: servers.selected = (i - 1 + list.count) % list.count    // ↑
-        case 36, 76:                                                      // Return, keypad Enter
-            // With a message typed, the list has closed; this is only the empty box.
-            guard buffer.isEmpty else { return false }
-            let m = list[i]
-            if McpServers.canReconnect(m) {
-                Task { await servers.reconnect(m.name, conn: conn, session: session) }
-            }
-        default: return false
-        }
-        return true
-    }
-    #endif
 }
-
-#if os(macOS)
-/// Arrow keys, Tab, Return and Esc for the menu, ahead of the text field;
-/// left alone while an input method is composing.
-@MainActor
-private final class MenuKeys {
-    var handle: ((NSEvent) -> Bool)?
-    private var monitor: Any?
-
-    func install() {
-        guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let handle = self?.handle,
-                  let editor = event.window?.firstResponder as? NSTextView,
-                  !editor.hasMarkedText(),
-                  handle(event) else { return event }
-            return nil
-        }
-    }
-
-    func remove() {
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
-    }
-}
-#endif
 
 private struct SlashMenu: View {
     let commands: [SlashCommand]
@@ -239,11 +102,7 @@ private struct SlashMenu: View {
     let pick: (SlashCommand) -> Void
     @Environment(\.theme) private var theme
 
-    #if os(macOS)
-    private static let rows = 8
-    #else
     private static let rows = 5
-    #endif
 
     var body: some View {
         // The rows around the selection; typing narrows the rest.
@@ -281,11 +140,7 @@ private struct SlashMenu: View {
     }
 
     private var footer: String {
-        #if os(macOS)
-        tr("\(selected + 1) of \(commands.count) · ↑↓ to choose, ↩ to fill in, ↩ again to send")
-        #else
         tr("\(commands.count) commands · keep typing to narrow them down")
-        #endif
     }
 }
 

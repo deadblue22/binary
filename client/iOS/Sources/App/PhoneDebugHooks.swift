@@ -10,7 +10,7 @@ import SwiftUI
 ///   BINARY_SET_LANGUAGE=en|zh       switch the UI language
 ///   BINARY_NO_NOTIFICATIONS=1       don't ask for notification permission
 ///   BINARY_SERVER=<url> BINARY_TOKEN=<token>  add this server unless it is there
-/// BINARY_SEND_TEXT, BINARY_EXPAND_TOOLS and BINARY_SCROLL_TOP work as on the Mac.
+/// The shared code's hooks (client/Sources/Binary/App/DebugHooks.swift) work too.
 @MainActor
 enum PhoneDebugHooks {
     static var env: [String: String] { DebugHooks.env }

@@ -1,6 +1,6 @@
 import XCTest
 import SwiftUI
-@testable import Binary
+@testable import BinaryShared
 
 final class TranscriptSearchTests: XCTestCase {
     func testLiteralCaseInsensitiveSearchNewestFirst() {

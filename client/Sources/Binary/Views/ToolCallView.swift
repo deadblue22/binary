@@ -14,11 +14,7 @@ struct ToolCallView: View {
 
     private var name: String { use.name ?? tr("Tool") }
     /// Vertical inset of a collapsed line: a finger needs more room than a pointer.
-    #if os(macOS)
-    private static let lineInset: CGFloat = 3
-    #else
     private static let lineInset: CGFloat = 6
-    #endif
     private var input: JSONValue { use.input ?? .object([:]) }
 
     var body: some View {

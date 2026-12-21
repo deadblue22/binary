@@ -1,5 +1,5 @@
 import XCTest
-@testable import Binary
+@testable import BinaryShared
 
 final class TitleStatusTests: XCTestCase {
     func testParsesLeadingBracketOnly() {

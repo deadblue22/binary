@@ -23,13 +23,9 @@ extension Theme {
 
 /// The effort button in the controls bar.
 struct EffortButton: View {
-    /// Where the popover's arrow points from: the Mac puts it below the
-    /// button when there's room; a phone needs it above, over the conversation.
-    #if os(macOS)
-    private static let arrowEdge: Edge = .top
-    #else
+    /// Where the popover's arrow points from: a phone needs the popover above
+    /// the button, over the conversation.
     private static let arrowEdge: Edge = .bottom
-    #endif
     let controller: SessionController
     var showText = true
     var onCustomModel: () -> Void

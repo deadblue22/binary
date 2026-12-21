@@ -18,7 +18,7 @@ struct NewSessionView: View {
     @State private var parent: SessionRef?
     @State private var group = ""
     @Bindable private var drafts = ComposerDrafts.shared
-    /// The prompt; on a Mac its text stays in the text view.
+    /// The prompt.
     @State private var buffer = ComposerBuffer()
     private var images: [PendingImage] {
         get { drafts.newSessionImages }
@@ -28,10 +28,6 @@ struct NewSessionView: View {
     @State private var hud = StepHUD()
     @State private var error: String?
     @State private var picking = false
-    #if os(macOS)
-    /// The project list, which AppKit shows so it stays clear of the Dock.
-    @State private var pickerPopover = ScreenPopover()
-    #endif
     @State private var browsing = false
     /// Which server "Open Folder…" browses when it isn't the one in the composer.
     @State private var browseServer: UUID?
@@ -40,11 +36,7 @@ struct NewSessionView: View {
     @State private var dropTarget = false
     @State private var composing = false
     @State private var composingWatcher = ComposingWatcher()
-    #if os(macOS)
-    @State private var focused = false
-    #else
     @FocusState private var focused: Bool
-    #endif
 
     private struct EditRequest: Identifiable {
         let project: Project
@@ -108,29 +100,13 @@ struct NewSessionView: View {
             Button("") { picking = false; newProject() }.keyboardShortcut("0", modifiers: [.command, .option]).hidden()
         }
         .navigationTitle(parent == nil ? tr("New Session") : tr("New Child Session"))
-        #if os(macOS)
-        .navigationSubtitle(conn?.displayName ?? "")
-        #else
         .navigationBarTitleDisplayMode(.inline)
-        #endif
         .onAppear(perform: setUp)
         .onDisappear { paste.remove(); composingWatcher.remove() }
         .onChange(of: config.model) { _, _ in
             if !effortLevels.isEmpty && !config.effort.isEmpty && !effortLevels.contains(config.effort) { config.effort = "" }
         }
         .onChange(of: browsing) { _, open in if !open { browseServer = nil } }
-        #if os(macOS)
-        .onChange(of: picking) { _, open in
-            if open {
-                // How tall the list gets once recent folders arrive.
-                pickerPopover.show(tallest: 560, onClose: { picking = false }) { room in
-                    picker(maxHeight: room)
-                }
-            } else {
-                pickerPopover.close()
-            }
-        }
-        #endif
         .onChange(of: focused) { _, f in paste.active = f }
         .onChange(of: buffer.isEmpty) { _, _ in composing = focused && ComposingWatcher.composing() }
         // Unsent text survives leaving this page and restarts.
@@ -199,34 +175,8 @@ struct NewSessionView: View {
                     .font(theme.font(.caption))
                     .foregroundStyle(theme.c.warning)
             }
-            #if os(macOS)
-            if parent == nil { shortcutHints }
-            #endif
         }
         .padding(.horizontal, theme.gutter)
-    }
-
-    /// The one key this screen answers to that isn't in the menu bar, written
-    /// faintly under the title so the blank screen shows it without competing
-    /// with the composer.
-    private var shortcutHints: some View {
-        hint("⌥⌘0", tr("New Project"))
-            .foregroundStyle(theme.c.textFaint)
-            .opacity(0.55)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-            .padding(.top, 34)
-    }
-
-    /// Key and action as one centered pair: no fixed key column, so the pair
-    /// sits on the same axis as the icon and title above it.
-    private func hint(_ key: String, _ label: String) -> some View {
-        HStack(spacing: 12) {
-            Text(key)
-                .font(theme.font(.body).weight(.medium))
-            Text(label)
-                .font(theme.font(.body))
-        }
     }
 
     // MARK: Composer
@@ -252,9 +202,6 @@ struct NewSessionView: View {
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
                     }
-                    #if os(macOS)
-                    MessageInput(buffer: buffer, focused: $focused, onSubmit: create, label: tr("Message \(config.provider.name)…"))
-                    #else
                     TextField("", text: buffer.binding, axis: .vertical)
                         .textFieldStyle(.plain)
                         .font(theme.font(.body))
@@ -264,7 +211,6 @@ struct NewSessionView: View {
                         .focused($focused)
                         .onSubmit(create)
                         .shiftReturnNewline(when: focused)
-                    #endif
                 }
                 .padding(.vertical, 5)
                 Button(action: create) {
@@ -309,20 +255,12 @@ struct NewSessionView: View {
     // MARK: Controls
 
     private var controls: some View {
-        #if os(macOS)
-        ViewThatFits(in: .horizontal) {
-            controlBar(text: true)
-            controlBar(text: false)
-        }
-        .lineLimit(1)
-        #else
         // A phone is too narrow for every setting with its value: scroll.
         ScrollView(.horizontal) {
             controlBar(text: true)
                 .lineLimit(1)
         }
         .scrollIndicators(.never)
-        #endif
     }
 
     private func controlBar(text showText: Bool) -> some View {
@@ -377,11 +315,7 @@ struct NewSessionView: View {
         .buttonStyle(.plain)
         .help(tr("Project (⌥⌘1…9 for starred ones)"))
         .disabled(conn == nil)
-        #if os(macOS)
-        .popoverAnchor(pickerPopover)
-        #else
         .popover(isPresented: $picking, arrowEdge: .bottom) { picker(maxHeight: nil) }
-        #endif
     }
 
     @ViewBuilder

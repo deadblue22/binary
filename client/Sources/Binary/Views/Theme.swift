@@ -1,10 +1,5 @@
 import Observation
 import SwiftUI
-#if os(macOS)
-import AppKit
-#else
-import UIKit
-#endif
 
 // MARK: - Settings
 
@@ -141,21 +136,15 @@ func tr(_ p: Phrase) -> String {
     return p.fill(p.key, spaced: false)
 }
 
-/// Theme, light/dark, text size, language, wheel glide and the performance
-/// overlay, persisted to appearance.json next to servers.json.
+/// Theme, light/dark, text size and language, persisted to appearance.json
+/// next to servers.json.
 @MainActor
 @Observable
 final class AppearanceStore {
     var style: ThemeStyle = .binary { didSet { changed() } }
-    var mode: AppearanceMode = .system { didSet { changed(); if !loading { apply() } } }
+    var mode: AppearanceMode = .system { didSet { changed() } }
     var fontSize: FontSizeLevel = .medium { didSet { changed() } }
     var language: AppLanguage = .en { didSet { L10n.lang = language; changed() } }
-    /// Whether the session info panel on the right is open.
-    var showInspector = true { didSet { changed() } }
-    /// Whether a mouse wheel's steps in the transcript glide (see TranscriptScrollView).
-    var wheelGlide = true { didSet { changed(); applyWheelGlide() } }
-    /// Whether the performance overlay is shown over the conversation (macOS, View menu).
-    var performanceHUD = false { didSet { changed() } }
 
     @ObservationIgnored private var loading = false
     private let fileURL: URL
@@ -165,9 +154,6 @@ final class AppearanceStore {
         var mode: AppearanceMode?
         var fontSize: FontSizeLevel?
         var language: AppLanguage?
-        var inspector: Bool?
-        var wheelGlide: Bool?
-        var performanceHUD: Bool?
     }
 
     init(fileURL: URL = ClientFiles.url("appearance.json")) {
@@ -178,35 +164,12 @@ final class AppearanceStore {
             mode = s.mode ?? .system
             fontSize = s.fontSize ?? .medium
             language = s.language ?? .en
-            showInspector = s.inspector ?? true
-            wheelGlide = s.wheelGlide ?? true
-            performanceHUD = s.performanceHUD ?? false
         }
         L10n.lang = language
-        applyWheelGlide()
         loading = false
     }
 
-    /// The transcript's scroll view is AppKit's and reads this on every wheel event.
-    private func applyWheelGlide() {
-        #if os(macOS)
-        TranscriptScrollView.wheelGlide = wheelGlide
-        #endif
-    }
-
     var theme: Theme { Theme(style: style, size: fontSize, lang: language) }
-
-    /// Applies the light/dark choice to every window, menu and alert.
-    func apply() {
-        #if os(macOS)
-        guard let app = NSApp else { return }
-        switch mode {
-        case .system: app.appearance = nil
-        case .light: app.appearance = NSAppearance(named: .aqua)
-        case .dark: app.appearance = NSAppearance(named: .darkAqua)
-        }
-        #endif
-    }
 
     /// The light/dark choice for `preferredColorScheme` (iOS has no app-wide appearance).
     var colorScheme: ColorScheme? {
@@ -231,8 +194,7 @@ final class AppearanceStore {
         guard !loading else { return }
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let stored = Stored(style: style, mode: mode, fontSize: fontSize, language: language, inspector: showInspector, wheelGlide: wheelGlide,
-                            performanceHUD: performanceHUD)
+        let stored = Stored(style: style, mode: mode, fontSize: fontSize, language: language)
         guard let data = try? enc.encode(stored) else { return }
         ClientFiles.write(data, to: fileURL)
     }
@@ -321,17 +283,9 @@ struct Theme: Equatable, Sendable {
     /// Reading width of the transcript column.
     var readingWidth: CGFloat { 860 * min(scale, 1.25) }
     /// Side margin of the transcript and the message box; a phone has no room to spare.
-    #if os(macOS)
-    var gutter: CGFloat { 28 }
-    #else
     var gutter: CGFloat { 14 }
-    #endif
     /// The round send / stop buttons in the message box (bigger for a finger).
-    #if os(macOS)
-    var sendButton: CGFloat { 28 }
-    #else
     var sendButton: CGFloat { 32 }
-    #endif
 
     func size(_ r: TextRole) -> CGFloat {
         switch r {
@@ -386,11 +340,7 @@ enum TextRole {
 
 /// Primary's typefaces, used when they are installed.
 enum Fonts {
-    #if os(macOS)
-    static let families = Set(NSFontManager.shared.availableFontFamilies)
-    #else
-    static let families = Set(UIFont.familyNames)
-    #endif
+    static let families = fontFamilies
     static let inter = families.contains("Inter")
     static let cascadia: String? = ["Cascadia Code", "Cascadia Mono"].first { families.contains($0) }
 }
@@ -571,27 +521,9 @@ extension Color {
     static func hsla(_ h: CGFloat, _ s: CGFloat, _ l: CGFloat, _ a: CGFloat, dark d: (CGFloat, CGFloat, CGFloat, CGFloat)) -> Color {
         dynamic(PlatformColor.hsl(h, s, l, a), PlatformColor.hsl(d.0, d.1, d.2, d.3))
     }
-
-    static func dynamic(_ light: PlatformColor, _ dark: PlatformColor) -> Color {
-        #if os(macOS)
-        Color(nsColor: NSColor(name: nil) { appearance in
-            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
-        })
-        #else
-        Color(uiColor: UIColor { traits in traits.userInterfaceStyle == .dark ? dark : light })
-        #endif
-    }
 }
 
 extension PlatformColor {
-    static func srgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1) -> PlatformColor {
-        #if os(macOS)
-        NSColor(srgbRed: r, green: g, blue: b, alpha: a)
-        #else
-        UIColor(red: r, green: g, blue: b, alpha: a)
-        #endif
-    }
-
     static func rgb(_ hex: UInt32) -> PlatformColor {
         srgb(CGFloat((hex >> 16) & 0xFF) / 255,
              CGFloat((hex >> 8) & 0xFF) / 255,

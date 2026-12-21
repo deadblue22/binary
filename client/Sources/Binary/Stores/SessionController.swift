@@ -163,7 +163,6 @@ final class SessionController {
     }
 
     private func show(saved t: CachedTranscript) {
-        DebugHooks.mark("cache \(t.entries.count) entries")
         entries = t.entries
         hasMore = t.hasMore
         referenceHistory = t.referenceHistory
@@ -200,7 +199,6 @@ final class SessionController {
         switch env.type {
         case "snapshot":
             if notice == tr("Could not load history. Check the agent on this server.") { notice = nil }
-            DebugHooks.mark("snapshot received \(data.count) bytes")
             // Snapshots can be large; decode off the main actor.
             let decoded = await Task.detached { try? WireDate.decoder.decode(SnapshotEvent.self, from: data) }.value
             guard let ev = decoded else { return }
@@ -218,16 +216,13 @@ final class SessionController {
             partial = ev.partial
             permissions = ev.permissions
             setSummary(ev.session)
-            DebugHooks.mark("snapshot \(ev.entries.count) entries")
             rebuild()
-            DebugHooks.mark("built \(items.count) items")
             loaded = true
             refreshing = false
             save()
         case "delta":
             // The saved copy up to the anchor is still right; anything after
             // it (live-only rows) is replaced by what the server sent.
-            DebugHooks.mark("delta received \(data.count) bytes")
             let decoded = await Task.detached { try? WireDate.decoder.decode(DeltaEvent.self, from: data) }.value
             guard let ev = decoded else { return }
             let before = entries
@@ -247,7 +242,6 @@ final class SessionController {
             partial = ev.partial
             permissions = ev.permissions
             setSummary(ev.session)
-            DebugHooks.mark("delta \(ev.entries.count) entries after anchor")
             // Usually the saved copy was already up to date.
             if entries != before { rebuild() }
             loaded = true

@@ -1,9 +1,4 @@
 import SwiftUI
-#if os(macOS)
-import AppKit
-#else
-import UIKit
-#endif
 
 // Shared building blocks of Binary's visual language: buttons, cards, chips,
 // icon tiles and text-field chrome. Everything reads `@Environment(\.theme)`.
@@ -203,7 +198,7 @@ extension Theme {
 }
 
 /// A single-line plain text field whose placeholder we draw ourselves, so it
-/// takes the theme's faint color (AppKit ignores the prompt's color here).
+/// takes the theme's faint color.
 struct PlainField: View {
     let placeholder: String
     @Binding var text: String
@@ -233,97 +228,10 @@ struct PlainField: View {
     }
 }
 
-#if os(macOS)
-extension View {
-    /// ⇧↩ inserts a new line in a multi-line field while it has focus, like
-    /// ⌥↩; plain ↩ still submits.
-    func shiftReturnNewline(when focused: Bool) -> some View {
-        modifier(ShiftReturnNewline(focused: focused))
-    }
-}
-
-private struct ShiftReturnNewline: ViewModifier {
-    let focused: Bool
-    @State private var keys = NewlineKeys()
-
-    func body(content: Content) -> some View {
-        content
-            .onAppear { keys.install() }
-            .onDisappear { keys.remove() }
-            .onChange(of: focused, initial: true) { _, f in keys.active = f }
-    }
-}
-
-/// Makes ⇧↩ insert a new line. The key goes on to the field as it is, and
-/// the "insert newline" command it turns into is taken before the field
-/// submits on it: the input method has to see the key itself, or after a line
-/// ending in Chinese it keeps that line as context and puts a space before
-/// what is typed next. While an input method is composing, ↩ confirms the
-/// candidate.
-final class NewlineKeys {
-    var active = false
-    private var monitor: Any?
-    private let proxy = FieldDelegateProxy()
-
-    func install() {
-        guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.active, Self.isShiftReturn(event),
-                  let editor = event.window?.firstResponder as? NSTextView, !editor.hasMarkedText(),
-                  let field = editor.delegate, field !== self.proxy else { return event }
-            // Only while this key is handled: the field expects to be the
-            // editor's delegate.
-            self.proxy.inner = field
-            editor.delegate = self.proxy
-            DispatchQueue.main.async {
-                if editor.delegate === self.proxy { editor.delegate = field }
-            }
-            return event
-        }
-    }
-
-    func remove() {
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
-    }
-
-    deinit { remove() }
-
-    static func isShiftReturn(_ event: NSEvent) -> Bool {
-        // 36: Return, 76: keypad Enter.
-        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
-        return (event.keyCode == 36 || event.keyCode == 76) && mods == .shift
-    }
-}
-
-/// Stands in for the text field as its field editor's delegate: "insert
-/// newline" from ⇧↩ inserts one, everything else goes to the field.
-private final class FieldDelegateProxy: NSObject, NSTextViewDelegate {
-    weak var inner: NSTextViewDelegate?
-
-    override func responds(to selector: Selector!) -> Bool {
-        super.responds(to: selector) || inner?.responds(to: selector) == true
-    }
-
-    override func forwardingTarget(for selector: Selector!) -> Any? { inner }
-
-    func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-        if selector == #selector(NSResponder.insertNewline(_:)),
-           let event = NSApp.currentEvent, event.type == .keyDown, NewlineKeys.isShiftReturn(event) {
-            // Back to the field first, so it hears about the change.
-            textView.delegate = inner
-            textView.insertNewlineIgnoringFieldEditor(nil)
-            return true
-        }
-        return inner?.textView?(textView, doCommandBy: selector) ?? false
-    }
-}
-#else
 extension View {
     /// iOS: Return already inserts a new line in a multi-line field.
     func shiftReturnNewline(when focused: Bool) -> some View { self }
 }
-#endif
 
 // MARK: - Layout
 
@@ -434,16 +342,6 @@ struct Chevron: View {
 
 extension Color {
     func blend(_ other: Color, _ f: CGFloat) -> Color {
-        #if os(macOS)
-        Color(nsColor: NSColor(name: nil) { appearance in
-            var a = NSColor.clear, b = NSColor.clear
-            appearance.performAsCurrentDrawingAppearance {
-                a = NSColor(self).usingColorSpace(.sRGB) ?? .gray
-                b = NSColor(other).usingColorSpace(.sRGB) ?? .gray
-            }
-            return a.blended(withFraction: f, of: b) ?? a
-        })
-        #else
         Color(uiColor: UIColor { traits in
             var x: (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0), y = x
             UIColor(self).resolvedColor(with: traits).getRed(&x.0, green: &x.1, blue: &x.2, alpha: &x.3)
@@ -451,109 +349,11 @@ extension Color {
             return UIColor(red: x.0 + (y.0 - x.0) * f, green: x.1 + (y.1 - x.1) * f,
                            blue: x.2 + (y.2 - x.2) * f, alpha: x.3 + (y.3 - x.3) * f)
         })
-        #endif
     }
 }
 
 // MARK: - Scrollers
 
-#if os(macOS)
-extension View {
-    /// Put inside a ScrollView's content: makes that scroll view use slim,
-    /// auto-hiding overlay scrollers even when macOS would show the wide
-    /// legacy ones (a mouse is attached or "Show scroll bars: Always").
-    func slimScrollers() -> some View {
-        modifier(SlimScrollersModifier())
-    }
-}
-
-private struct SlimScrollersModifier: ViewModifier {
-    func body(content: Content) -> some View {
-        content.background(SlimScrollers())
-    }
-}
-
-private struct SlimScrollers: NSViewRepresentable {
-    func makeNSView(context: Context) -> ScrollerFixView { ScrollerFixView() }
-    func updateNSView(_ view: ScrollerFixView, context: Context) { view.apply() }
-}
-
-final class ScrollerFixView: NSView {
-    private var observer: NSObjectProtocol?
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        apply()
-        if observer == nil {
-            // AppKit resets the style when the system preference changes.
-            observer = NotificationCenter.default.addObserver(
-                forName: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil, queue: .main
-            ) { [weak self] _ in
-                DispatchQueue.main.async { self?.apply() }
-            }
-        }
-    }
-
-    func apply() {
-        guard let scroll = enclosingScrollView else { return }
-        scroll.autohidesScrollers = true
-        guard scroll.scrollerStyle != .overlay else { return }
-        scroll.scrollerStyle = .overlay
-        // SwiftUI sized the content for the wide scroller and only measures
-        // again when the scroll view's size changes, so nudge it.
-        DispatchQueue.main.async { [weak scroll] in
-            guard let scroll else { return }
-            let size = scroll.frame.size
-            scroll.setFrameSize(NSSize(width: size.width - 1, height: size.height))
-            scroll.setFrameSize(size)
-        }
-    }
-
-    deinit {
-        if let observer { NotificationCenter.default.removeObserver(observer) }
-    }
-}
-
-/// Whether the focused text field has input-method text being composed. A
-/// SwiftUI binding only sees text once it is committed, so a placeholder keyed
-/// on the binding stays visible over composing text without this.
-@MainActor
-final class ComposingWatcher {
-    private var monitor: Any?
-    private var observer: NSObjectProtocol?
-
-    func install(_ update: @escaping (Bool) -> Void) {
-        guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            // After the key is handled, the marked text reflects it.
-            DispatchQueue.main.async { update(Self.composing(in: event.window)) }
-            return event
-        }
-        // Dictation sets marked text without any key press; the field's
-        // storage still changes, so watch that too.
-        observer = NotificationCenter.default.addObserver(
-            forName: NSTextStorage.didProcessEditingNotification, object: nil, queue: .main
-        ) { note in
-            MainActor.assumeIsolated {
-                guard let view = NSApp.keyWindow?.firstResponder as? NSTextView,
-                      note.object as? NSTextStorage === view.textStorage else { return }
-                DispatchQueue.main.async { update(view.hasMarkedText()) }
-            }
-        }
-    }
-
-    static func composing(in window: NSWindow? = nil) -> Bool {
-        ((window ?? NSApp.keyWindow)?.firstResponder as? NSTextView)?.hasMarkedText() ?? false
-    }
-
-    func remove() {
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        if let observer { NotificationCenter.default.removeObserver(observer) }
-        monitor = nil
-        observer = nil
-    }
-}
-#else
 extension View {
     /// iOS scroll indicators are slim and auto-hiding already.
     func slimScrollers() -> some View { self }
@@ -567,109 +367,8 @@ final class ComposingWatcher {
     static func composing() -> Bool { false }
     func remove() {}
 }
-#endif
 
 // MARK: - Screen popover
-
-#if os(macOS)
-/// A popover AppKit shows from a view, on the side we choose. SwiftUI's
-/// `.popover` leaves the side to AppKit, which measures against the whole
-/// screen: from the composer bar, right above a Dock that isn't hidden, it
-/// overlapped the button and ran off the bottom whatever `arrowEdge` said.
-@MainActor
-final class ScreenPopover: NSObject, NSPopoverDelegate {
-    /// Every copy of the view it opens from that is in a window.
-    fileprivate let anchors = NSHashTable<NSView>.weakObjects()
-    private var popover: NSPopover?
-    private var onClose: (() -> Void)?
-
-    /// The copy of the view on screen. A bar laid out by ViewThatFits holds
-    /// two, both in the window, and changing the server rebuilds them in
-    /// either order: the one the click landed in is the one shown.
-    private var view: NSView? {
-        let shown = anchors.allObjects.filter {
-            $0.window != nil && !$0.isHiddenOrHasHiddenAncestor && !$0.visibleRect.isEmpty
-        }
-        if let event = NSApp.currentEvent, event.type == .leftMouseDown || event.type == .leftMouseUp,
-           let hit = shown.first(where: {
-               $0.window == event.window && $0.bounds.contains($0.convert(event.locationInWindow, from: nil))
-           }) {
-            return hit
-        }
-        return shown.first ?? anchors.allObjects.first { $0.window != nil }
-    }
-
-    /// Points between `view` and the top and bottom of the screen's
-    /// visible frame, which leaves out the menu bar and the Dock.
-    private func space(around view: NSView) -> (above: CGFloat, below: CGFloat)? {
-        guard let window = view.window, let screen = window.screen else { return nil }
-        let rect = window.convertToScreen(view.convert(view.bounds, to: nil))
-        let visible = screen.visibleFrame
-        return (visible.maxY - rect.maxY, rect.minY - visible.minY)
-    }
-
-    /// Opens below the view when `tallest` fits there, else on the roomier
-    /// side; `content` gets the height it must stay within on that side.
-    func show<Content: View>(tallest: CGFloat, onClose: @escaping () -> Void,
-                             content: (CGFloat) -> Content) {
-        guard popover == nil else { return }
-        guard let view, let room = space(around: view) else { onClose(); return }
-        let arrow: CGFloat = 24
-        let below = room.below >= tallest + arrow || room.below >= room.above
-        let host = NSHostingController(rootView: content((below ? room.below : room.above) - arrow))
-        host.sizingOptions = .preferredContentSize
-        let p = NSPopover()
-        p.behavior = .transient
-        p.contentViewController = host
-        p.delegate = self
-        popover = p
-        self.onClose = onClose
-        // The edge is in the view's own coordinates; this one isn't flipped.
-        p.show(relativeTo: view.bounds, of: view, preferredEdge: below ? .minY : .maxY)
-        // Key from the start, so its search field takes typing and its
-        // shortcuts and the first click on a row reach it, not the window under it.
-        host.view.window?.makeKey()
-    }
-
-    func close() { popover?.performClose(nil) }
-
-    func popoverDidClose(_ notification: Notification) {
-        popover = nil
-        let done = onClose
-        onClose = nil
-        done?()
-    }
-}
-
-extension View {
-    /// Makes this view the one `popover` opens from.
-    func popoverAnchor(_ popover: ScreenPopover) -> some View {
-        background(PopoverAnchorView(popover: popover))
-    }
-}
-
-private struct PopoverAnchorView: NSViewRepresentable {
-    let popover: ScreenPopover
-    func makeNSView(context: Context) -> AnchorNSView { AnchorNSView(popover: popover) }
-    func updateNSView(_ view: AnchorNSView, context: Context) {}
-}
-
-final class AnchorNSView: NSView {
-    private let popover: ScreenPopover
-
-    init(popover: ScreenPopover) {
-        self.popover = popover
-        super.init(frame: .zero)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if window != nil { popover.anchors.add(self) } else { popover.anchors.remove(self) }
-    }
-}
-#endif
 
 /// The `[status]` a title leads with, as a chip before the rest of it: tinted
 /// while still open, quiet once done, so rows waiting on something stand out.
@@ -692,13 +391,8 @@ struct UnseenDot: View {
 struct MarksSeen: ViewModifier {
     let conn: ServerConnection
     let id: String
-    #if os(macOS)
-    @State private var appActive = NSApplication.shared.isActive
-    private var active: Bool { appActive }
-    #else
     @Environment(\.scenePhase) private var phase
     private var active: Bool { phase == .active }
-    #endif
 
     private struct Key: Equatable {
         var id: String
@@ -717,10 +411,6 @@ struct MarksSeen: ViewModifier {
                 guard !Task.isCancelled else { return }
                 await conn.markSeen(id)
             }
-            #if os(macOS)
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in appActive = true }
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in appActive = false }
-            #endif
     }
 }
 

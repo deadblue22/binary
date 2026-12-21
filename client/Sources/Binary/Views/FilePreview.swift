@@ -1,18 +1,5 @@
 import SwiftUI
 import WebKit
-#if os(macOS)
-import AppKit
-#endif
-
-/// A file a message links to, opened in Binary instead of handed to the system
-/// (relative paths mean nothing to Finder, and the file may be on another machine).
-struct FilePreviewRequest: Identifiable, Equatable {
-    let server: UUID
-    let session: String
-    /// As written in the message: absolute, ~/…, or relative to the session's folder.
-    let path: String
-    var id: String { "\(server.uuidString)|\(session)|\(path)" }
-}
 
 /// What a link in a message opens, given the session it is in.
 struct FileLinkHandler {
@@ -89,13 +76,11 @@ final class FileSchemeHandler: NSObject, WKURLSchemeHandler {
             do {
                 var (data, mime, charset) = try await conn.file(session: session, path: path)
                 guard !stopped.contains(id) else { return }
-                #if os(iOS)
                 // WebKit shows a text file at desktop width, shrunk to fit the
                 // phone: give it a page sized for the screen instead.
                 if mime.hasPrefix("text/") && mime != "text/html" && url == task.request.mainDocumentURL {
                     (data, mime, charset) = (Self.textPage(data), "text/html", "utf-8")
                 }
-                #endif
                 task.didReceive(URLResponse(url: url, mimeType: mime, expectedContentLength: data.count, textEncodingName: charset))
                 task.didReceive(data)
                 task.didFinish()
@@ -106,7 +91,6 @@ final class FileSchemeHandler: NSObject, WKURLSchemeHandler {
         }
     }
 
-    #if os(iOS)
     /// Plain text as a phone-sized page that wraps long lines.
     private static func textPage(_ data: Data) -> Data {
         let text = String(decoding: data, as: UTF8.self)
@@ -123,18 +107,13 @@ final class FileSchemeHandler: NSObject, WKURLSchemeHandler {
             <pre>
             """ + text + "</pre>").utf8)
     }
-    #endif
 
     func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {
         stopped.insert(ObjectIdentifier(task))
     }
 }
 
-#if os(macOS)
-typealias WebViewRepresentable = NSViewRepresentable
-#else
 typealias WebViewRepresentable = UIViewRepresentable
-#endif
 
 struct FileWebView: WebViewRepresentable {
     let conn: ServerConnection
@@ -159,7 +138,6 @@ struct FileWebView: WebViewRepresentable {
     private func makeWebView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.setURLSchemeHandler(FileSchemeHandler(conn: conn, session: session), forURLScheme: FileSchemeHandler.scheme)
-        #if os(iOS)
         // Pages without a viewport (plain text, most generated HTML) would be
         // laid out 980 px wide and shrunk to fit the phone.
         config.userContentController.addUserScript(WKUserScript(source: """
@@ -170,26 +148,16 @@ struct FileWebView: WebViewRepresentable {
               document.head.appendChild(m);
             }
             """, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
-        #endif
         let web = WKWebView(frame: .zero, configuration: config)
-        #if os(macOS)
-        web.setValue(false, forKey: "drawsBackground")
-        #else
         web.isOpaque = false
         web.backgroundColor = .clear
-        #endif
         web.navigationDelegate = context.coordinator
         if let url = FileSchemeHandler.url(for: path) { web.load(URLRequest(url: url)) }
         return web
     }
 
-    #if os(macOS)
-    func makeNSView(context: Context) -> WKWebView { makeWebView(context: context) }
-    func updateNSView(_ web: WKWebView, context: Context) {}
-    #else
     func makeUIView(context: Context) -> WKWebView { makeWebView(context: context) }
     func updateUIView(_ web: WKWebView, context: Context) {}
-    #endif
 }
 
 /// The preview window's content: the file rendered by WebKit (images, HTML,
@@ -203,51 +171,6 @@ struct FilePreviewView: View {
 
     private var conn: ServerConnection? { store.connection(request.server) }
 
-    #if os(macOS)
-    /// On this Mac, the absolute path, for Open With….
-    private var localPath: String? {
-        guard let conn, conn.isLocal else { return nil }
-        let p = (request.path as NSString).expandingTildeInPath
-        if p.hasPrefix("/") { return p }
-        guard let cwd = conn.sessions[request.session]?.cwd else { return nil }
-        return (cwd as NSString).appendingPathComponent(p)
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Image(systemName: "doc.richtext")
-                    .foregroundStyle(theme.c.textMuted)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text((request.path as NSString).lastPathComponent)
-                        .font(theme.font(.callout).weight(.semibold))
-                        .foregroundStyle(theme.c.text)
-                    Text(request.path)
-                        .font(theme.font(.small))
-                        .foregroundStyle(theme.c.textFaint)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                Spacer()
-                if let local = localPath {
-                    Button(tr("Open in Default App")) { NSWorkspace.shared.open(URL(fileURLWithPath: local)) }
-                        .buttonStyle(.themed(.secondary, compact: true))
-                    Button(tr("Show in Finder")) { NSWorkspace.shared.selectFile(local, inFileViewerRootedAtPath: "") }
-                        .buttonStyle(.themed(.secondary, compact: true))
-                }
-                Button(tr("Close")) { dismiss() }
-                    .buttonStyle(.themed(.primary, compact: true))
-                    .keyboardShortcut(.cancelAction)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            Rectangle().fill(theme.c.border).frame(height: 1)
-            content
-        }
-        .frame(minWidth: 720, idealWidth: 1000, minHeight: 520, idealHeight: 760)
-        .background(theme.c.background)
-    }
-    #else
     var body: some View {
         NavigationStack {
             content
@@ -261,7 +184,6 @@ struct FilePreviewView: View {
                 }
         }
     }
-    #endif
 
     @ViewBuilder
     private var content: some View {

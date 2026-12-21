@@ -1,5 +1,5 @@
 import XCTest
-@testable import Binary
+@testable import BinaryShared
 
 final class AgentTests: XCTestCase {
     func testProjectSettingsStayWithTheirAgentAcrossSaveAndRestore() throws {

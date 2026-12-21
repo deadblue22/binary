@@ -5,7 +5,7 @@ struct ComposerView: View {
     @Binding var images: [PendingImage]
     @Environment(\.theme) private var theme
     @Environment(Navigation.self) private var nav
-    /// The draft; on a Mac its text stays in the text view.
+    /// The draft.
     @State private var buffer = ComposerBuffer()
     @State private var sending = false
     @State private var paste = PasteCatcher()
@@ -21,11 +21,7 @@ struct ComposerView: View {
     @State private var justQueued: [QueuedMessage] = []
     /// The /mcp list is open above the box.
     @State private var mcpOpen = false
-    #if os(macOS)
-    @State private var focused = false
-    #else
     @FocusState private var focused: Bool
-    #endif
 
     private var summary: SessionSummary? { controller.summary }
     private var busy: Bool { summary?.status.isBusy == true }
@@ -85,9 +81,6 @@ struct ComposerView: View {
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
                     }
-                    #if os(macOS)
-                    MessageInput(buffer: buffer, focused: $focused, onSubmit: submit, label: placeholder)
-                    #else
                     TextField("", text: buffer.binding, axis: .vertical)
                         .textFieldStyle(.plain)
                         .font(theme.font(.body))
@@ -98,7 +91,6 @@ struct ComposerView: View {
                         .onSubmit(submit)
                         .shiftReturnNewline(when: focused)
                         .accessibilityLabel(placeholder)
-                    #endif
                 }
                 .padding(.vertical, 5)
                 if busy {
@@ -175,15 +167,6 @@ struct ComposerView: View {
             guard let m = controller.stepModel(step.delta) else { return }
             hud.show(model: m)
         }
-        #if os(macOS)
-        .task {
-            // Focus after a beat: moving focus walks the whole accessibility
-            // tree, so skip it for sessions that are only passed through.
-            // (On a phone the keyboard would cover the conversation.)
-            try? await Task.sleep(nanoseconds: 250_000_000)
-            if !Task.isCancelled { focused = true }
-        }
-        #endif
         .onAppear {
             paste.onImages = { add($0) }
             paste.active = true
@@ -372,13 +355,9 @@ struct SessionControls: View {
         ViewThatFits(in: .horizontal) {
             bar(.full)
             bar(.compact)
-            #if os(macOS)
-            bar(.icons)
-            #else
             // A phone keeps the names and scrolls instead.
             ScrollView(.horizontal) { bar(.compact) }
                 .scrollIndicators(.never)
-            #endif
         }
         .alert(tr("Custom Model"), isPresented: $customModel) {
             TextField(summary?.agent == nil ? tr("Model ID or alias, e.g. claude-opus-5-5") : tr("Model ID"), text: $customModelText)
@@ -405,11 +384,7 @@ struct SessionControls: View {
                     : bg > 0 ? tr("\(bg) background task\(bg == 1 ? "" : "s")") : tr("Process idle")
                 Button {
                     // The info panel's Process card says what's running.
-                    #if os(macOS)
-                    withAnimation(.easeOut(duration: 0.2)) { appearance.showInspector = true }
-                    #else
                     nav.showingInfo = true
-                    #endif
                 } label: {
                     HStack(spacing: 4) {
                         StatusDot(state: s.shownState, live: s.live, background: s.hasBackgroundWork)

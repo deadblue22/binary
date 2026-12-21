@@ -40,10 +40,6 @@ final class ServerStore {
 
     init() {
         load()
-        if servers.isEmpty, let local = Self.localServerConfig() {
-            servers = [local]
-            save()
-        }
         for s in servers { connect(s) }
     }
 
@@ -107,26 +103,5 @@ final class ServerStore {
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? enc.encode(servers) else { return }
         ClientFiles.write(data, to: fileURL, private: true)
-    }
-
-    /// Reads a binaryd config on this Mac (~/.binary/server.json) so a local
-    /// server works with no setup. A phone runs no binaryd.
-    static func localServerConfig() -> ServerConfig? {
-        #if os(macOS)
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let dir = ProcessInfo.processInfo.environment["BINARY_HOME"].map { URL(fileURLWithPath: $0) }
-            ?? home.appendingPathComponent(".binary")
-        struct Local: Decodable { var listen: String?; var token: String; var tlsCert: String? }
-        guard let data = try? Data(contentsOf: dir.appendingPathComponent("server.json")),
-              let cfg = try? JSONDecoder().decode(Local.self, from: data) else { return nil }
-        var listen = cfg.listen ?? "127.0.0.1:7350"
-        if listen.hasPrefix("0.0.0.0:") || listen.hasPrefix(":") {
-            listen = "127.0.0.1:" + (listen.split(separator: ":").last.map(String.init) ?? "7350")
-        }
-        let scheme = (cfg.tlsCert ?? "").isEmpty ? "http" : "https"
-        return ServerConfig(name: tr("This Mac"), url: "\(scheme)://\(listen)", token: cfg.token)
-        #else
-        return nil
-        #endif
     }
 }

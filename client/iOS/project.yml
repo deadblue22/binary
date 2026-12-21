@@ -1,10 +1,11 @@
 # XcodeGen spec for the iOS client. scripts/build-ios.sh generates
 # Binary.xcodeproj from it (the project itself isn't checked in).
 #
-# The app compiles the macOS client's models, networking, stores and
-# conversation views straight from ../Sources/Binary (they build for both
-# platforms); Sources/ here holds what is iOS-only: navigation, the session
-# list, settings and the project / folder pickers.
+# The app compiles the models, networking, stores and conversation views in
+# ../Sources/Binary (the part of it that also builds on a Mac is the
+# BinaryShared package in ../Package.swift, for `swift test`); Sources/ here
+# holds the screens: navigation, the session list, settings and the
+# project / folder pickers.
 name: Binary
 options:
   deploymentTarget:
@@ -24,70 +25,19 @@ targets:
       - path: ../Resources/BinaryAgents.xcassets
         group: Resources
         buildPhase: resources
-      - path: ../Sources/Binary/Views/Agents.swift
-        group: Shared/Views
       - path: ../Resources/zh-Hans.json
         group: Resources
         buildPhase: resources
+      - path: ../Sources/Binary/App
+        group: Shared
       - path: ../Sources/Binary/Models
         group: Shared
       - path: ../Sources/Binary/Network
         group: Shared
       - path: ../Sources/Binary/Stores
         group: Shared
-      - path: ../Sources/Binary/App/DebugHooks.swift
+      - path: ../Sources/Binary/Views
         group: Shared
-      # Views that build for both platforms (the rest are macOS-only).
-      - path: ../Sources/Binary/Views/Components.swift
-        group: Shared/Views
-      - path: ../Sources/Binary/Views/ComposerBuffer.swift
-        group: Shared/Views
-      - path: ../Sources/Binary/Views/ComposerView.swift
-        group: Shared/Views
-      - path: ../Sources/Binary/Views/EffortControl.swift
-        group: Shared/Views
-      - path: ../Sources/Binary/Views/FilePreview.swift
-        group: Shared/Views
-      - path: ../Sources/Binary/Views/FlowText.swift
-        group: Shared/Views
-      - path: ../Sources/Binary/Views/Format.swift
-        group: Shared/Views
-      - path: ../Sources/Binary/Views/ImageAttachments.swift
-        group: Shared/Views
-      - path: ../Sources/Binary/Views/KeyboardDismiss.swift
-        group: Shared/Views
-      - path: ../Sources/Binary/Views/MarkdownView.swift
-        group: Shared/Views
-      - path: ../Sources/Binary/Views/ModelLadder.swift
-        group: Shared/Views
-      - path: ../Sources/Binary/Views/McpServers.swift
-        group: Shared/Views
-      - path: ../Sources/Binary/Views/NewSessionView.swift
-        group: Shared/Views
-      - path: ../Sources/Binary/Views/PermissionCard.swift
-        group: Shared/Views
-      - path: ../Sources/Binary/Views/Platform.swift
-        group: Shared/Views
-      - path: ../Sources/Binary/Views/SessionDetailView.swift
-        group: Shared/Views
-      - path: ../Sources/Binary/Views/SearchHighlight.swift
-        group: Shared/Views
-      - path: ../Sources/Binary/Views/GitHubReferenceRow.swift
-        group: Shared/Views
-      - path: ../Sources/Binary/Views/SessionInspector.swift
-        group: Shared/Views
-      - path: ../Sources/Binary/Views/SlashCommands.swift
-        group: Shared/Views
-      - path: ../Sources/Binary/Views/TaskOutputView.swift
-        group: Shared/Views
-      - path: ../Sources/Binary/Views/Theme.swift
-        group: Shared/Views
-      - path: ../Sources/Binary/Views/ToolCallView.swift
-        group: Shared/Views
-      - path: ../Sources/Binary/Views/TranscriptView.swift
-        group: Shared/Views
-      - path: ../Sources/Binary/Views/UsageViews.swift
-        group: Shared/Views
     settings:
       base:
         PRODUCT_NAME: Binary

@@ -1,6 +1,5 @@
 import XCTest
-import AppKit
-@testable import Binary
+@testable import BinaryShared
 
 @MainActor
 final class ComposerBufferTests: XCTestCase {
@@ -24,23 +23,6 @@ final class ComposerBufferTests: XCTestCase {
             XCTAssertEqual(b.slashQuery, SlashSuggestions.query(c.0), c.0.debugDescription)
             XCTAssertEqual(b.text, c.0)
         }
-    }
-
-    func testTextSurvivesTheEditorComingAndGoing() {
-        let b = ComposerBuffer()
-        b.replace(with: "draft")
-        let editor = MessageTextView(usingTextLayoutManager: false)
-        b.attach(editor)
-        XCTAssertEqual(editor.string, "draft")
-        editor.insertText("!", replacementRange: NSRange(location: 5, length: 0))
-        b.changed()
-        XCTAssertEqual(b.text, "draft!")
-        b.replace(with: "/help")
-        XCTAssertEqual(editor.string, "/help")
-        XCTAssertEqual(b.slashQuery, "help")
-        b.detach(editor)
-        XCTAssertEqual(b.text, "/help")
-        XCTAssertEqual(b.slashQuery, "help")
     }
 
     func testDraftIsSavedAfterAPauseAndOnFlush() async throws {

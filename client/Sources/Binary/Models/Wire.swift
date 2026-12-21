@@ -655,3 +655,9 @@ struct ContentHit: Codable, Hashable, Sendable {
     var hits: Int
     var snippets: [Snippet]
 }
+
+/// A background task's output so far (GET /sessions/:id/tasks/:task/output).
+struct TaskOutput: Decodable {
+    var text: String
+    var truncated: Bool
+}

@@ -1,6 +1,5 @@
 import XCTest
-import AppKit
-@testable import Binary
+@testable import BinaryShared
 
 final class ComposerDraftsTests: XCTestCase {
     @MainActor
@@ -12,7 +11,7 @@ final class ComposerDraftsTests: XCTestCase {
         let ref = SessionRef(server: UUID(), session: "existing")
         drafts.setText("Existing draft", for: ref)
         drafts.newSessionText = "\n  未发送内容\n"
-        let image = PendingImage(data: Data(), mediaType: "image/png", thumbnail: NSImage())
+        let image = PendingImage(data: Data(), mediaType: "image/png", thumbnail: PlatformImage())
         drafts.newSessionImages = [image]
         XCTAssertEqual(drafts.newSessionImages, [image])
         drafts.save()
