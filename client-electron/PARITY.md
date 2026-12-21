@@ -896,7 +896,7 @@ Conventions:
   - `done` Save is disabled without a host or a token.
   - `done` Cache row: "Local cache · size" and Clear Cache with a destructive confirmation.
   - `done` The empty state offers "Import This Mac's binaryd Config".
-- `done` `appearance.json` holds `{fontSize, inspector, language, mode, style, wheelGlide}` (`wheelGlide` missing reads as on).
+- `done` `appearance.json` holds `{fontSize, inspector, language, mode, performanceHUD, style, wheelGlide}` (`wheelGlide` missing reads as on, `performanceHUD` as off).
 
 **Theme** (`Views/Theme.swift`)
 - `done` Shape tokens, Binary / Primary:
@@ -976,6 +976,7 @@ Conventions:
   - `done` Smaller Text ⌘-
   - `done` Default Text Size ⌘0
   - `done` The size items are disabled at the ends of the range.
+  - `done` Show Performance ⌥⌘P (after a separator; checked while on): the performance overlay, `performanceHUD` in `appearance.json` (off when missing). **Port:** `renderer/app/performance-hud.ts` with the main process's readings (`src/main/performance-hud.ts`): FPS / refresh rate, longest frame · dropped, Main (the renderer main thread's CPU share, read with `ps -M`), Memory (every process's physical footprint, one process re-read per update); a 1 px compositor animation keeps frame callbacks running while it shows.
 - `done` Session:
   - `done` Find in Conversation… ⌘F (disabled with no selection or on the new-session screen)
   - `done` Search Sessions ⌘K
@@ -1131,7 +1132,7 @@ Conventions:
 | File | Shape | Notes |
 |---|---|---|
 | `diff` `servers.json` (0600) | `[{id, name, url, token}]` | – **Port:** 0600, adds `local` key |
-| `done` `appearance.json` | `{fontSize, inspector, language, mode, style, wheelGlide}` | – |
+| `done` `appearance.json` | `{fontSize, inspector, language, mode, performanceHUD, style, wheelGlide}` | – |
 | `done` `shortcuts.json` | `{action: [chord text]}` | overrides only |
 | `done` `sidebar.json` | see WP-D persistence | – |
 | `done` `drafts.json` (0600) | `{"<server>/<session>" \| "new-session": text}` | – |

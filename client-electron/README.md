@@ -159,6 +159,30 @@ main process (src/main)          network utility process (src/net)        render
   server's pending count; a full list recounts that server only. Badge:
   the Dock label on macOS, `app.setBadgeCount` on Linux, a taskbar overlay
   dot ("N pending") on Windows.
+- **Performance overlay** (View → Show Performance, ⌥⌘P, `performanceHUD`
+  in `appearance.json`; `renderer/app/performance-hud.ts`,
+  `src/main/performance-hud.ts`, arithmetic in `shared/performance.ts`): four
+  lines 10 px inside the transcript's top right corner (below the find bar
+  while it shows; the same corner of the detail with no session), ignoring
+  the pointer, over the new-session, welcome, empty and loading views too;
+  values are `–` for the first second. FPS: `requestAnimationFrame`
+  callbacks in the last second (measured back from the newest frame, so a
+  frame about a second old counts in the second before) / the refresh rate
+  of the window's display; Frame: the longest interval and the
+  dropped frames (bench/SPEC.md) of that second, warning / danger colors;
+  Main: the renderer main thread's CPU time over the last second (`ps -M` on
+  macOS, `/proc` on Linux, none on Windows; the benchmark's `mainBusyMs`
+  quantity; no debugger: the production app has none, and the end-to-end
+  drivers and the benchmark own the page's one CDP client); Memory: the
+  physical footprint of every process `app.getAppMetrics()` lists, each read
+  with `footprint` (one process per update, so a process is re-read every few
+  seconds: `footprint` costs some 60 ms of CPU per process). While it shows, a
+  1 px compositor animation keeps frame callbacks coming on every refresh, as
+  the benchmark's keepalive does; per frame the page stores one timestamp,
+  twice a second it updates four text nodes in a box measured once (the value
+  column as wide as `00.0 ms · 00 dropped`) and then fixed in size and fully
+  contained (not anchor-positioned: an anchored box lays out its containing block
+  again). Off, nothing of it runs. Labels are not translated.
 - **Menus and shortcuts** (`menu-template.ts`, `menu.ts`, `shortcuts.ts`,
   `renderer/app/shortcuts.ts`): the main process owns `shortcuts.json`
   (changes only, the Swift format) and builds the application menu,
@@ -266,7 +290,8 @@ npm run e2e                            # sandbox binaryd + the app (test/e2e/dri
                                        # new sessions, projects, the directory browser and Agent settings (newsession.cjs, with 1,000 projects and 3,000 folders timed),
                                        # the inspector, subagents, task output and plan usage (inspector.cjs),
                                        # every tool card, Markdown Copy, file links and the isolated file preview (tools.cjs),
-                                       # the mouse wheel glide measured on and off beside Chromium's wheel and a trackpad gesture (glide.cjs; E2E_GLIDE_OUT=<file> keeps the numbers)
+                                       # the mouse wheel glide measured on and off beside Chromium's wheel and a trackpad gesture (glide.cjs; E2E_GLIDE_OUT=<file> keeps the numbers),
+                                       # the performance overlay: ⌥⌘P, its lines and place, the pointer through it, its cost, off from the menu (perf.cjs; E2E_PERF_OUT=<file>)
 E2E_PORT=7402 E2E_ONLY=shell node test/e2e/run.mjs                                 # the shell run alone, on another port
 PACKAGE_TEST=1 OUT=$PWD/out npm run package && E2E_APP="$PWD/out/Binary Electron Test.app" E2E_PORT=7430 node test/e2e/run.mjs   # every run against the packaged test bundle
                                        # (import.cjs: Import Servers from Binary… with a made-up native folder and a second sandbox)
@@ -275,6 +300,7 @@ BINARY_HOME=$(mktemp -d) BINARY_ELECTRON_DIR=$(mktemp -d) BINARY_ELECTRON_BACKGR
 node ../bench/run.mjs --stack electron-app                                         # transcript benchmark
 BENCH_INSPECTOR=1 node ../bench/run.mjs --stack electron-app --out /tmp/b.json    # the same, with the real inspector column beside it (summary updated every second)
 BENCH_WHEEL_GLIDE=0 node ../bench/run.mjs --stack electron-app                     # the same without the wheel glide's listener and layer (on by default, as in the app)
+BENCH_PERFORMANCE_HUD=1 node ../bench/run.mjs --stack electron-app                 # the same with the performance overlay shown; each segment's extra.performanceHud has what it showed
 ```
 
 ## What exists
@@ -359,7 +385,7 @@ BENCH_WHEEL_GLIDE=0 node ../bench/run.mjs --stack electron-app                  
   shortcuts recorded on the Latin layout, taken from their owner on Replace,
   the ⌘+arrow switch, Restore Defaults.
 - Menus (File, Edit, View, Session, Window, Help) with the configurable
-  keys; Toggle Sidebar, Previous / Next session, New Session (the draft in
+  keys; View → Show Performance (the performance overlay); Toggle Sidebar, Previous / Next session, New Session (the draft in
   `state/navigation.ts`) and Session Info (the inspector setting) registered
   by the window; notifications (Needs approval, Finished, Error) and the
   pending badge.
@@ -446,11 +472,11 @@ private buttons, fields or icons; extend them here when something is missing.
 
 ### State and helpers
 
-- `appearance`, `setAppearance({style|mode|fontSize|language|inspector|wheelGlide})`, `lang` signal, `biggerText() / smallerText() / defaultTextSize()` — `state/appearance.ts`.
+- `appearance`, `setAppearance({style|mode|fontSize|language|inspector|wheelGlide|performanceHUD})`, `lang` signal, `biggerText() / smallerText() / defaultTextSize()`, `togglePerformanceHud()` — `state/appearance.ts`.
 - Navigation — `state/navigation.ts`: `selection`, `select(ref)`, `draft` and `newSession({parent?, group?, template?, folder?})` (the new-session screen shows `draft`; selecting a session clears it).
 - Shortcuts — `state/shortcuts.ts`: `shortcuts` signal (a `ShortcutSet`, `shared/shortcuts.ts`: `keys(id)`, `owner(chord)`), `chordLabel(chord, platform)`. A view never listens for its own configurable key: it registers the action and the shell's dispatch runs it (and leaves the key to text fields while the action is disabled). The Swift `interrupt` "only while busy" is the action's `enabled`.
 - Lifecycle — `app/lifecycle.ts`: `onFlush(fn)` for state a page must write before its window closes or the app quits (drafts); main process modules use `onQuit(fn)` (`src/main/lifecycle.ts`).
-- Actions — `state/actions.ts`: `registerAction(id, { run, enabled? })` returns an unregister function; `runAction(id)` (false when unregistered or disabled); `actionEnabled(id)` signal; ids are the shortcuts table's (`ACTION_IDS`). Registered here: `biggerText`, `smallerText`, `defaultTextSize`. `shortcutLabel(...ids)` ("⌘+ / ⌘- / ⌘0") and `withShortcut(text, id)` ("New Session (⌘N)"); the shortcuts package installs the real keys with `setShortcutLabeler(fn)`.
+- Actions — `state/actions.ts`: `registerAction(id, { run, enabled? })` returns an unregister function; `runAction(id)` (false when unregistered or disabled); `actionEnabled(id)` signal; ids are the shortcuts table's (`ACTION_IDS`). Registered here: `biggerText`, `smallerText`, `defaultTextSize`, `performanceHUD`. `shortcutLabel(...ids)` ("⌘+ / ⌘- / ⌘0") and `withShortcut(text, id)` ("New Session (⌘N)"); the shortcuts package installs the real keys with `setShortcutLabeler(fn)`.
 - `tr(english, ...values)`, `language()`, `onLanguage(fn)`, `locale()`, `acceptLanguage(lang)` — `shared/i18n.ts`. Workers get the table as a message (see `transcript/worker.ts` `lang`).
 - Hidden servers ("Show in Sidebar") — `state/server-visibility.ts`: `hiddenServers` signal, `canHideServer`, `setServerHidden(id, hide, allIds)`; stored as `hiddenServers` in `sidebar.json` via `bridge().patchFile` (whoever rewrites `sidebar.json` must keep that key or patch only its own keys).
 - `bridge()` (`ui/bridge.ts`): the preload API (`shared/bridge.ts`): servers, client files (`readFile`, `writeFile`, `patchFile`, `onFileChanged`), appearance, `showMenu`, `messageBox`, `openSettings(tab?, addServer?)`, shortcuts (`getShortcuts` / `setShortcuts` / `onShortcuts`), the menu link (`reportActions`, `onMenuAction`, `forwardAction`) and the shell (`reportSelection`, `initialSelection`, `onSelect`, `onFlush`).
