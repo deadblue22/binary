@@ -378,3 +378,6 @@ html:not(.inactive) .md .md-copy:hover { background: var(--hover); color: var(--
   visibility: hidden; contain: layout style; transform: translateY(-200000px);
 }
 .transcript .measurer > .row { position: relative; }
+
+/* The wheel glide (glide.ts) animates the column's transform: a layer of its own while the setting is on. */
+.transcript .column.glides { will-change: transform; }

@@ -120,6 +120,17 @@ export interface TranscriptHooks {
 
 const isQuietKind = (k: number) => k === KIND.tool || k === KIND.thinking;
 
+/**
+ * A wheel glide in progress (glide.ts). The scroll offset is already its
+ * target; the column is drawn `offset()` lower (or higher) and eases to it.
+ */
+export interface GlideLink {
+  /** How far the column is drawn from the scroll offset now (positive: the view shows content above `top`). */
+  offset(): number;
+  /** Ends the glide at once (another scroll took over, or the view jumps); returns the offset it had. */
+  drop(): number;
+}
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class Transcript {
@@ -157,6 +168,15 @@ export class Transcript {
   gap = 16;
   /** Streaming Markdown parse time of the current stream (benchmark). */
   streamParseMs = 0;
+  /** The wheel glide running, if any (glide.ts). */
+  glide: GlideLink | null = null;
+  /**
+   * While a glide runs: the view shows `top - lag` at its start, so the rows
+   * from there to `top` stay mounted; 0 otherwise (no glide, today's ranges).
+   */
+  lag = 0;
+  /** The glide's direction (1 down, -1 up, 0 none): measuring ahead looks that way first. */
+  heading: -1 | 0 | 1 = 0;
 
   // Items: rows by position in [lo, hi), slots in a tree with room at both ends.
   private tree = new SlotTree();
@@ -196,6 +216,8 @@ export class Transcript {
   private flashTimer: ReturnType<typeof setTimeout> | null = null;
   private reveal: { row: Row } | null = null;
   private itemsChanged = false;
+  /** A wheel glide's target, taken by the next frame as a user scroll. */
+  private glideTarget: number | null = null;
 
   constructor(scroller: HTMLElement, opts: TranscriptOptions = {}) {
     this.scroller = scroller;
@@ -411,6 +433,7 @@ export class Transcript {
 
   /** Jumps to the end and follows new content again ("Latest"). */
   toBottom(): void {
+    this.glide?.drop();
     this.follow = true;
     this.pinNow = true;
     this.reveal = null;
@@ -793,6 +816,7 @@ export class Transcript {
 
   /** Centers a row in the next frame, measured (TableTranscript.reveal); stops following the end. */
   center(r: Row): void {
+    this.glide?.drop();
     this.follow = false;
     this.pinNow = false;
     this.reveal = { row: r };
@@ -903,6 +927,7 @@ export class Transcript {
       for (const op of ops) {
         switch (op.op) {
           case 'reset': {
+            this.glide?.drop();
             for (const r of [...this.mounted]) if (r.zone === 1) this.unmount(r);
             const rows = this.rowsOf(op.rows, buf, op.pos);
             this.ids.clear();
@@ -1094,6 +1119,7 @@ export class Transcript {
     const t0 = performance.now();
     // Not laid out (hidden): nothing can be measured; wait for a size.
     if (!this.scroller.clientHeight) {
+      this.glideTarget = null;
       this.resized = true;
       st.ms = 0;
       return st;
@@ -1106,10 +1132,14 @@ export class Transcript {
 
     let top = desired ?? this.top;
     let userTop: number | null = null;
+    const glideTo = this.glideTarget;
+    this.glideTarget = null;
     if (desired == null && this.written >= 0) {
-      // A scroll that did not come from us (wheel, scroll bar, keys).
-      const actual = this.scroller.scrollTop;
+      // A scroll that did not come from us (wheel, scroll bar, keys), or a wheel glide's step.
+      let actual = glideTo ?? this.scroller.scrollTop;
       if (Math.abs(actual - this.written) > 0.5) {
+        // Another scroll during a glide ends the glide where it shows, plus that scroll's own move.
+        if (glideTo === null && this.glide) actual -= this.glide.drop();
         top = actual;
         userTop = actual;
         // Against the scroller's own end: a taller view (an approval card gone) clamps
@@ -1181,8 +1211,9 @@ export class Transcript {
       const n = this.total;
       if (!n) break;
       const over = this.vh * this.opts.overscan;
-      const first = Math.max(0, this.rowAt(top - over));
-      const last = Math.min(n - 1, this.rowAt(top + this.vh + over));
+      // A glide also needs the rows from where it shows to where it goes.
+      const first = Math.max(0, this.rowAt(top - Math.max(0, this.lag) - over));
+      const last = Math.min(n - 1, this.rowAt(top + this.vh + Math.max(0, -this.lag) + over));
       const toMeasure: Row[] = [];
       for (let i = first; i <= last; i++) {
         const r = this.row(i)!;
@@ -1223,8 +1254,8 @@ export class Transcript {
 
     // Unmount rows far away (keeping a row holding the selection).
     const keep = this.vh * this.opts.keep;
-    const kFirst = this.rowAt(top - keep);
-    const kLast = this.rowAt(top + this.vh + keep);
+    const kFirst = this.rowAt(top - Math.max(0, this.lag) - keep);
+    const kLast = this.rowAt(top + this.vh + Math.max(0, -this.lag) + keep);
     for (const r of this.mounted) {
       if (!this.present(r) || r.hidden) {
         this.unmount(r);
@@ -1271,6 +1302,41 @@ export class Transcript {
     return st;
   }
 
+  /**
+   * A wheel glide's step (glide.ts): scrolls to `to` now, as a user scroll
+   * does (following the end, anchoring, older pages), with the rows from the
+   * shown position `from` to `to` mounted and measured. Returns where the
+   * content shown at `from` is now relative to the new offset (`top` minus
+   * its position): the distance the glide has left to draw.
+   */
+  wheelTo(to: number, from: number): number {
+    const i = this.rowAt(from);
+    const r = i >= 0 ? this.row(i) : null;
+    const off = r ? from - this.topOf(r) : 0;
+    this.lag = to - from;
+    this.glideTarget = to;
+    this.frame(null);
+    const shown = r && this.present(r) && !r.hidden ? this.topOf(r) + off : from;
+    this.lag = this.top - shown;
+    return this.lag;
+  }
+
+  /** A glide's animation started (glide.ts): `lag` left to draw, heading down (1) or up (-1). */
+  glideStarted(g: GlideLink, lag: number, heading: -1 | 1): void {
+    this.glide = g;
+    this.lag = lag;
+    this.heading = heading;
+  }
+
+  /** The glide ended or was dropped: the usual mounted range again. */
+  glideEnded(): void {
+    const was = this.glide !== null || this.lag !== 0;
+    this.glide = null;
+    this.lag = 0;
+    this.heading = 0;
+    if (was) this.request();
+  }
+
   private holdsSelection(r: Row): boolean {
     const sel = document.getSelection();
     if (!sel || sel.isCollapsed || !sel.anchorNode || !r.el) return false;
@@ -1296,8 +1362,11 @@ export class Transcript {
     const picks: Row[] = [];
     let up = centerPos;
     let down = centerPos + 1;
+    // Nearest first, both ways; during a glide two rows ahead for each behind.
+    const order = this.heading > 0 ? 'ddu' : this.heading < 0 ? 'uud' : 'ud';
     while ((up >= upEnd || down <= downEnd) && picks.length < 64) {
-      for (const p of [up--, down++]) {
+      for (const way of order) {
+        const p = way === 'u' ? up-- : down++;
         if (p < upEnd || p > downEnd || p < this.lo || p >= this.hi) continue;
         const r = this.itemAt(p)!;
         if (!r.hidden && !this.isMeasured(r) && !r.el && !this.idleHeights.has(r)) picks.push(r);
@@ -1333,6 +1402,8 @@ export class Transcript {
 
   /** Removes all rows (another session is shown). */
   clear(): void {
+    this.glide?.drop();
+    this.glideTarget = null;
     for (const r of [...this.mounted]) {
       r.stream = undefined;
       this.unmount(r);

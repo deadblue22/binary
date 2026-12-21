@@ -1,7 +1,8 @@
 // The transcript as the session view shows it: the find bar above, the
 // scrolling transcript, and the "Latest" button (bottom right, while the end
 // is out of view). Owns the frame loop, idle measuring, window focus (hover
-// shows only in the active window) and the find actions (state/actions.ts:
+// shows only in the active window), the mouse wheel glide while the
+// Appearance setting is on (glide.ts), and the find actions (state/actions.ts:
 // the menu and the configurable shortcuts run them).
 
 import { tr } from '../../shared/i18n.ts';
@@ -11,7 +12,8 @@ import { closeImageViewer } from './image-viewer.tsx';
 import { sym } from './rows.ts';
 import type { TranscriptSource } from './source.ts';
 import { Transcript } from './transcript.ts';
-import { theme } from '../state/appearance.ts';
+import { WheelGlide } from './glide.ts';
+import { appearance, theme } from '../state/appearance.ts';
 import { signal } from '@preact/signals';
 import { registerAction } from '../state/actions.ts';
 import { draft } from '../state/navigation.ts';
@@ -58,6 +60,19 @@ export class TranscriptPane {
       registerAction('previousMatch', { run: () => this.find.step(-1), enabled: () => this.find.openSignal.value }),
     );
     t.autoFrames();
+    // The wheel glide follows the setting at once; off, nothing of it is installed.
+    let glide: WheelGlide | null = null;
+    const stopGlide = appearance.subscribe((a) => {
+      if (a.wheelGlide && !glide) glide = new WheelGlide(t);
+      else if (!a.wheelGlide && glide) {
+        glide.destroy();
+        glide = null;
+      }
+    });
+    this.cleanup.push(stopGlide, () => {
+      glide?.destroy();
+      glide = null;
+    });
 
     const onResize = () => t.markResized();
     window.addEventListener('resize', onResize);
