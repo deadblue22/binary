@@ -93,6 +93,9 @@ struct NativeTranscriptList: NSViewRepresentable {
         scroll.scrollerStyle = .overlay
         scroll.drawsBackground = false
         scroll.automaticallyAdjustsContentInsets = false
+        // A wheel notch moves as far as it did over the table (its line was 24 pt);
+        // a plain document view's default line is 10 pt.
+        scroll.verticalLineScroll = 24
         let coordinator = context.coordinator
         coordinator.attach(scroll, doc: doc, model: model)
         coordinator.update(self)
