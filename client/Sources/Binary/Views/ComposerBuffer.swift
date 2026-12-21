@@ -14,6 +14,8 @@ final class ComposerBuffer {
     /// The command name while the box holds just "/name"
     /// (`SlashSuggestions.query`).
     private(set) var slashQuery: String?
+    /// The next marker, shown only on an empty list item.
+    private(set) var listHint: String?
 
     private var plain = ""
     @ObservationIgnored private var save: ((String) -> Void)?
@@ -77,14 +79,19 @@ final class ComposerBuffer {
         if isEmpty != empty { isEmpty = empty }
         if hasVisibleText != visible { hasVisibleText = visible }
         if slashQuery != query { slashQuery = query }
+        let last = plain.utf8.last
+        let hint = (last == 32 || last == 9) ? listItem(blankOnly: true)?.next : nil
+        if listHint != hint { listHint = hint }
     }
 
-    // Only extend a list for a single Return at the end of the draft. Restoring
-    // a draft, pasting multiple lines and editing earlier text stay literal.
-    private func continuingList() -> String? {
+    // Use the same syntax for the preview and the edit. Skip the fence scan
+    // when a space is typed within a non-empty item.
+    private func listItem(blankOnly: Bool) -> (start: String.Index, empty: Bool, next: String, continuation: String)? {
         let start = plain.lastIndex(where: \.isNewline).map { plain.index(after: $0) } ?? plain.startIndex
         let line = plain[start...]
         guard let match = line.prefixMatch(of: #/([ \t]*)([-*+]|[0-9]{1,3}[.)])([ \t]+)(?:\[[ xX]\]([ \t]+))?/#) else { return nil }
+        let empty = match.range.upperBound == plain.endIndex
+        guard !blankOnly || empty else { return nil }
 
         var fence: Substring?
         for m in plain[..<start].matches(of: #/(?m)^[ \t]*(```|~~~)/#) {
@@ -92,7 +99,6 @@ final class ComposerBuffer {
             else if m.1 == fence { fence = nil }
         }
         guard fence == nil else { return nil }
-        if match.range.upperBound == plain.endIndex { return String(plain[..<start]) }
 
         let (_, indent, marker, space, taskSpace) = match.output
         var next = String(marker)
@@ -100,14 +106,15 @@ final class ComposerBuffer {
             next = String(format: "%0*d", marker.count - 1, number + 1) + String(separator)
         }
         let task = taskSpace.map { "[ ]" + $0 } ?? ""
-        return "\(plain)\n\(indent)\(next)\(space)\(task)"
+        return (start, empty, next, "\(indent)\(next)\(space)\(task)")
     }
 
     /// For the text field.
     var binding: Binding<String> {
         Binding(get: { self.plain }, set: { value in
-            if value.utf8.last == 10, value.dropLast() == self.plain[...], let continued = self.continuingList() {
-                self.plain = continued
+            // Only a single Return at the end of the draft, never a multiline paste.
+            if value.utf8.last == 10, value.dropLast() == self.plain[...], let item = self.listItem(blankOnly: false) {
+                self.plain = item.empty ? String(self.plain[..<item.start]) : value + item.continuation
             } else {
                 self.plain = value
             }

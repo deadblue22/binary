@@ -50,6 +50,10 @@
   field-sizing: content; min-height: var(--composer-line); max-height: calc(var(--composer-line) * 12); overflow-y: auto; overflow-wrap: anywhere;
 }
 .composer-placeholder { position: absolute; inset: 5px 0 auto 0; pointer-events: none; font: var(--body) / var(--composer-line) var(--font); color: color-mix(in srgb, var(--text-faint) 75%, transparent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.composer-list-guide { position: absolute; inset: 5px 0; overflow: hidden; pointer-events: none; user-select: none; font: var(--body) / var(--composer-line) var(--font); white-space: pre-wrap; overflow-wrap: anywhere; }
+.composer-list-prefix { visibility: hidden; }
+.composer-list-hint { position: absolute; display: inline-flex; align-items: center; gap: 5px; margin-left: 6px; padding: 0 6px; border-radius: 5px; color: var(--text-muted); background: color-mix(in srgb, var(--focus) 12%, transparent); font: 500 var(--caption) / var(--composer-line) var(--font); white-space: nowrap; }
+.composer-list-hint b { font-variant-numeric: tabular-nums; color: var(--text); }
 .composer .round { align-self: flex-end; }
 .composer .round.send:disabled { background: var(--border); color: var(--text-faint); }
 .composer .round.stop { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); font-size: 11px; }

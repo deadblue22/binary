@@ -101,6 +101,8 @@
  "Attach Files": "添加文件",
  "Attach files (or paste / drop them)": "添加文件（图片、PDF、文本，也可以粘贴或拖进来）",
  "Auto-approve (classifier)": "自动审批（分类器）",
+ "Automatic bullets": "自动列表",
+ "Automatic numbering": "自动编号",
  "Back to Default (Claude Code's own setting)": "恢复默认（使用 Claude Code 自己的设置）",
  "Back to Parent Session": "回到父会话",
  "Bigger Text": "放大字号",

@@ -227,6 +227,7 @@ struct NewSessionView: View {
                         .shiftReturnNewline(when: focused)
                 }
                 .padding(.vertical, 5)
+                if focused, !composing, let next = buffer.listHint { ComposerListHint(next: next) }
                 Button(action: create) {
                     Image(systemName: "arrow.up").font(.system(size: 13, weight: .bold))
                         .frame(width: theme.sendButton, height: theme.sendButton)

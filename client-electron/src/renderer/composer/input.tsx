@@ -24,7 +24,7 @@ import { acceptCommand, matchCommands, MCP_POLL, mcpSettling, slashKey, SlashSug
 import { McpMenu, McpModel, SlashMenu } from './slash-menu.tsx';
 import { fileSize } from './format.ts';
 import { MAX_PER_MESSAGE } from './attachments.ts';
-import { listBreak } from './list-break.ts';
+import { listBreak, listHint } from './list-break.ts';
 
 /** Focus is taken this long after the box appears (sessions only passed through don't pay for it). */
 export const FOCUS_DELAY = 250;
@@ -72,11 +72,18 @@ export interface MessageBoxProps {
   focused?: Signal<boolean>;
 }
 
+interface ListPreview {
+  before: string;
+  next: string;
+  last: boolean;
+}
+
 export function MessageBox(p: MessageBoxProps) {
   const field = useRef<HTMLTextAreaElement>(null);
   const ownFocus = useSignal(false);
   const focused = p.focused ?? ownFocus;
   const composing = useSignal(false);
+  const hint = useSignal<ListPreview | null>(null);
   const props = useRef(p);
   props.current = p;
   const slash = useMemo(() => ({ s: new SlashSuggestions(), selected: signal(0), dismissed: signal<string | null>(null) }), []);
@@ -87,6 +94,26 @@ export function MessageBox(p: MessageBoxProps) {
     if (typeof p.fieldRef === 'function') p.fieldRef(el);
     else if (p.fieldRef) p.fieldRef.current = el;
     return () => p.buffer.detach(el);
+  }, [p.buffer]);
+
+  useLayoutEffect(() => {
+    const el = field.current!;
+    const update = () => {
+      const caret = el.selectionStart;
+      const next = document.activeElement === el && !composing.peek() && caret === el.selectionEnd
+        ? listHint(el.value, caret) : null;
+      if (!next) hint.value = null;
+      else {
+        // On the last line only the marker needs measuring, even in a long draft.
+        const last = caret === el.value.length;
+        const before = el.value.slice(last ? el.value.lastIndexOf('\n', caret - 1) + 1 : 0, caret);
+        if (hint.peek()?.before !== before || hint.peek()?.last !== last) hint.value = { before, next, last };
+      }
+    };
+    const events = ['input', 'selectionchange', 'focus', 'blur', 'compositionstart', 'compositionend'];
+    for (const event of events) el.addEventListener(event, update);
+    update();
+    return () => { for (const event of events) el.removeEventListener(event, update); };
   }, [p.buffer]);
 
   useEffect(() => {
@@ -232,9 +259,45 @@ export function MessageBox(p: MessageBoxProps) {
               props.current.attachments.paste(e, field.current!);
             }}
           />
+          {hint.value && <ListHint field={field} {...hint.value} />}
         </div>
         {p.trailing}
         <SendButton canSend={p.canSend} help={p.sendHelp} onSubmit={() => props.current.onSubmit()} />
+      </div>
+    </div>
+  );
+}
+
+/** Mirror the text up to the caret only for an empty list item. The hint
+ * follows wrapping and scrolling without changing the editable text. */
+function ListHint({ field, before, next, last }: ListPreview & { field: { current: HTMLTextAreaElement | null } }) {
+  const mirror = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = field.current!;
+    const layer = mirror.current!;
+    const sync = () => {
+      const offset = last ? el.scrollHeight - el.clientHeight : 0;
+      layer.style.transform = `translateY(${offset - el.scrollTop}px)`;
+    };
+    const resize = new ResizeObserver(() => {
+      // Match the textarea's wrapping width, excluding its scrollbar.
+      layer.style.width = el.clientWidth + 'px';
+      sync();
+    });
+    resize.observe(el);
+    sync();
+    el.addEventListener('scroll', sync);
+    return () => { resize.disconnect(); el.removeEventListener('scroll', sync); };
+  }, [before, last]);
+  return (
+    <div class="composer-list-guide">
+      <div ref={mirror} style={last ? { position: 'absolute', bottom: 0 } : undefined}>
+        <span class="composer-list-prefix" aria-hidden="true">{before}</span>
+        <span class="composer-list-hint" role="status">
+          {/^[0-9]/.test(next) ? tr('Automatic numbering') : tr('Automatic bullets')}
+          <Icon name="arrow.turn.down.right" size={12} />
+          <b>{next}</b>
+        </span>
       </div>
     </div>
   );

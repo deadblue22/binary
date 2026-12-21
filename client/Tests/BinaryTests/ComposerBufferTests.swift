@@ -3,6 +3,25 @@ import XCTest
 
 @MainActor
 final class ComposerBufferTests: XCTestCase {
+    func testListHintTracksOnlyEmptyItems() {
+        let b = ComposerBuffer()
+        for (typed, next) in [("1. ", "2."), ("- ", "-"), ("  9. ", "10."), ("009) ", "010)"), ("\t* [ ] ", "*")] {
+            b.binding.wrappedValue = typed
+            XCTAssertEqual(b.listHint, next)
+            XCTAssertEqual(b.text, typed)
+            b.binding.wrappedValue += "内容"
+            XCTAssertNil(b.listHint)
+            b.binding.wrappedValue += "\n"
+            XCTAssertNotNil(b.listHint)
+            b.binding.wrappedValue += "\n"
+            XCTAssertNil(b.listHint)
+        }
+        for typed in ["1.", "-", "1. 已输入 ", "文字 - ", "~~~\n- ", "1.2 "] {
+            b.replace(with: typed)
+            XCTAssertNil(b.listHint)
+        }
+    }
+
     func testReturnContinuesAndEndsLists() {
         let b = ComposerBuffer()
         for (typed, expected) in [

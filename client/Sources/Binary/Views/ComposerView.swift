@@ -1,5 +1,28 @@
 import SwiftUI
 
+/// An accessory beside the text field, separate from the editable draft.
+struct ComposerListHint: View {
+    let next: String
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let label = next.first?.isNumber == true ? tr("Automatic numbering") : tr("Automatic bullets")
+        HStack(spacing: 4) {
+            Text(label).lineLimit(1)
+            Image(systemName: "arrow.turn.down.right")
+            Text(verbatim: next).monospacedDigit().bold().foregroundStyle(theme.c.text)
+        }
+        .font(theme.font(.caption))
+        .foregroundStyle(theme.c.textMuted)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+        .background(theme.c.focus.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
+        .padding(.bottom, 4)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .combine)
+    }
+}
+
 struct ComposerView: View {
     let controller: SessionController
     @Binding var images: [PendingImage]
@@ -93,6 +116,7 @@ struct ComposerView: View {
                         .accessibilityLabel(placeholder)
                 }
                 .padding(.vertical, 5)
+                if focused, !composing, let next = buffer.listHint { ComposerListHint(next: next) }
                 if busy {
                     Button {
                         Task { await controller.interrupt() }

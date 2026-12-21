@@ -12,7 +12,19 @@ import { ladderIndex, ladderRows, nextEffort, SettingSteps, StepHud, version, ty
 import { addWithin, afterPng, fitSize, kindOf, passesThrough, pasteChoice, prepare, fitsLimit, PICK_EXTENSIONS, type ImageWorkerApi } from '../src/renderer/composer/attachments.ts';
 import { cardKind, complete, deny, describeSuggestions, keepPlanning, noAnswers, pick, questions, skipQuestions, submitAnswers, toolCard, typeOther } from '../src/renderer/composer/permissions.ts';
 import { ComposerBuffer, ComposerDrafts, type Timers } from '../src/renderer/composer/drafts.ts';
-import { listBreak } from '../src/renderer/composer/list-break.ts';
+import { listBreak, listHint } from '../src/renderer/composer/list-break.ts';
+
+test('a blank list item previews the same marker that a line break will insert', () => {
+  for (const [text, next] of [['1. ', '2.'], ['  9. ', '10.'], ['009) ', '010)'], ['- ', '-'], ['\t* [ ] ', '*']]) {
+    assert.equal(listHint(text, text.length), next);
+    assert.ok(listBreak(text + '项', text.length + 1)?.insert.includes(next));
+  }
+  for (const text of ['1.', '-', '1. 内容', '1. 内容 ', 'text - ', '~~~\n- ', '1.2 ']) {
+    assert.equal(listHint(text, text.length), null);
+  }
+  assert.equal(listHint('1. content', 3), null);
+  assert.equal(listHint('1. \nmore', 3), '2.');
+});
 
 test('list breaks preserve indentation and marker style, increment numbers and clear checkboxes', () => {
   for (const [text, next] of [
