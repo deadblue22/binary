@@ -141,8 +141,8 @@ func tr(_ p: Phrase) -> String {
     return p.fill(p.key, spaced: false)
 }
 
-/// Theme, light/dark, text size, language and wheel glide, persisted to
-/// appearance.json next to servers.json.
+/// Theme, light/dark, text size, language, wheel glide and the performance
+/// overlay, persisted to appearance.json next to servers.json.
 @MainActor
 @Observable
 final class AppearanceStore {
@@ -154,6 +154,8 @@ final class AppearanceStore {
     var showInspector = true { didSet { changed() } }
     /// Whether a mouse wheel's steps in the transcript glide (see TranscriptScrollView).
     var wheelGlide = true { didSet { changed(); applyWheelGlide() } }
+    /// Whether the performance overlay is shown over the conversation (macOS, View menu).
+    var performanceHUD = false { didSet { changed() } }
 
     @ObservationIgnored private var loading = false
     private let fileURL: URL
@@ -165,6 +167,7 @@ final class AppearanceStore {
         var language: AppLanguage?
         var inspector: Bool?
         var wheelGlide: Bool?
+        var performanceHUD: Bool?
     }
 
     init(fileURL: URL = ClientFiles.url("appearance.json")) {
@@ -177,6 +180,7 @@ final class AppearanceStore {
             language = s.language ?? .en
             showInspector = s.inspector ?? true
             wheelGlide = s.wheelGlide ?? true
+            performanceHUD = s.performanceHUD ?? false
         }
         L10n.lang = language
         applyWheelGlide()
@@ -227,7 +231,8 @@ final class AppearanceStore {
         guard !loading else { return }
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let stored = Stored(style: style, mode: mode, fontSize: fontSize, language: language, inspector: showInspector, wheelGlide: wheelGlide)
+        let stored = Stored(style: style, mode: mode, fontSize: fontSize, language: language, inspector: showInspector, wheelGlide: wheelGlide,
+                            performanceHUD: performanceHUD)
         guard let data = try? enc.encode(stored) else { return }
         ClientFiles.write(data, to: fileURL)
     }

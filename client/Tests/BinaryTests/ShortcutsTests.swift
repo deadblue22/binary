@@ -23,7 +23,7 @@ final class ShortcutsTests: XCTestCase {
             "newSession": "⌘N", "find": "⌘F", "searchSessions": "⌘K", "previousSession": "⌥⌘↑", "nextSession": "⌥⌘↓",
             "interrupt": "⌘.", "lowerEffort": "⌘[ ⌘←", "raiseEffort": "⌘] ⌘→", "previousModel": "⌘↑", "nextModel": "⌘↓",
             "toggleSidebar": "⌘B", "sessionInfo": "⌥⌘I", "biggerText": "⌘+", "smallerText": "⌘-", "defaultTextSize": "⌘0",
-            "previousMatch": "⇧⌘G", "nextMatch": "⌘G", "refreshSubagent": "⌘R",
+            "previousMatch": "⇧⌘G", "nextMatch": "⌘G", "refreshSubagent": "⌘R", "performanceHUD": "⌥⌘P",
         ])
         let all = ShortcutAction.allCases.flatMap(\.defaults)
         XCTAssertEqual(Set(all).count, all.count)

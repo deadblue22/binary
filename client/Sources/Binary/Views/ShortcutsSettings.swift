@@ -20,7 +20,7 @@ struct ShortcutsSettings: View {
     private var groups: [(title: String, actions: [ShortcutAction])] {
         [(tr("Session"), [.newSession, .find, .searchSessions, .previousSession, .nextSession, .interrupt]),
          (tr("Effort and Model"), [.lowerEffort, .raiseEffort, .previousModel, .nextModel]),
-         (tr("View"), [.toggleSidebar, .sessionInfo, .biggerText, .smallerText, .defaultTextSize]),
+         (tr("View"), [.toggleSidebar, .sessionInfo, .biggerText, .smallerText, .defaultTextSize, .performanceHUD]),
          (tr("Conversation"), [.previousMatch, .nextMatch, .refreshSubagent])]
     }
 

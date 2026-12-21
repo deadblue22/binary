@@ -39,7 +39,9 @@ struct BinaryApp: App {
                     DebugHooks.run(store: store, nav: nav, appearance: appearance)
                 }
         }
-        .commands { AppCommands(nav: nav, appearance: appearance, lang: appearance.language, keys: shortcuts) }
+        .commands {
+            AppCommands(nav: nav, appearance: appearance, lang: appearance.language, hud: appearance.performanceHUD, keys: shortcuts)
+        }
         Settings {
             SettingsView()
                 .environment(store)
@@ -50,12 +52,13 @@ struct BinaryApp: App {
     }
 }
 
-/// Menu bar commands. Takes the language and the changed shortcuts so the
-/// menus follow them.
+/// Menu bar commands. Takes the language, the performance overlay's state
+/// and the changed shortcuts so the menus follow them.
 struct AppCommands: Commands {
     let nav: Navigation
     let appearance: AppearanceStore
     let lang: AppLanguage
+    let hud: Bool
     let keys: [ShortcutAction: [KeyChord]]
 
     var body: some Commands {
@@ -73,6 +76,9 @@ struct AppCommands: Commands {
                 .disabled(appearance.fontSize == FontSizeLevel.allCases.first)
             Button(tr("Default Text Size")) { appearance.resetText() }
                 .shortcut(.defaultTextSize)
+            Divider()
+            Toggle(tr("Show Performance"), isOn: Binding(get: { hud }, set: { appearance.performanceHUD = $0 }))
+                .shortcut(.performanceHUD)
             Divider()
         }
         CommandMenu("Session") {

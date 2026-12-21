@@ -74,6 +74,9 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
     case lowerEffort, raiseEffort, previousModel, nextModel
     case toggleSidebar, sessionInfo, biggerText, smallerText, defaultTextSize
     case previousMatch, nextMatch, refreshSubagent
+    #if os(macOS)
+    case performanceHUD
+    #endif
 
     var id: String { rawValue }
 
@@ -97,6 +100,9 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .previousMatch: return [KeyChord("g", [.command, .shift])]
         case .nextMatch: return [KeyChord("g")]
         case .refreshSubagent: return [KeyChord("r")]
+        #if os(macOS)
+        case .performanceHUD: return [KeyChord("p", [.command, .option])]
+        #endif
         }
     }
 
@@ -129,6 +135,9 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .previousMatch: return tr("Previous Match")
         case .nextMatch: return tr("Next Match")
         case .refreshSubagent: return tr("Refresh Subagent")
+        #if os(macOS)
+        case .performanceHUD: return tr("Show Performance")
+        #endif
         }
     }
 }
