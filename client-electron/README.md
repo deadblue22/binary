@@ -61,6 +61,24 @@ main process (src/main)          network utility process (src/net)        render
   - Rows are anchored across history pages, measurements, resizes and open /
     close; following the end (within 40 pt) keeps it in view through
     viewport changes. Heights are measured while idle, before a row shows.
+  - Mouse wheel glide (`glide.ts`, Settings → Appearance "Glide mouse wheel
+    scrolling", `wheelGlide`, on by default; PARITY E11): a plain wheel's
+    notch moves 2.5 × Chromium's step (40 px on macOS, so 100) and eases out
+    over 0.2 s; notches during a glide add to its target. A notch is told
+    from a trackpad by Chromium's `wheelDeltaY` (whole multiples of 120 for a
+    wheel, 3 × the pixel delta for precise devices); the page cannot see
+    `hasPreciseScrollingDeltas`, and Electron's `input-event` does not carry
+    it. The notch scrolls to the target at once through the virtualizer
+    (`Transcript.wheelTo`: a user scroll that also mounts the rows between
+    where the view shows and the target), and the column's transform, a Web
+    Animation, eases from where it showed to none on the compositor: a busy
+    main thread does not stall it, and anchoring, older pages and following
+    the end move offset and drawing together. Measuring ahead looks in the
+    glide's direction first. Trackpads, keys, the scroll bar, find and jumps
+    are Chromium's and the virtualizer's as before; any of them ends a glide.
+    The listener is not passive, so the first event of a trackpad gesture
+    waits for the main thread (Chromium keeps the rest of an uncancelled
+    sequence off it); with the setting off nothing is installed.
   - Markdown is parsed once, in the worker (`markdown.ts`): a port of the
     Swift client's line parser for blocks (so the same text gives the same
     blocks), markdown-it for inline styles. Streaming re-parses only the open
@@ -247,7 +265,8 @@ npm run e2e                            # sandbox binaryd + the app (test/e2e/dri
                                        # the session list with a second sandbox on port+10 (sidebar.cjs, twice: folds kept across a restart),
                                        # new sessions, projects, the directory browser and Agent settings (newsession.cjs, with 1,000 projects and 3,000 folders timed),
                                        # the inspector, subagents, task output and plan usage (inspector.cjs),
-                                       # every tool card, Markdown Copy, file links and the isolated file preview (tools.cjs)
+                                       # every tool card, Markdown Copy, file links and the isolated file preview (tools.cjs),
+                                       # the mouse wheel glide measured on and off beside Chromium's wheel and a trackpad gesture (glide.cjs; E2E_GLIDE_OUT=<file> keeps the numbers)
 E2E_PORT=7402 E2E_ONLY=shell node test/e2e/run.mjs                                 # the shell run alone, on another port
 PACKAGE_TEST=1 OUT=$PWD/out npm run package && E2E_APP="$PWD/out/Binary Electron Test.app" E2E_PORT=7430 node test/e2e/run.mjs   # every run against the packaged test bundle
                                        # (import.cjs: Import Servers from Binary… with a made-up native folder and a second sandbox)
@@ -255,6 +274,7 @@ BINARY_HOME=$(mktemp -d) BINARY_ELECTRON_DIR=$(mktemp -d) BINARY_ELECTRON_BACKGR
   BINARY_ELECTRON_E2E=$PWD/test/e2e/sidebar-perf.cjs node_modules/.bin/electron .   # list under load (usage footer shown): grouped, by project, status filter, changing search
 node ../bench/run.mjs --stack electron-app                                         # transcript benchmark
 BENCH_INSPECTOR=1 node ../bench/run.mjs --stack electron-app --out /tmp/b.json    # the same, with the real inspector column beside it (summary updated every second)
+BENCH_WHEEL_GLIDE=0 node ../bench/run.mjs --stack electron-app                     # the same without the wheel glide's listener and layer (on by default, as in the app)
 ```
 
 ## What exists
@@ -426,7 +446,7 @@ private buttons, fields or icons; extend them here when something is missing.
 
 ### State and helpers
 
-- `appearance`, `setAppearance({style|mode|fontSize|language|inspector})`, `lang` signal, `biggerText() / smallerText() / defaultTextSize()` — `state/appearance.ts`.
+- `appearance`, `setAppearance({style|mode|fontSize|language|inspector|wheelGlide})`, `lang` signal, `biggerText() / smallerText() / defaultTextSize()` — `state/appearance.ts`.
 - Navigation — `state/navigation.ts`: `selection`, `select(ref)`, `draft` and `newSession({parent?, group?, template?, folder?})` (the new-session screen shows `draft`; selecting a session clears it).
 - Shortcuts — `state/shortcuts.ts`: `shortcuts` signal (a `ShortcutSet`, `shared/shortcuts.ts`: `keys(id)`, `owner(chord)`), `chordLabel(chord, platform)`. A view never listens for its own configurable key: it registers the action and the shell's dispatch runs it (and leaves the key to text fields while the action is disabled). The Swift `interrupt` "only while busy" is the action's `enabled`.
 - Lifecycle — `app/lifecycle.ts`: `onFlush(fn)` for state a page must write before its window closes or the app quits (drafts); main process modules use `onQuit(fn)` (`src/main/lifecycle.ts`).

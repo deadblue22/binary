@@ -309,7 +309,7 @@ Conventions:
 | `done` E8 | Expand state per row id, kept for the life of the view | `ExpansionStore` `TranscriptView.swift:1209-1247` | Everything starts closed. Opening a line turns it into a card in the same frame, with no flash at a stale height. |
 | `done` E9 | Jump to message (`nav.jump`) | `TranscriptView.swift:175-197`, `reveal` `TableTranscript.swift:494-509` | Find the row by uuid or prefix. If it's missing, load older pages (up to 40, polling every 100 ms). Wait 50 ms, center the row, re-center after 150 ms. Flash a `focus` 14% rounded rectangle (inset −6, radius 8): fade in 0.2 s, hold 1.8 s, fade out 0.6 s. Give up silently if not found. |
 | `done` E10 | Find bar (⌘F) | `TranscriptView.swift:347-437`, `Stores/TranscriptSearch.swift` | Field "Find in conversation". An options menu with "Include Tools" and "Include Thinking", both off. A spinner. An "i / n" counter. "Loaded messages only" when `hasMore`. Previous ⇧⌘G, Next ⌘G (configurable), close. ↩ goes to the next match; Esc closes and clears. 250 ms debounce, then load **all** older pages until none remain or a page adds nothing. One match per row, newest first, case-insensitive substring. Matched text: user and assistant text; thinking (optional); tool name + `input.pretty` + result (optional); `subtype + "\n" + text` for system rows; result text. Wraps around. The selected match is force-opened and revealed, and stays open afterwards. Highlight: yellow background with black text, orange in the selected row (`SearchHighlight.swift`). Disabled with no selection or on the new-session screen. Also works in subagent views. |
-| `diff` E11 | Mouse wheel | `TranscriptScrollView` `:902-973` | Wheel steps glide: 2.5 × line scroll, 0.2 s ease-out. Vertical wheel over a horizontal inner scroller is forwarded to the transcript. [mac] **Port:** Native Chromium wheel scrolling; no 2.5x 0.2 s glide; vertical wheel over a horizontal scroller chains to the transcript natively |
+| `diff` E11 | Mouse wheel | `TranscriptScrollView` `:902-973` | Wheel steps glide: 2.5 × line scroll, 0.2 s ease-out; steps during a glide add to its target; trackpads and other precise devices scroll as the system does; a scroll that sets the position ends the glide where it is. Settings → Appearance "Glide mouse wheel scrolling" (`wheelGlide`, on) turns it off. Vertical wheel over a horizontal inner scroller is forwarded to the transcript. [mac] **Port:** Same switch, same default (`renderer/transcript/glide.ts`): a notch (Chromium's `wheelDeltaY` a whole multiple of 120; the page never sees `hasPreciseScrollingDeltas`) moves 2.5 × Chromium's step in 0.2 s ease-out, accumulating, clamped; the offset jumps to the target at once (the virtualizer mounts and anchors there) and the column's transform eases back on the compositor, so a busy main thread does not stall it. Steps differ in length: Chromium's notch is 40 px (glide 100), AppKit's 24 pt (glide 60). Off: no listener, Chromium's own wheel (a 40 px notch animated by Chromium over about 0.17 s). On, the first wheel event of each trackpad gesture waits for the main thread (one frame when idle; the rest of the gesture does not). Keys, the scroll bar and a trackpad during a glide end it where it shows; jumps, find and Latest drop it; anchoring and following the end carry it along (AppKit ends it on those too). Inner sideways scrollers pass vertical notches on; inner vertical ones (tool output boxes) scroll themselves |
 | `partial` E12 | Selection | – | Only within one text run. There is no cross-row selection and rows are never "selected". [Electron] decide. Collapsed lines are not selectable. Streaming rows keep a selection while chunks arrive. **Port:** Cross-row selection allowed in DOM order; rows holding anchor/focus stay mounted, but rows between them beyond the keep range are unmounted and silently missing from a copy |
 | `partial` E13 | Hover | – | Only in the key window. Collapsed lines respond to the first click even when the window is in the background. [mac] **Port:** Hover gated on window focus (html.inactive); no acceptFirstMouse on the BrowserWindow, so a first click in a background window only activates it |
 | `done` E14 | Activity row: `surfaceAlt` capsule with a spinner, or a warning-colored `hand.raised.fill` when waiting for approval; text is `activity ?? status.label` | `TranscriptView.swift:880-901` | – |
@@ -887,6 +887,7 @@ Conventions:
   - `done` Mode: System / Light / Dark. [mac] `NSApp.appearance`; in Electron, `nativeTheme.themeSource`.
   - `done` Text Size: 13, 14.5 (default), 16, 18.
   - `done` A caption naming the size keys and the body size, and a font preview.
+  - `done` "Glide mouse wheel scrolling" switch with its caption "Mouse wheel steps travel further and ease to a stop. Trackpads are not affected.", after the text size (E11).
   - `done` Footer notes: Primary attribution, and whether Inter and Cascadia Code are installed. [mac] Font detection: decide whether to bundle the fonts.
 - `done` **Servers tab**:
   - `done` List 200 wide: status dot, name (dimmed when hidden), a "Show in Sidebar" checkbox (the last visible server can't be hidden), drag to reorder, + and − (removal has **no confirmation**).
@@ -895,7 +896,7 @@ Conventions:
   - `done` Save is disabled without a host or a token.
   - `done` Cache row: "Local cache · size" and Clear Cache with a destructive confirmation.
   - `done` The empty state offers "Import This Mac's binaryd Config".
-- `done` `appearance.json` holds `{fontSize, inspector, language, mode, style}`.
+- `done` `appearance.json` holds `{fontSize, inspector, language, mode, style, wheelGlide}` (`wheelGlide` missing reads as on).
 
 **Theme** (`Views/Theme.swift`)
 - `done` Shape tokens, Binary / Primary:
@@ -1130,7 +1131,7 @@ Conventions:
 | File | Shape | Notes |
 |---|---|---|
 | `diff` `servers.json` (0600) | `[{id, name, url, token}]` | – **Port:** 0600, adds `local` key |
-| `done` `appearance.json` | `{fontSize, inspector, language, mode, style}` | – |
+| `done` `appearance.json` | `{fontSize, inspector, language, mode, style, wheelGlide}` | – |
 | `done` `shortcuts.json` | `{action: [chord text]}` | overrides only |
 | `done` `sidebar.json` | see WP-D persistence | – |
 | `done` `drafts.json` (0600) | `{"<server>/<session>" \| "new-session": text}` | – |
