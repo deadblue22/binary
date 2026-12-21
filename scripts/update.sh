@@ -3,11 +3,9 @@
 #   make update   (or scripts/update.sh)
 # Pulls fast-forward only, so local commits or conflicting edits stop it
 # before anything is rebuilt. Only what was built here before is rebuilt:
-# - dist/Binary.app (macOS), when client/ changed; relaunched if it was
-#   running from there.
-# - dist/Binary Electron.app (macOS, `make electron`), when client-electron/
-#   (or the translations or icon it takes from client/Resources) changed;
-#   relaunched if it was running from there.
+# - dist/Binary.app (macOS, `make app`), when client-electron/ (or the
+#   translations it takes from client/Resources) changed; relaunched if it
+#   was running from there.
 # - binaryd, when server/ changed; its service is restarted once that
 #   interrupts nothing, if the service runs this checkout. When dependencies
 #   changed, it waits for that before `npm install`, which replaces files the
@@ -16,7 +14,6 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$(pwd -P)
 APP="$ROOT/dist/Binary.app"
-EAPP="$ROOT/dist/Binary Electron.app"
 BIN="$ROOT/server/bin/binaryd"
 # The path binaryd's service file runs (node resolves symlinks, as pwd -P does).
 MAIN="$ROOT/server/dist/src/main.js"
@@ -46,16 +43,10 @@ service_here() {
 }
 
 RELAUNCH=0
-if [ "$(uname)" = Darwin ] && [ -d "$APP" ] && changed client; then
+if [ "$(uname)" = Darwin ] && [ -d "$APP" ] && changed client-electron client/Resources/zh-Hans.json; then
   # Checked before the build, which replaces the bundle.
   if pgrep -f "^$APP/Contents/MacOS/Binary" >/dev/null; then RELAUNCH=1; fi
   make app
-fi
-
-ERELAUNCH=0
-if [ "$(uname)" = Darwin ] && [ -d "$EAPP" ] && changed client-electron client/Resources/zh-Hans.json client/Resources/AppIcon.icns; then
-  if pgrep -f "^$EAPP/Contents/MacOS/Binary Electron" >/dev/null; then ERELAUNCH=1; fi
-  make electron
 fi
 
 if [ -f "$MAIN" ] && changed server; then
@@ -75,14 +66,12 @@ if [ -f "$MAIN" ] && changed server; then
 fi
 
 # A normal quit, so the app saves its caches and drafts first, then the new build.
-relaunch() {
-  osascript -e "tell application \"$1\" to quit"
+if [ "$RELAUNCH" = 1 ]; then
+  osascript -e "tell application \"$APP\" to quit"
   for _ in $(seq 60); do
-    pgrep -f "^$1/Contents/MacOS/$2" >/dev/null || break
+    pgrep -f "^$APP/Contents/MacOS/Binary" >/dev/null || break
     sleep 0.5
   done
-  open "$1"
-}
-if [ "$RELAUNCH" = 1 ]; then relaunch "$APP" Binary; fi
-if [ "$ERELAUNCH" = 1 ]; then relaunch "$EAPP" "Binary Electron"; fi
+  open "$APP"
+fi
 echo "updated to $(git rev-parse --short HEAD)"

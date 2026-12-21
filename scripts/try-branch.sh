@@ -13,23 +13,25 @@
 #   clean     quit this build, delete its settings folder and its worktree
 #   list      show what has been tried and is still around
 #
-# Side by side, the build only knows This Mac (found in ~/.binary/server.json).
-# To also see your other servers it needs a copy of servers.json, which holds
-# their tokens: it asks first (BINARY_TRY_COPY_SERVERS=1 says yes, =0 says no).
-# The build may still save This Mac's token in its settings folder, so `clean` when done.
+# The build is named "Binary <name>" (bundle id dev.binary.client.try.<name>),
+# so the Dock, notifications and Launch Services keep it apart from the
+# installed Binary. Side by side, it runs with its own settings folder
+# (BINARY_ELECTRON_DIR) and so its own single-instance lock, and only knows
+# This Mac (found in ~/.binary/server.json). To also see your other servers
+# it needs a copy of servers.json, which holds their tokens: it asks first
+# (BINARY_TRY_COPY_SERVERS=1 says yes, =0 says no). The build may still save
+# This Mac's token in its settings folder, so `clean` when done.
 #
 # Environment:
 #   BINARY_TRY_DIR=<dir>            where builds live (default ~/Library/Caches/Binary-try)
 #   BINARY_TRY_REMOTE=<remote>      remote to fetch from (default origin)
-#   BINARY_TRY_SKIP_TESTS=1         skip `swift test`
+#   BINARY_TRY_SKIP_TESTS=1         skip the client's type check and unit tests
 #   BINARY_TRY_INSTALLED=<app>      the Binary that replace/back swap with (default
 #                                   this checkout's dist/Binary.app, else /Applications)
-#   SWIFTPM_DISABLE_SANDBOX=1       pass --disable-sandbox to SwiftPM, also in the branch's
-#                                   build script (for shells already inside a sandbox)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-usage() { sed -n 2,28p "$0" | sed "s/^# \{0,1\}//"; exit 1; }
+usage() { sed -n 2,29p "$0" | sed "s/^# \{0,1\}//"; exit 1; }
 
 TRY_DIR=${BINARY_TRY_DIR:-$HOME/Library/Caches/Binary-try}
 REMOTE=${BINARY_TRY_REMOTE:-origin}
@@ -46,7 +48,7 @@ if [[ "${1:-}" == "list" ]]; then
     found=1
     name=$(basename "$d")
     rev=$(git -C "$d/src" log -1 --format='%h %s' 2>/dev/null || echo "not fetched")
-    run=$(pgrep -f "$d""dist/Binary.app/Contents/MacOS/Binary" >/dev/null && echo "running" || echo "stopped")
+    run=$(pgrep -f "^$d""dist/Binary $name.app/Contents/MacOS/" >/dev/null && echo "running" || echo "stopped")
     tokens=$([[ -f "$d/client/servers.json" ]] && echo ", settings hold tokens" || echo "")
     echo "$name  $run$tokens  $rev"
   done
@@ -62,19 +64,25 @@ if [[ "$TARGET" =~ ^[0-9]+$ ]]; then
   NAME="pr-$TARGET"
   REF="pull/$TARGET/head"
 else
-  NAME=$(echo "$TARGET" | tr '/ ' '--')
+  # Letters, digits, dots and dashes: the name goes into the bundle id.
+  NAME=$(echo "$TARGET" | tr -c 'A-Za-z0-9.\n-' '-')
   REF="refs/heads/$TARGET"
 fi
 DIR="$TRY_DIR/$NAME"
 SRC="$DIR/src"
-APP="$DIR/dist/Binary.app"
+APP_NAME="Binary $NAME"
+BUNDLE_ID="dev.binary.client.try.$NAME"
+APP="$DIR/dist/$APP_NAME.app"
 SIDE="$DIR/client"
-BIN="$APP/Contents/MacOS/Binary"
+BIN="$APP/Contents/MacOS/$APP_NAME"
 
-running() { pgrep -f "$BIN" >/dev/null; }
+running() { pgrep -f "^$BIN" >/dev/null; }
 stop() {
   if running; then
-    pkill -f "$BIN" || true
+    # A normal quit first, so it saves its caches and drafts; then by force.
+    osascript -e "tell application \"$APP\" to quit" 2>/dev/null || true
+    for _ in $(seq 20); do running || break; sleep 0.5; done
+    pkill -f "^$BIN" || true
     for _ in 1 2 3 4 5; do running || break; sleep 1; done
   fi
 }
@@ -91,31 +99,35 @@ build() {
     git worktree add -q --detach "$SRC" "$rev"
   fi
   git -C "$SRC" log -1 --format='at %h %s'
-  if [[ "${SWIFTPM_DISABLE_SANDBOX:-0}" == "1" ]]; then
-    # The branch's own build-app.sh may predate any such option, so hand it a
-    # swift that adds the flag to SwiftPM's build and test commands.
-    local shim="$DIR/shim" real
-    real=$(command -v swift)
-    mkdir -p "$shim"
-    # shellcheck disable=SC2016  # $1 and $@ belong to the shim
-    printf '#!/bin/sh\ncase "$1" in build|test|run) c=$1; shift; exec "%s" "$c" --disable-sandbox "$@";; esac\nexec "%s" "$@"\n' "$real" "$real" > "$shim/swift"
-    chmod +x "$shim/swift"
-    export PATH="$shim:$PATH"
+  if [[ ! -f "$SRC/client-electron/scripts/package-mac.mjs" ]]; then
+    echo "$TARGET has no client-electron/ to build"
+    exit 1
+  fi
+  echo "installing the client's dependencies (log: $DIR/build.log)"
+  if ! (cd "$SRC/client-electron" && npm ci --no-audit --no-fund) > "$DIR/build.log" 2>&1; then
+    tail -20 "$DIR/build.log"
+    echo "npm ci failed"
+    exit 1
   fi
   if [[ "${BINARY_TRY_SKIP_TESTS:-0}" != "1" ]]; then
     echo "running client tests (log: $DIR/test.log)"
-    if ! (cd "$SRC/client" && swift test > "$DIR/test.log" 2>&1); then
-      grep -E "error:|failed" "$DIR/test.log" | head -20
+    if ! (cd "$SRC/client-electron" && npm run typecheck && npm test) > "$DIR/test.log" 2>&1; then
+      grep -E "error TS|^not ok|# fail" "$DIR/test.log" | head -20
       echo "client tests failed; not building"
       exit 1
     fi
-    grep -E "Executed [0-9]+ tests" "$DIR/test.log" | tail -1
+    grep -E "^# pass" "$DIR/test.log" | tail -1
   fi
   stop
-  echo "building (log: $DIR/build.log)"
-  if ! OUT="$DIR/dist" "$SRC/client/scripts/build-app.sh" > "$DIR/build.log" 2>&1; then
-    grep -E "error:" "$DIR/build.log" | head -20
+  echo "building $APP_NAME.app (log: $DIR/build.log)"
+  if ! (cd "$SRC/client-electron" && OUT="$DIR/dist" NAME="$APP_NAME" BUNDLE_ID="$BUNDLE_ID" node scripts/package-mac.mjs) >> "$DIR/build.log" 2>&1; then
+    grep -iE "error" "$DIR/build.log" | head -20
     echo "build failed"
+    exit 1
+  fi
+  if [[ ! -x "$BIN" ]]; then
+    # A branch from before builds took NAME: its bundle has a name of its own.
+    echo "the branch's build script made no $APP_NAME.app (too old for this script?)"
     exit 1
   fi
   tail -1 "$DIR/build.log"
@@ -140,7 +152,7 @@ case "$CMD" in
     ensure_built
     if [[ ! -d "$SIDE" ]]; then
       mkdir -p "$SIDE" && chmod 700 "$SIDE"
-      for f in projects.json sidebar.json appearance.json; do
+      for f in projects.json sidebar.json appearance.json shortcuts.json; do
         [[ -f "$REAL/$f" ]] && cp "$REAL/$f" "$SIDE/"
       done
       if [[ -f "$REAL/servers.json" ]]; then
@@ -158,20 +170,20 @@ case "$CMD" in
       fi
     fi
     if running; then echo "already running"; exit 0; fi
-    open -n --env BINARY_CLIENT_DIR="$SIDE" "$APP"
-    echo "$NAME running beside the installed Binary (settings: $SIDE)"
+    open -n --env BINARY_ELECTRON_DIR="$SIDE" "$APP"
+    echo "$APP_NAME running beside the installed Binary (settings: $SIDE)"
     ;;
   replace)
     ensure_built
     stop
     if pgrep -f "^$INSTALLED/Contents/MacOS/Binary" >/dev/null; then
-      # A normal quit, so it saves its caches and drafts first. By path: every
-      # build shares the bundle id, so the id could pick this one instead.
+      # A normal quit, so it saves its caches and drafts first. By path: the
+      # bundle id could name another copy of Binary.
       osascript -e "tell application \"$INSTALLED\" to quit" 2>/dev/null || true
       for _ in $(seq 20); do pgrep -f "^$INSTALLED/Contents/MacOS/Binary" >/dev/null || break; sleep 0.5; done
     fi
     open -n "$APP"
-    echo "$NAME running with your normal settings; \`$0 $TARGET back\` returns to the installed Binary"
+    echo "$APP_NAME running with your normal settings; \`$0 $TARGET back\` returns to the installed Binary"
     echo "Settings this build adds (a new sidebar filter, say) may not read back in older builds: set them back first."
     ;;
   back)
