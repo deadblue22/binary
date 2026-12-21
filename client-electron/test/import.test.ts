@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { addressKey, nativeDir, planImport, preview, readNativeServers, toImport } from '../src/main/import.ts';
+import { addressKey, planImport, preview, readNativeServers, toImport } from '../src/main/import.ts';
 import { ServerList } from '../src/main/servers.ts';
 
 const NATIVE = [
@@ -17,11 +17,6 @@ function folder(content: unknown): string {
   writeFileSync(join(dir, 'servers.json'), typeof content === 'string' ? content : JSON.stringify(content), { mode: 0o600 });
   return dir;
 }
-
-test('nativeDir: the native app folder under Application Support, or another (BINARY_ELECTRON_IMPORT_DIR, test builds only)', () => {
-  assert.equal(nativeDir('/Users/x/Library/Application Support'), '/Users/x/Library/Application Support/Binary');
-  assert.equal(nativeDir('/ignored', '/tmp/native'), '/tmp/native');
-});
 
 test('readNativeServers: entries need an id, an address and a token; a repeated id counts once; errors say which file', () => {
   const dir = folder([...NATIVE, { id: 'x', name: 'no token', url: 'http://h' }, { name: 'no id', url: 'http://h', token: 't' }, null, 'junk', { ...NATIVE[1], name: 'again' }]);
@@ -101,11 +96,13 @@ test('import: the confirmed new servers are added at the end with their ids and 
   }
 });
 
-test('nothing reads the native app\'s folder but the import action', () => {
+test('nothing reads the native app\'s backup but the import action', () => {
   // The only callers of the reader are the two IPC handlers of the action (main.ts), and the server list never looks there.
   const main = readFileSync(new URL('../src/main/main.ts', import.meta.url), 'utf8');
-  const uses = main.split('\n').filter((l) => /nativeDir\(|previewImport\(|toImport\(/.test(l));
-  assert.equal(uses.length, 2);
-  assert.ok(uses.every((l) => /servers:native-preview|toImport\(servers\.servers/.test(l)));
+  const uses = main.split('\n').filter((l) => /nativeBackup\(\)|previewImport\(|toImport\(/.test(l));
+  // The availability check (a folder's existence), the preview and the import read it; each reads the backup's folder only.
+  assert.ok(uses.some((l) => /servers:native-available/.test(l)));
+  assert.equal(uses.filter((l) => /previewImport\(|toImport\(/.test(l)).length, 2);
+  assert.ok(uses.filter((l) => /previewImport\(|toImport\(/.test(l)).every((l) => /\(servers\.servers, from/.test(l)));
   assert.ok(!readFileSync(new URL('../src/main/servers.ts', import.meta.url), 'utf8').includes('import.ts'));
 });

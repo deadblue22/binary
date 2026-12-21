@@ -1,19 +1,21 @@
-// Settings → Servers → "Import Servers from Binary…": the native app's
-// servers (servers.json in its settings folder, mode 0600:
-// [{id, name, url, token}]) added to this app's list. The file is read only
-// when the user chooses that action, never at start or in the background.
+// Settings → Servers → "Import Servers from the macOS App Backup…": the
+// native app's servers (servers.json in its settings folder, mode 0600:
+// [{id, name, url, token}]) added to this app's list. The native app's folder
+// is the backup migrate.ts made of it at first launch ("Binary (macOS app
+// backup YYYY-MM-DD)"); main.ts offers the action only while one exists. The
+// file is read only when the user chooses that action, never at start or in
+// the background.
 //
 // - The page gets names and addresses only (`preview`); tokens go from that
 //   file to this app's servers.json inside the main process.
 // - A server already here (the same id, or the same address) is listed and
 //   left as it is; the others are added at the end of the list, each with its
 //   id from the native app, so anything keyed by server id lines up.
-// - Where the native app's folder is: ~/Library/Application Support/Binary;
-//   in a development or test build BINARY_ELECTRON_IMPORT_DIR can point
-//   elsewhere (main.ts passes no environment in the production bundle).
+// - In a development or test build BINARY_ELECTRON_IMPORT_DIR can point at
+//   another folder (main.ts passes no environment in the production bundle).
 
 import { readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { ServerConfig } from '../shared/protocol.ts';
 import type { ImportCandidate, ImportPreview } from '../shared/bridge.ts';
 import { tr } from '../shared/i18n.ts';
@@ -25,11 +27,6 @@ export interface NativeServer {
   token: string;
 }
 
-/** The native app's settings folder. */
-export function nativeDir(appData: string, override?: string): string {
-  return override ? resolve(override) : join(appData, 'Binary');
-}
-
 /** The servers in <dir>/servers.json that have an id, an address and a token (the first of a repeated id). */
 export function readNativeServers(dir: string): { ok: true; file: string; servers: NativeServer[] } | { ok: false; error: string } {
   const file = join(dir, 'servers.json');
@@ -38,7 +35,7 @@ export function readNativeServers(dir: string): { ok: true; file: string; server
     raw = readFileSync(file, 'utf8');
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
-    return { ok: false, error: code === 'ENOENT' ? tr('Binary has no saved servers on this Mac ({0} is missing).', file) : tr('{0} could not be read ({1}).', file, code ?? String(err)) };
+    return { ok: false, error: code === 'ENOENT' ? tr('The backup has no saved servers ({0} is missing).', file) : tr('{0} could not be read ({1}).', file, code ?? String(err)) };
   }
   let list: unknown;
   try {

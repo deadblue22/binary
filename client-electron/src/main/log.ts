@@ -1,5 +1,5 @@
-// The app's log: <settings folder>/logs/binary-electron.log, rotated at 1 MB
-// (binary-electron.1.log … .3.log kept), for what goes wrong in a packaged
+// The app's log: <settings folder>/logs/binary.log, rotated at 1 MB
+// (binary.1.log … .3.log kept), for what goes wrong in a packaged
 // app, whose stdout and stderr go nowhere. Help → Show Log in Finder reveals it.
 //
 // What it holds (one line each: time, source, level, text):
@@ -21,7 +21,7 @@ import { join } from 'node:path';
 export type LogSource = 'main' | 'net' | 'renderer';
 export type LogLevel = 'info' | 'warn' | 'error';
 
-export const LOG_NAME = 'binary-electron.log';
+export const LOG_NAME = 'binary.log';
 
 export interface LogOptions {
   maxBytes?: number;

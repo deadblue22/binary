@@ -4,7 +4,7 @@
 // test/production-bundle.test.ts, which checks the production archive with
 // productionProblems().
 //
-// The production bundle (`make electron`) must hold no way to run other code
+// The production bundle (`make app`) must hold no way to run other code
 // or reach into the app: no end-to-end loader (a `require` of anything but
 // a fixed name), no `window.__binary…` test hooks, no devtools, none of the
 // variables that turn them on in a test build, and no build-time constant
@@ -24,7 +24,7 @@ export function buildAppArchive(stage, { test = false } = {}) {
   mkdirSync(stage, { recursive: true });
   const appDir = join(stage, 'app');
   execFileSync(process.execPath, [join(ROOT, 'build.mjs'), '--production', ...(test ? ['--test-build'] : []), '--out', appDir], { stdio: ['ignore', 'ignore', 'inherit'] });
-  const name = test ? 'Binary Electron Test' : 'Binary Electron';
+  const name = test ? 'Binary Test' : 'Binary';
   writeFileSync(join(appDir, 'package.json'), JSON.stringify({
     name: pkg.name, productName: name, version: pkg.version, description: pkg.description, license: pkg.license, main: 'dist/main/main.cjs',
   }, null, 2) + '\n');
@@ -33,7 +33,7 @@ export function buildAppArchive(stage, { test = false } = {}) {
 }
 
 /** Strings that only test code has. */
-export const TEST_ONLY = ['BINARY_ELECTRON_E2E', 'BINARY_ELECTRON_DEBUG', 'BINARY_ELECTRON_IMPORT_DIR', '__binary', 'binary-test-hooks', 'E2E FAILED', '__BINARY_TEST_BUILD__', '__BINARY_APP_NAME__', 'openDevTools'];
+export const TEST_ONLY = ['BINARY_ELECTRON_E2E', 'BINARY_ELECTRON_DEBUG', 'BINARY_ELECTRON_IMPORT_DIR', 'BINARY_ELECTRON_APP_DATA', '__binary', 'binary-test-hooks', 'E2E FAILED', '__BINARY_TEST_BUILD__', '__BINARY_APP_NAME__', 'openDevTools'];
 
 /** What in a production archive's files (path -> bytes) should not be there; empty when it is clean. */
 export function productionProblems(files) {

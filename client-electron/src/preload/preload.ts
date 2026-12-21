@@ -28,6 +28,7 @@ const bridge: Bridge = {
   testServer: (s) => ipcRenderer.invoke('servers:test', s),
   localServer: () => ipcRenderer.invoke('servers:local'),
   importLocalServer: () => ipcRenderer.invoke('servers:import-local'),
+  hasNativeBackup: () => ipcRenderer.invoke('servers:native-available'),
   previewNativeServers: () => ipcRenderer.invoke('servers:native-preview'),
   importNativeServers: (ids) => ipcRenderer.invoke('servers:native-import', ids),
   readFile: (name) => ipcRenderer.invoke('files:read', name),

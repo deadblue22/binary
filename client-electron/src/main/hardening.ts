@@ -1,6 +1,6 @@
 // What the app allows beyond normal use is decided when it is built
 // (src/build-flags.d.ts), never at run time:
-// - The bundle `make electron` produces (__BINARY_TEST_BUILD__ false) has no
+// - The bundle `make app` produces (__BINARY_TEST_BUILD__ false) has no
 //   devtools, no test hooks on `window`, no end-to-end driver loader, and
 //   ends when started with one of Chromium's remote debugging switches. With
 //   its fuses (no ELECTRON_RUN_AS_NODE, NODE_OPTIONS, --inspect or SIGUSR1

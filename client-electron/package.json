@@ -1,9 +1,9 @@
 {
   "name": "binary-electron",
-  "productName": "Binary Electron",
+  "productName": "Binary",
   "private": true,
   "version": "0.1.0",
-  "description": "Electron client for binaryd (port of the native macOS client)",
+  "description": "The macOS client for binaryd (Electron)",
   "license": "MIT",
   "type": "module",
   "main": "dist/main/main.cjs",

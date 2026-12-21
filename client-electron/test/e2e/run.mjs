@@ -20,9 +20,14 @@
 // The inspector run (inspector.cjs) drives the inspector column, subagents,
 // task output and plan usage against the same sandbox.
 //
-// E2E_APP=<path to Binary Electron Test.app> runs the same drivers against
+// E2E_APP=<path to Binary Test.app> runs the same drivers against
 // the packaged test bundle (the production bundle has no driver loader):
-//   PACKAGE_TEST=1 OUT=$PWD/out node scripts/package-mac.mjs && E2E_APP="$PWD/out/Binary Electron Test.app" E2E_PORT=7430 node test/e2e/run.mjs
+//   PACKAGE_TEST=1 OUT=$PWD/out node scripts/package-mac.mjs && E2E_APP="$PWD/out/Binary Test.app" E2E_PORT=7430 node test/e2e/run.mjs
+//
+// migrate.cjs starts the app on a temporary Application Support
+// (BINARY_ELECTRON_APP_DATA) holding a made-up native app folder and a
+// made-up Electron folder, without BINARY_ELECTRON_DIR, and checks the
+// first launch's migration.
 //
 // glide.cjs measures the mouse wheel glide with the setting on and off, and a
 // trackpad gesture beside it.
@@ -46,7 +51,7 @@ const APP = resolve(HERE, '../..');
 const port = Number(process.env.E2E_PORT ?? 7398);
 // The app to start: the packaged one, or this folder with the electron in node_modules.
 const PACKAGED = process.env.E2E_APP ? resolve(process.env.E2E_APP) : '';
-// The executable is named after the bundle ("Binary Electron Test").
+// The executable is named after the bundle ("Binary Test").
 const packagedExe = () => join(PACKAGED, 'Contents/MacOS', execFileSync('plutil', ['-extract', 'CFBundleExecutable', 'raw', join(PACKAGED, 'Contents/Info.plist')]).toString().trim());
 const appCommand = PACKAGED ? [packagedExe(), []] : [join(APP, 'node_modules/.bin/electron'), [APP]];
 if (PACKAGED && !existsSync(appCommand[0])) throw new Error(`no packaged app at ${PACKAGED}`);
@@ -75,7 +80,7 @@ function runApp(driver, onSignal, extra = {}) {
         E2E_SIGNALS: signals,
         E2E_SHOTS: process.env.E2E_SHOTS ?? '',
         E2E_PACKAGED: PACKAGED ? '1' : '',
-        // Never the real native app's folder (import.cjs points it at a made-up one).
+        // Never the real native app's backup (import.cjs points it at a made-up one).
         BINARY_ELECTRON_IMPORT_DIR: join(sb.root, 'no-native-app'),
         ...extra,
       },
@@ -170,7 +175,7 @@ try {
     });
   }
   if (code === 0 && want('import')) {
-    // Import Servers from Binary… (import.cjs): a made-up native app folder, never the real one.
+    // Import Servers from the macOS App Backup… (import.cjs): a made-up backup folder, never the real one.
     const sb2 = await startSandbox({ port: Number(process.env.E2E_PORT2 ?? port + 10), sessions: 20, log: () => {} });
     const nativeDir = join(sb.root, 'native-binary');
     mkdirSync(nativeDir, { recursive: true });
@@ -187,6 +192,25 @@ try {
     } finally {
       await sb2.stop();
     }
+  }
+  if (code === 0 && want('migrate')) {
+    // The first launch's migration (migrate.cjs), on made-up folders under a temporary Application Support.
+    const appName = PACKAGED ? 'Binary Test' : 'Binary';
+    const legacyName = PACKAGED ? 'Binary Electron Test' : 'Binary Electron';
+    const appData = join(sb.root, 'application-support');
+    const native = join(appData, appName);
+    const legacy = join(appData, legacyName);
+    mkdirSync(join(native, 'cache'), { recursive: true });
+    mkdirSync(join(legacy, 'logs'), { recursive: true });
+    writeFileSync(join(native, 'servers.json'), JSON.stringify([{ id: 'E2E-NATIVE-SERVER', name: 'This Mac', url: sb.url, token: sb.token }]), { mode: 0o600 });
+    writeFileSync(join(native, 'appearance.json'), JSON.stringify({ style: 'primary' }));
+    writeFileSync(join(legacy, 'servers.json'), JSON.stringify([{ id: 'E2E-ELECTRON-SERVER', name: 'Sandbox', url: sb.url, token: sb.token, local: true }]), { mode: 0o600 });
+    writeFileSync(join(legacy, 'drafts.json'), JSON.stringify({ x: { text: 'draft from Binary Electron' } }), { mode: 0o600 });
+    writeFileSync(join(legacy, 'logs', 'binary-electron.log'), 'a line from Binary Electron\n');
+    code = await runApp('migrate.cjs', undefined, {
+      BINARY_ELECTRON_DIR: '', BINARY_ELECTRON_IMPORT_DIR: '', BINARY_ELECTRON_APP_DATA: appData,
+      E2E_APP_DATA: appData, E2E_APP_NAME: appName, E2E_LEGACY_NAME: legacyName, E2E_CLIENT_DIR: native,
+    });
   }
   if (code === 0 && want('tools')) {
     // Every tool card, Markdown (Copy, links in text, quotes and tables), the file preview and its isolation (tools.cjs).

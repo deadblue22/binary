@@ -1,5 +1,5 @@
-// "Import Servers from Binary…" for test/e2e/run.mjs. The native app's
-// folder is a temporary one (BINARY_ELECTRON_IMPORT_DIR, written by run.mjs):
+// "Import Servers from the macOS App Backup…" for test/e2e/run.mjs. The
+// backup of the native app's folder is a temporary one (BINARY_ELECTRON_IMPORT_DIR, written by run.mjs):
 // This Mac at the sandbox's address (already here), a second sandbox binaryd
 // (E2E_URL2 / E2E_TOKEN2) and an address nothing listens on. The driver
 // clicks the button in Settings → Servers, answers the confirmation (native
@@ -52,7 +52,9 @@ exports.run = async ({ evaluate, openSettings }) => {
   assert(JSON.stringify(preview.servers.map((s) => s.present)) === JSON.stringify(['address', false, false]), 'present flags ' + JSON.stringify(preview.servers));
 
   // The button in the empty detail pane.
-  const clicked = await ev(`(() => { const b = [...document.querySelectorAll('.sv-empty button')].find((x) => x.textContent.includes('Import Servers from Binary')); if (!b) return false; b.click(); return true; })()`);
+  // Shown once the main process says there is a backup.
+  await until('the import button', () => ev(`[...document.querySelectorAll('.sv-empty button')].some((x) => x.textContent.includes('Import Servers from the macOS App Backup'))`));
+  const clicked = await ev(`(() => { const b = [...document.querySelectorAll('.sv-empty button')].find((x) => x.textContent.includes('Import Servers from the macOS App Backup')); if (!b) return false; b.click(); return true; })()`);
   assert(clicked, 'the import button is there');
   await until('servers added', () => saved().length === 3);
   assert(boxes.length === 1, 'one confirmation, got ' + boxes.length);
@@ -83,8 +85,8 @@ exports.run = async ({ evaluate, openSettings }) => {
   assert(saved().length === 3, 'still three servers');
 
   // The log says it happened, without tokens.
-  const logText = fs.readFileSync(path.join(process.env.E2E_CLIENT_DIR, 'logs', 'binary-electron.log'), 'utf8');
-  assert(/imported 2 server\(s\) from Binary/.test(logText), 'logged');
+  const logText = fs.readFileSync(path.join(process.env.E2E_CLIENT_DIR, 'logs', 'binary.log'), 'utf8');
+  assert(/imported 2 server\(s\) from the macOS app backup/.test(logText), 'logged');
   assert(tokens.every((t) => !logText.includes(t)), 'no token in the log');
   sw.close();
   log('ok');

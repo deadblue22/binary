@@ -6,10 +6,10 @@
  * true in a build for development and tests (`node build.mjs`, the test
  * bundle `PACKAGE_TEST=1`): devtools, the page's `window.__binary…` hooks and
  * end-to-end drivers (BINARY_ELECTRON_E2E). false in the bundle `make
- * electron` produces, where that code is not even present (dead-code
+ * app` produces, where that code is not even present (dead-code
  * eliminated; test/production-bundle.test.ts checks the archive).
  */
 declare const __BINARY_TEST_BUILD__: boolean;
 
-/** The app's name, which also names its default settings folder: "Binary Electron", or "Binary Electron Test" for the test bundle. */
+/** The app's name, which also names its default settings folder: "Binary", or "Binary Test" for the test bundle. */
 declare const __BINARY_APP_NAME__: string;

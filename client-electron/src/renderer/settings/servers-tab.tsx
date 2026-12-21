@@ -1,8 +1,9 @@
 // Settings → Servers (ServersSettings): the server list (status dot, name,
 // "Show in Sidebar", drag to reorder, + and −, and a menu with "Import
-// Servers from Binary…"), the editor for the selected or a new server, the
-// local cache row, and the empty state with "Import This Mac's binaryd
-// Config" and the import from Binary. Server changes go to the main process, which
+// Servers from the macOS App Backup…" while there is such a backup), the
+// editor for the selected or a new server, the local cache row, and the
+// empty state with "Import This Mac's binaryd Config" and the import from
+// the backup. Server changes go to the main process, which
 // saves servers.json and reconnects (B3); the list follows the network
 // process's `servers` message.
 
@@ -21,6 +22,15 @@ import { formatBytes, localCache } from './local-cache.ts';
 /** The editor shows a new server ("+", or Add Server from elsewhere). */
 export const adding = signal(false);
 const selected = signal<string | null>(null);
+
+/** Whether the native app's settings were kept as a backup (migrate.ts), so its servers can be imported; null until known. */
+const nativeBackup = signal<boolean | null>(null);
+function useNativeBackup(): boolean {
+  useEffect(() => {
+    if (hasBridge()) void bridge().hasNativeBackup().then((b) => (nativeBackup.value = b));
+  }, []);
+  return nativeBackup.value === true;
+}
 
 const displayName = (s: ServerState) => s.view.name || s.info?.name || s.view.url;
 
@@ -44,6 +54,7 @@ export function ServersSettings() {
 }
 
 function ServerList() {
+  const backup = useNativeBackup();
   const list = servers.value;
   const hidden = hiddenServers.value;
   const all = list.map((s) => s.view.id);
@@ -124,9 +135,9 @@ function ServerList() {
           if (hasBridge()) void bridge().removeServer(id);
         }} />
         <span class="sv-bar-gap" />
-        <MenuButton icon="ellipsis" iconOnly help={tr('More')} items={[{ id: 'import', label: tr('Import Servers from Binary…') }]} onPick={(id) => {
-          if (id === 'import') void importFromBinary();
-        }} />
+        {backup && <MenuButton icon="ellipsis" iconOnly help={tr('More')} items={[{ id: 'import', label: tr('Import Servers from the macOS App Backup…') }]} onPick={(id) => {
+          if (id === 'import') void importFromBackup();
+        }} />}
       </div>
     </div>
   );
@@ -148,6 +159,7 @@ function Detail() {
 }
 
 function EmptyDetail() {
+  const backup = useNativeBackup();
   const [local, setLocal] = useState<boolean | null>(null);
   useEffect(() => {
     if (hasBridge()) void bridge().localServer().then((l) => setLocal(!!l));
@@ -161,7 +173,7 @@ function EmptyDetail() {
           if (r.ok && r.id) select(r.id);
         }}>{tr("Import This Mac's binaryd Config")}</Button>
       )}
-      {hasBridge() && <Button onClick={() => void importFromBinary()}>{tr('Import Servers from Binary…')}</Button>}
+      {backup && <Button onClick={() => void importFromBackup()}>{tr('Import Servers from the macOS App Backup…')}</Button>}
     </div>
   );
 }
@@ -172,24 +184,24 @@ export function importLines(found: ImportCandidate[]): string {
 }
 
 /**
- * Import Servers from Binary…: the main process reads the native app's
- * servers.json now (and only now), this shows what it found, and on
+ * Import Servers from the macOS App Backup…: the main process reads the
+ * backup's servers.json now (and only now), this shows what it found, and on
  * confirmation the new ones are added with their ids (src/main/import.ts).
  */
-async function importFromBinary(): Promise<void> {
+async function importFromBackup(): Promise<void> {
   const r = await bridge().previewNativeServers();
-  if (!r.ok) return alert({ message: tr("Couldn't import servers from Binary"), detail: r.error, type: 'warning' });
+  if (!r.ok) return alert({ message: tr("Couldn't import servers from the backup"), detail: r.error, type: 'warning' });
   const add = r.servers.filter((s) => !s.present);
-  if (!r.servers.length) return alert({ message: tr('Binary has no servers to import'), detail: r.file });
-  if (!add.length) return alert({ message: tr('Every server in Binary is already here'), detail: importLines(r.servers) });
+  if (!r.servers.length) return alert({ message: tr('The backup has no servers to import'), detail: r.file });
+  if (!add.length) return alert({ message: tr('Every server in the backup is already here'), detail: importLines(r.servers) });
   const ok = await confirm({
-    message: add.length === 1 ? tr('Import 1 server from Binary?') : tr('Import {0} servers from Binary?', add.length),
+    message: add.length === 1 ? tr('Import 1 server from the backup?') : tr('Import {0} servers from the backup?', add.length),
     detail: importLines(r.servers) + '\n\n' + tr('Their tokens are copied into this app\'s settings, readable only by you.'),
     confirm: tr('Import'),
   });
   if (!ok) return;
   const done = await bridge().importNativeServers(add.map((s) => s.id));
-  if (!done.ok) return alert({ message: tr("Couldn't import servers from Binary"), detail: done.error, type: 'warning' });
+  if (!done.ok) return alert({ message: tr("Couldn't import servers from the backup"), detail: done.error, type: 'warning' });
   if (done.added[0]) select(done.added[0]);
 }
 

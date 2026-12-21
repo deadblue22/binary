@@ -13,7 +13,7 @@
 // for development (`node build.mjs`) and the test bundle, false for the
 // production bundle, whose code then has no devtools, test hooks or
 // end-to-end loader at all (removed as dead code); __BINARY_APP_NAME__ is
-// "Binary Electron Test" for the test bundle, else "Binary Electron".
+// "Binary Test" for the test bundle, else "Binary".
 
 import { build, context } from 'esbuild';
 import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -32,7 +32,7 @@ const production = process.argv.includes('--production');
 const testBuild = !production || process.argv.includes('--test-build');
 const define = {
   __BINARY_TEST_BUILD__: String(testBuild),
-  __BINARY_APP_NAME__: JSON.stringify(production && testBuild ? 'Binary Electron Test' : 'Binary Electron'),
+  __BINARY_APP_NAME__: JSON.stringify(production && testBuild ? 'Binary Test' : 'Binary'),
 };
 const out = arg('--out') ? join(resolve(arg('--out')), 'dist') : join(root, 'dist');
 const sourcemap = production ? false : 'linked';

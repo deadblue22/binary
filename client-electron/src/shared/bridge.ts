@@ -52,7 +52,9 @@ export interface Bridge {
   localServer(): Promise<{ name: string; url: string } | null>;
   /** Adds This Mac's binaryd config as a server. */
   importLocalServer(): Promise<ServerCheck>;
-  /** Settings → Servers → Import Servers from Binary…: reads the native app's servers.json now and lists what it holds (names and addresses only). */
+  /** Whether the native app's settings were kept as a backup at first launch (src/main/migrate.ts), so Import Servers from the macOS App Backup… has something to read. */
+  hasNativeBackup(): Promise<boolean>;
+  /** Settings → Servers → Import Servers from the macOS App Backup…: reads the backup's servers.json now and lists what it holds (names and addresses only). */
   previewNativeServers(): Promise<ImportPreview>;
   /** Adds the listed servers that are not here yet, with their ids and tokens (the main process reads the file again). Resolves to the ids added. */
   importNativeServers(ids: string[]): Promise<{ ok: true; added: string[] } | { ok: false; error: string }>;

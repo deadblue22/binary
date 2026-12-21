@@ -6,11 +6,12 @@
 // MessagePort straight to the network process; so does the main process
 // itself, for notifications (session-watch.ts), so they run with no window.
 
-import { app, BrowserWindow, clipboard, ClipboardItem, ipcMain, MessageChannelMain, nativeImage, nativeTheme, protocol, screen, shell, utilityProcess, type MessagePortMain, type UtilityProcess } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, MessageChannelMain, nativeImage, nativeTheme, protocol, screen, shell, utilityProcess, type MessagePortMain, type UtilityProcess } from 'electron';
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { extname, join, normalize } from 'node:path';
+import { extname, join, normalize, resolve } from 'node:path';
 import { binaryHome, settingsDir } from './paths.ts';
 import { localServer, ServerList } from './servers.ts';
 import { ClientFiles } from './files.ts';
@@ -29,7 +30,8 @@ import { flushWindow, runQuitHooks } from './lifecycle.ts';
 import { MIN_HEIGHT, minWidth, readFrame, usableFrame, writeFrame, type WindowFrame } from './window-state.ts';
 import { refusedSwitch } from './hardening.ts';
 import { AppLog, firstLine } from './log.ts';
-import { nativeDir, preview as previewImport, toImport } from './import.ts';
+import { preview as previewImport, toImport } from './import.ts';
+import { latestBackup, migrateSettings, migrationPending, runningBlockers, type Blocker, type MigrateResult } from './migrate.ts';
 import { format } from 'node:util';
 import { dropGrants, installFilePreview, PREVIEW_SCHEME_PRIVILEGES } from './file-preview.ts';
 import { PREVIEW_SCHEME } from '../shared/file-links.ts';
@@ -37,12 +39,19 @@ import { PREVIEW_SCHEME } from '../shared/file-links.ts';
 const DIST = join(__dirname, '..');
 const background = process.env.BINARY_ELECTRON_BACKGROUND === '1';
 
-// Settings (and Chromium's own data) live in the port's folder only.
-const dir = settingsDir(app.getPath('appData'), __BINARY_APP_NAME__);
+// Settings (and Chromium's own data) live in one folder, decided before
+// anything opens a file there: BINARY_ELECTRON_DIR, else <appData>/Binary,
+// taken over from the native app and from "Binary Electron" at first launch
+// (migrate.ts). Test builds may name another <appData> (BINARY_ELECTRON_APP_DATA)
+// so the migration runs on temporary copies; the production bundle has no such variable.
+const testAppData = __BINARY_TEST_BUILD__ ? process.env.BINARY_ELECTRON_APP_DATA : undefined;
+const appData = testAppData ? resolve(testAppData) : app.getPath('appData');
+const { dir, migration, blockers } = settingsFolder();
 app.setPath('userData', dir);
 app.setName(__BINARY_APP_NAME__);
 const log = new AppLog(join(dir, 'logs'));
 installLog();
+if (migration) for (const a of migration.actions) log.info('main', `settings: ${a}`);
 // The production bundle runs with no remote debugging port (hardening.ts).
 const refused = refusedSwitch(__BINARY_TEST_BUILD__, (s) => app.commandLine.hasSwitch(s));
 if (refused) {
@@ -52,8 +61,9 @@ if (refused) {
 /** Devtools: development and test builds only (the preload's `testHooks` is the same build-time constant). */
 const hookPrefs = { devTools: __BINARY_TEST_BUILD__ };
 // One instance per settings folder: a second launch brings the first forward and ends.
-const primary = app.requestSingleInstanceLock();
-if (!primary) app.quit();
+// (Not while blocked: that run only asks the user to quit the old apps, from a temporary folder.)
+const primary = !blockers.length && app.requestSingleInstanceLock();
+if (!primary && !blockers.length) app.quit();
 if (background) {
   // Test runs: no focus stealing, and frame callbacks keep running unfocused.
   app.commandLine.appendSwitch('disable-renderer-backgrounding');
@@ -90,12 +100,59 @@ const menu = new AppMenu({
 });
 
 /**
+ * The settings folder, migrated (migrate.ts) unless BINARY_ELECTRON_DIR names
+ * one. While the native Binary or Binary Electron runs and there is something
+ * to move, nothing is moved: a temporary folder stands in, and once ready the
+ * app asks the user to quit them (askToQuitBlockers).
+ */
+function settingsFolder(): { dir: string; migration?: MigrateResult; blockers: Blocker[] } {
+  if (process.env.BINARY_ELECTRON_DIR) return { dir: settingsDir(appData, __BINARY_APP_NAME__), blockers: [] };
+  // Running apps are looked for on the real folders only (test runs migrate copies no app uses).
+  const blockers = !testAppData && process.platform === 'darwin' && migrationPending(appData, __BINARY_APP_NAME__) ? otherApps() : [];
+  if (blockers.length) return { dir: mkdtempSync(join(tmpdir(), 'binary-blocked-')), blockers };
+  const migration = migrateSettings({ appData, name: __BINARY_APP_NAME__, version: app.getVersion() });
+  return { dir: migration.dir, migration, blockers };
+}
+
+function otherApps(): Blocker[] {
+  try {
+    return runningBlockers(execFileSync('/bin/ps', ['-axww', '-o', 'pid=,ppid=,comm='], { encoding: 'utf8' }), process.pid);
+  } catch {
+    return [];
+  }
+}
+
+/** Asks the user to quit the apps holding the old folders; Try Again starts the app afresh once they are gone. */
+function askToQuitBlockers(): void {
+  for (;;) {
+    const names = [...new Set(otherApps().map((b) => (b.kind === 'native' ? tr('Binary (the macOS app)') : 'Binary Electron')))];
+    if (!names.length) {
+      app.relaunch();
+      app.exit(0);
+      return;
+    }
+    const r = dialog.showMessageBoxSync({
+      type: 'warning',
+      message: tr('Quit {0} first', names.join(tr(' and '))),
+      detail: tr('Binary moves their settings into its own folder the first time it starts. Quit them, then choose Try Again.'),
+      buttons: [tr('Try Again'), tr('Quit')],
+      defaultId: 0,
+      cancelId: 1,
+    });
+    if (r !== 0) {
+      app.exit(0);
+      return;
+    }
+  }
+}
+
+/**
  * The log (log.ts): this process's warnings, errors and crashes, every
  * page's console errors and every renderer or helper that goes away. The
  * network process's output comes in through its pipes (startNet).
  */
 function installLog(): void {
-  log.info('main', `Binary Electron ${app.getVersion()} (Electron ${process.versions.electron}, ${app.isPackaged ? 'packaged' : 'from source'}, ${process.platform}/${process.arch})`);
+  log.info('main', `${__BINARY_APP_NAME__} ${app.getVersion()} (Electron ${process.versions.electron}, ${app.isPackaged ? 'packaged' : 'from source'}, ${process.platform}/${process.arch})`);
   for (const level of ['warn', 'error'] as const) {
     const original = console[level].bind(console);
     console[level] = (...args: unknown[]) => {
@@ -350,6 +407,7 @@ function openSession(server: string, session: string): void {
 let quitting = false;
 
 app.whenReady().then(async () => {
+  if (blockers.length) return askToQuitBlockers();
   if (!primary) return;
   if (background) app.setActivationPolicy?.('accessory');
   protocol.handle('app', (req) => {
@@ -449,15 +507,21 @@ app.whenReady().then(async () => {
     return { ok: true, id: cfg.id };
   });
 
-  // Import Servers from Binary… (import.ts): the native app's file is read only here, on the user's action.
-  ipcMain.handle('servers:native-preview', () => previewImport(servers.servers, nativeDir(app.getPath('appData'), __BINARY_TEST_BUILD__ ? process.env.BINARY_ELECTRON_IMPORT_DIR : undefined)));
+  // Import Servers from the macOS App Backup… (import.ts): the backup's file is read only here, on the user's action.
+  ipcMain.handle('servers:native-available', () => !!nativeBackup());
+  ipcMain.handle('servers:native-preview', () => {
+    const from = nativeBackup();
+    return from ? previewImport(servers.servers, from) : { ok: false, error: tr('There is no backup of the macOS app\'s settings on this Mac.') };
+  });
   ipcMain.handle('servers:native-import', (_e, ids: unknown) => {
     if (!Array.isArray(ids) || !ids.every((x) => typeof x === 'string')) return { ok: false, error: 'Invalid request' };
-    const r = toImport(servers.servers, nativeDir(app.getPath('appData'), __BINARY_TEST_BUILD__ ? process.env.BINARY_ELECTRON_IMPORT_DIR : undefined), ids);
+    const from = nativeBackup();
+    if (!from) return { ok: false, error: tr('There is no backup of the macOS app\'s settings on this Mac.') };
+    const r = toImport(servers.servers, from, ids);
     if (!r.ok) return r;
     const added = r.add.map((s) => servers.addWithId(s)?.id).filter((id): id is string => !!id);
     if (added.length) {
-      log.info('main', `imported ${added.length} server(s) from Binary`);
+      log.info('main', `imported ${added.length} server(s) from the macOS app backup`);
       sendConfig();
     }
     return { ok: true, added };
@@ -497,6 +561,17 @@ app.whenReady().then(async () => {
     });
   }
 });
+
+/**
+ * The native app's settings, as migrate.ts left them: the newest
+ * "Binary (macOS app backup …)" folder. Test builds may name another
+ * (BINARY_ELECTRON_IMPORT_DIR); only an existing folder counts.
+ */
+function nativeBackup(): string | undefined {
+  const override = __BINARY_TEST_BUILD__ ? process.env.BINARY_ELECTRON_IMPORT_DIR : undefined;
+  if (override) return existsSync(override) ? resolve(override) : undefined;
+  return latestBackup(appData, __BINARY_APP_NAME__);
+}
 
 /** Asks a server for /info with the given token: its name, and "name · os/arch · claude version" as Settings shows it. */
 async function testServer(url: string, token: string): Promise<{ ok: true; name: string; detail: string } | { ok: false; error: string }> {

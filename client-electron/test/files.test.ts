@@ -7,10 +7,11 @@ import { ClientFiles } from '../src/main/files.ts';
 import { localServer, ServerList } from '../src/main/servers.ts';
 import { binaryHome, settingsDir } from '../src/main/paths.ts';
 
-test('paths: overridable, and never the Swift client folder', () => {
-  assert.equal(settingsDir('/AS', 'Binary Electron', {}), '/AS/Binary Electron');
-  assert.equal(settingsDir('/AS', 'Binary Electron Test', {}), '/AS/Binary Electron Test');
-  assert.equal(settingsDir('/AS', 'Binary Electron', { BINARY_ELECTRON_DIR: '/x/y' }), '/x/y');
+test('paths: the app\'s name under Application Support, overridable', () => {
+  assert.equal(settingsDir('/AS', 'Binary', {}), '/AS/Binary');
+  assert.equal(settingsDir('/AS', undefined, {}), '/AS/Binary');
+  assert.equal(settingsDir('/AS', 'Binary Test', {}), '/AS/Binary Test');
+  assert.equal(settingsDir('/AS', 'Binary', { BINARY_ELECTRON_DIR: '/x/y' }), '/x/y');
   assert.equal(binaryHome({ BINARY_HOME: '/sb' }), '/sb');
 });
 

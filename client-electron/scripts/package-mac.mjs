@@ -1,15 +1,17 @@
 #!/usr/bin/env node
-// Builds "Binary Electron.app", a macOS app of its own next to the native
-// Binary.app, from the Electron distribution in node_modules (no packaging
-// dependency):
+// Builds Binary.app, the macOS client, from the Electron distribution in
+// node_modules (no packaging dependency):
 //
-//   make electron                       (from the repository root) or
+//   make app                            (from the repository root) or
 //   node scripts/package-mac.mjs        OUT=<folder> (default <repo>/dist), UNIVERSAL=1 for arm64 + x86_64
 //   PACKAGE_TEST=1 OUT=<folder> node scripts/package-mac.mjs
-//                                       the test bundle for the end-to-end runs: "Binary Electron Test.app",
-//                                       bundle id dev.binary.electron.test, its own default settings folder,
+//                                       the test bundle for the end-to-end runs: "Binary Test.app",
+//                                       bundle id dev.binary.client.test, its own default settings folder,
 //                                       with the test hooks and the BINARY_ELECTRON_E2E driver loader; OUT is
 //                                       required and may not be the repository's dist/
+//   NAME="Binary PR 12" BUNDLE_ID=dev.binary.client.try.pr-12 node scripts/package-mac.mjs
+//                                       another name and id, for a build run beside the installed
+//                                       one (scripts/try-branch.sh); the id must not be dev.binary.client
 //
 // The production bundle has no test code at all (build-time constants,
 // src/build-flags.d.ts); its archive is checked before it is signed
@@ -19,18 +21,19 @@
 //    package.json without devDependencies go into Contents/Resources/app.asar,
 //    whose header hash goes into Info.plist (ElectronAsarIntegrity).
 // 2. Electron.app is copied and renamed: the executable, the four helpers
-//    and their Info.plists ("Binary Electron Helper (Renderer)", bundle ids
-//    dev.binary.electron.helper.*), the app's Info.plist (name, bundle id
-//    dev.binary.electron, version from package.json, icon, usage strings).
-//    Electron's default app, its icon and the Chromium locales other than
-//    English and Chinese are left out. Electron's licenses go in Resources.
-// 3. The icon is the native app's (client/Resources/AppIcon.icns), tinted
-//    teal with an orbit badge (badge-icon.swift), so the Dock tells them apart.
+//    and their Info.plists ("Binary Helper (Renderer)", bundle ids
+//    dev.binary.client.helper.*), the app's Info.plist (name, bundle id
+//    dev.binary.client, the id the native macOS app had, so notification and
+//    local-network permissions and the Dock carry over; version from
+//    package.json, icon, usage strings). Electron's default app, its icon and
+//    the Chromium locales other than English and Chinese are left out.
+//    Electron's licenses go in Resources.
+// 3. The icon is build/icon.icns, the Binary icon.
 // 4. Fuses (fuses.mjs): no ELECTRON_RUN_AS_NODE, no NODE_OPTIONS, no
 //    --inspect / SIGUSR1 inspector, the app only from app.asar and its
 //    integrity checked, no extra file:// privileges.
-// 5. Signed ad hoc, as the native build is, with the hardened runtime and
-//    the entitlements Electron needs (entitlements.plist).
+// 5. Signed ad hoc, with the hardened runtime and the entitlements Electron
+//    needs (entitlements.plist).
 //
 // UNIVERSAL=1 also fetches Electron for the other architecture (the same
 // version, checked against electron's own checksums.json, through
@@ -50,8 +53,12 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..');
 const REPO = resolve(ROOT, '..');
 const TEST = process.env.PACKAGE_TEST === '1';
-const NAME = TEST ? 'Binary Electron Test' : 'Binary Electron';
-const BUNDLE_ID = TEST ? 'dev.binary.electron.test' : 'dev.binary.electron';
+const NAME = process.env.NAME || (TEST ? 'Binary Test' : 'Binary');
+const BUNDLE_ID = process.env.BUNDLE_ID || (TEST ? 'dev.binary.client.test' : 'dev.binary.client');
+// Another name keeps its own id, so the system never takes it for the installed Binary.
+if (NAME !== 'Binary' && BUNDLE_ID === 'dev.binary.client') throw new Error(`"${NAME}" needs a BUNDLE_ID of its own (not dev.binary.client)`);
+if (!/^[A-Za-z0-9 ._-]+$/.test(NAME)) throw new Error(`NAME may hold letters, digits, spaces, dots, dashes and underscores only: ${NAME}`);
+if (!/^[A-Za-z0-9.-]+$/.test(BUNDLE_ID)) throw new Error(`BUNDLE_ID may hold letters, digits, dots and dashes only: ${BUNDLE_ID}`);
 const ELECTRON = join(ROOT, 'node_modules/electron');
 const HELPERS = [['', 'helper'], [' (GPU)', 'helper.GPU'], [' (Plugin)', 'helper.Plugin'], [' (Renderer)', 'helper.Renderer']];
 // Chromium's UI strings (context menus, dialogs) in the app's two languages; the rest fall back to English.
@@ -70,7 +77,7 @@ const step = (s) => console.log(`[package] ${s}`);
 
 if (process.platform !== 'darwin') throw new Error('package-mac.mjs builds a macOS app; run it on a Mac');
 
-const stage = mkdtempSync(join(tmpdir(), 'binary-electron-package-'));
+const stage = mkdtempSync(join(tmpdir(), 'binary-package-'));
 try {
   // 1. The app code.
   step('production build');
@@ -113,8 +120,7 @@ try {
   const asar = archive;
   rmSync(join(resources, 'default_app.asar'), { force: true });
   rmSync(join(resources, 'electron.icns'), { force: true });
-  copyFileSync(join(REPO, 'client/Resources/AppIcon.icns'), join(resources, 'AppIcon.icns'));
-  makeIcon(join(resources, 'AppIcon.icns'), stage);
+  copyFileSync(join(ROOT, 'build/icon.icns'), join(resources, 'AppIcon.icns'));
   copyFileSync(join(ELECTRON, 'dist/LICENSE'), join(resources, 'LICENSE.electron.txt'));
   copyFileSync(join(ELECTRON, 'dist/LICENSES.chromium.html'), join(resources, 'LICENSES.chromium.html'));
   const fwResources = join(frameworks, 'Electron Framework.framework/Versions/A/Resources');
@@ -233,15 +239,4 @@ function mergeUniversal(base, other) {
     }
   };
   walk(other);
-}
-
-/** The badged icon (badge-icon.swift); the native icon as it is when Swift is not available. */
-function makeIcon(icns, work) {
-  const iconset = join(work, 'AppIcon.iconset');
-  const r = spawnSync('swift', [join(HERE, 'badge-icon.swift'), join(REPO, 'client/Resources/AppIcon.icns'), iconset], { stdio: ['ignore', 'inherit', 'inherit'] });
-  if (r.status !== 0) {
-    console.warn('[package] warning: could not badge the icon (swift failed); using the native app icon');
-    return;
-  }
-  run('iconutil', ['-c', 'icns', iconset, '-o', icns]);
 }

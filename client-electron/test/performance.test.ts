@@ -125,7 +125,7 @@ test('ps and /proc readings: the main thread\'s CPU time', () => {
   assert.equal(psTimeMs(''), null);
   const ps = [
     'USER     PID   TT   %CPU STAT PRI     STIME     UTIME COMMAND                    ',
-    'me     7251   ??   10.0 S    20T   0:00.05   0:01.51 /Applications/Binary Electron.app/Contents/Fr   0:01.51   0:00.05',
+    'me     7251   ??   10.0 S    20T   0:00.05   0:01.51 /Applications/Binary.app/Contents/Framew   0:01.51   0:00.05',
     '       7251         0.0 S    20T   0:00.00   0:00.30           0:00.30   0:00.00',
     '',
   ].join('\n');
@@ -139,14 +139,14 @@ test('ps and /proc readings: the main thread\'s CPU time', () => {
 test('footprint output: phys_footprint per process', () => {
   const one = [
     '======================================================================',
-    'Binary Electron Helper (Renderer) [68317]: 64-bit    Footprint: 161597240 B (16384 bytes per page)',
+    'Binary Helper (Renderer) [68317]: 64-bit    Footprint: 161597240 B (16384 bytes per page)',
     '======================================================================',
     '',
     'Auxiliary data:',
     '    phys_footprint: 161630008 B',
     '    phys_footprint_peak: 161810232 B',
     '',
-    'Binary Electron [68308]: 64-bit    Footprint: 66226000 B (16384 bytes per page)',
+    'Binary [68308]: 64-bit    Footprint: 66226000 B (16384 bytes per page)',
     'Summary Footprint: 812616896 B',
   ].join('\n');
   assert.deepEqual([...parseFootprint(one)], [[68317, 161630008], [68308, 66226000]]);

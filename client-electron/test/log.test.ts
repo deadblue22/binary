@@ -33,8 +33,8 @@ test('AppLog: lines with time, source and level; secrets scrubbed; mode 0600; ro
     assert.equal(statSync(log.path).mode & 0o777, 0o600);
     for (let i = 0; i < 40; i++) log.info('main', `line ${i} ${'x'.repeat(40)}`);
     assert.ok(statSync(log.path).size <= 400);
-    for (const n of [1, 2, 3]) assert.ok(existsSync(join(dir, `binary-electron.${n}.log`)), `rotated file ${n}`);
-    assert.ok(!existsSync(join(dir, 'binary-electron.4.log')));
+    for (const n of [1, 2, 3]) assert.ok(existsSync(join(dir, `binary.${n}.log`)), `rotated file ${n}`);
+    assert.ok(!existsSync(join(dir, 'binary.4.log')));
     assert.match(readFileSync(log.path, 'utf8'), /line 39/);
   } finally {
     rmSync(dir, { recursive: true, force: true });

@@ -1,5 +1,5 @@
 // Files in the client's settings folder (BINARY_ELECTRON_DIR or
-// ~/Library/Application Support/Binary Electron): JSON read and atomic write,
+// ~/Library/Application Support/Binary): JSON read and atomic write,
 // private (0600) where the Swift client keeps them so. Renderers reach these
 // only through the `files:*` IPC calls, and only for the names listed here.
 
