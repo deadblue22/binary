@@ -2,8 +2,11 @@
 // scrolling transcript, and the "Latest" button (bottom right, while the end
 // is out of view). Owns the frame loop, idle measuring, window focus (hover
 // shows only in the active window), the mouse wheel glide while the
-// Appearance setting is on (glide.ts), and the find actions (state/actions.ts:
-// the menu and the configurable shortcuts run them).
+// Appearance setting is on (glide.ts), the performance overlay while View →
+// Show Performance is on (app/performance-hud.ts: over the transcript's top
+// right corner, or the same corner of the detail when no session shows), and
+// the find actions (state/actions.ts: the menu and the configurable
+// shortcuts run them).
 
 import { tr } from '../../shared/i18n.ts';
 import { esc } from '../ui/html.ts';
@@ -17,6 +20,8 @@ import { appearance, theme } from '../state/appearance.ts';
 import { signal } from '@preact/signals';
 import { registerAction } from '../state/actions.ts';
 import { draft } from '../state/navigation.ts';
+import { PerformanceHud } from '../app/performance-hud.ts';
+import { bridge, hasBridge } from '../ui/bridge.ts';
 
 export class TranscriptPane {
   readonly el: HTMLElement;
@@ -73,6 +78,24 @@ export class TranscriptPane {
       glide?.destroy();
       glide = null;
     });
+    // The performance overlay, likewise: off, nothing of it runs. It keeps below the find bar while that shows.
+    let hud: PerformanceHud | null = null;
+    let findSize: ResizeObserver | null = null;
+    const dropHud = () => {
+      findSize?.disconnect();
+      findSize = null;
+      hud?.destroy();
+      hud = null;
+    };
+    const stopHud = appearance.subscribe((a) => {
+      if (a.performanceHUD && !hud) {
+        const h = new PerformanceHud(host, { onSample: (fn) => (hasBridge() ? bridge().onPerformanceSample(fn) : () => {}) });
+        hud = h;
+        findSize = new ResizeObserver(([e]) => h.el.style.setProperty('--perf-top', `${e.borderBoxSize[0]?.blockSize ?? 0}px`));
+        findSize.observe(this.find.el);
+      } else if (!a.performanceHUD && hud) dropHud();
+    });
+    this.cleanup.push(stopHud, dropHud);
 
     const onResize = () => t.markResized();
     window.addEventListener('resize', onResize);

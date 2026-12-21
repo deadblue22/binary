@@ -37,6 +37,7 @@ const bridge: Bridge = {
   getAppearance: () => ipcRenderer.invoke('appearance:get'),
   setAppearance: (patch) => ipcRenderer.invoke('appearance:set', patch),
   onAppearance: (fn) => listen('appearance', fn),
+  onPerformanceSample: (fn) => listen('perf:sample', fn),
   showMenu: (items, at) => ipcRenderer.invoke('ui:menu', items, at),
   messageBox: (spec) => ipcRenderer.invoke('ui:message-box', spec),
   openSettings: (tab, addServer) => ipcRenderer.invoke('settings:open', tab, addServer),

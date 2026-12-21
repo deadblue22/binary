@@ -381,3 +381,34 @@ html:not(.inactive) .md .md-copy:hover { background: var(--hover); color: var(--
 
 /* The wheel glide (glide.ts) animates the column's transform: a layer of its own while the setting is on. */
 .transcript .column.glides { will-change: transform; }
+
+/* ---- performance overlay (View → Show Performance, app/performance-hud.ts) ---------------------------- */
+
+/* 10 px inside the transcript's viewport's top right corner: the pane's, or below the find bar while that shows
+   (pane.ts sets --perf-top to its height). No anchor positioning: an anchored box lays out its containing block
+   again on every change, a plain absolute one only itself. Above the new-session, welcome, empty and loading views. */
+.perf-hud {
+  position: absolute; z-index: 4;
+  top: calc(var(--perf-top, 0px) + 10px); right: 10px;
+  /* Also with no session shown: the pane is hidden then, and fills the same area under the toolbar. */
+  visibility: visible;
+  pointer-events: none; user-select: none;
+  display: grid; grid-template-columns: auto auto; column-gap: 12px; row-gap: 2px;
+  box-sizing: border-box; padding: 6px 8px;
+  font: var(--caption) var(--font); font-variant-numeric: tabular-nums; white-space: pre;
+  color: var(--text-muted);
+  background: color-mix(in srgb, var(--surface) 85%, transparent);
+  border: 1px solid var(--border); border-radius: var(--control-corner);
+}
+/* Once measured (performance-hud.ts fit()): a fixed size and full containment, so an update lays out and paints this box only. */
+.perf-hud.sized { contain: strict; }
+.perf-line { display: contents; }
+/* The value column keeps the width of "00.0 ms · 00 dropped", values on the right, so the panel never changes size. */
+.perf-value { display: grid; justify-items: end; }
+.perf-value > * { grid-area: 1 / 1; }
+.perf-sizer { visibility: hidden; }
+.perf-line.warning { color: var(--warning); }
+.perf-line.danger { color: var(--danger); }
+/* A 1 px opacity animation on the compositor: every refresh has damage, so frame callbacks never pause (the benchmark's keepalive). */
+.perf-keepawake { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; background: var(--surface); opacity: 0.98; will-change: opacity; animation: perf-keepawake 1s linear infinite; }
+@keyframes perf-keepawake { from { opacity: 0.98; } to { opacity: 1; } }

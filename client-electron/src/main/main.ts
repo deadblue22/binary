@@ -23,6 +23,7 @@ import { installGitHubIpc } from './github.ts';
 import { acceptLanguage, tr } from '../shared/i18n.ts';
 import { ShortcutStore } from './shortcuts.ts';
 import { AppMenu } from './menu.ts';
+import { installPerformanceHud } from './performance-hud.ts';
 import { Notifier, type NotifierSink } from './notifier.ts';
 import { flushWindow, runQuitHooks } from './lifecycle.ts';
 import { MIN_HEIGHT, minWidth, readFrame, usableFrame, writeFrame, type WindowFrame } from './window-state.ts';
@@ -383,6 +384,8 @@ app.whenReady().then(async () => {
   shortcuts.load();
   shortcuts.install();
   menu.install();
+  // View → Show Performance: the main process's readings for the overlay, only while it shows.
+  installPerformanceHud(appearance, mainWindow);
   // The main window's selection, for the next main window (the Swift Navigation store outlives windows).
   ipcMain.on('shell:selection', (e, ref: { server: string; session: string } | null) => {
     if (e.sender === mainWindow()?.webContents) lastSelection = ref;

@@ -2,6 +2,7 @@
 // reaches it through `bridge()` (renderer/ui/bridge.ts).
 
 import type { Appearance } from './appearance.ts';
+import type { PerformanceSample } from './performance.ts';
 import type { MenuItemSpec, MessageBoxResult, MessageBoxSpec } from './menu.ts';
 import type { ShortcutOverrides } from './shortcuts.ts';
 import type { GitHubIssueDetails } from './github-issue.ts';
@@ -69,6 +70,8 @@ export interface Bridge {
   getAppearance(): Promise<Appearance>;
   setAppearance(patch: Partial<Appearance>): Promise<Appearance>;
   onAppearance(fn: (a: Appearance) => void): () => void;
+  /** Main window, while the performance overlay shows: the main process's readings, twice a second (src/main/performance-hud.ts). */
+  onPerformanceSample(fn: (s: PerformanceSample) => void): () => void;
 
   // Native UI.
   /** Pops up a native menu at (x, y) in window coordinates (or at the mouse); resolves to the chosen item's id, or null. */
