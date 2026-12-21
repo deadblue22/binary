@@ -5,9 +5,13 @@ import { PALETTES, PALETTE_TOKENS, cssVar } from '../src/renderer/theme/palette.
 import { themeCss } from '../src/renderer/theme/theme.ts';
 
 test('appearance.json: defaults, unknown values, the Swift file shape', () => {
-  assert.deepEqual(normalizeAppearance(undefined), { style: 'binary', mode: 'system', fontSize: 'medium', language: 'en', inspector: true });
-  assert.deepEqual(normalizeAppearance({ style: 'primary', mode: 'dark', fontSize: 'huge', language: 'fr', inspector: false }), { style: 'primary', mode: 'dark', fontSize: 'medium', language: 'en', inspector: false });
-  assert.deepEqual(Object.keys(storedAppearance(normalizeAppearance({}))), ['fontSize', 'inspector', 'language', 'mode', 'style']);
+  assert.deepEqual(normalizeAppearance(undefined), { style: 'binary', mode: 'system', fontSize: 'medium', language: 'en', inspector: true, wheelGlide: true });
+  assert.deepEqual(normalizeAppearance({ style: 'primary', mode: 'dark', fontSize: 'huge', language: 'fr', inspector: false, wheelGlide: false }), { style: 'primary', mode: 'dark', fontSize: 'medium', language: 'en', inspector: false, wheelGlide: false });
+  // A file written before the setting existed (or by hand) glides.
+  assert.equal(normalizeAppearance({ style: 'primary' }).wheelGlide, true);
+  assert.equal(normalizeAppearance({ wheelGlide: 'no' }).wheelGlide, true);
+  assert.deepEqual(Object.keys(storedAppearance(normalizeAppearance({}))), ['fontSize', 'inspector', 'language', 'mode', 'style', 'wheelGlide']);
+  assert.equal(storedAppearance(normalizeAppearance({ wheelGlide: false })).wheelGlide, false);
 });
 
 test('text size steps stop at the ends', () => {

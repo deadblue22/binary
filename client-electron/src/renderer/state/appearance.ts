@@ -3,7 +3,7 @@
 // the UI language, and the text size actions (Bigger, Smaller, Default Text
 // Size; disabled at the ends of the range).
 //
-//   appearance.value            {style, mode, fontSize, language, inspector}
+//   appearance.value            {style, mode, fontSize, language, inspector, wheelGlide}
 //   theme.value                 {style, level, lang, base, scale, size (per role), lineSpacing, readingWidth, shape}: read it to re-render on a change
 //   setAppearance({ style: 'primary' })
 //   lang.value                  'en' | 'zh': views that cache text key on it

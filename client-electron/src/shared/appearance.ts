@@ -1,7 +1,8 @@
 // The appearance settings (Views/Theme.swift AppearanceStore): style, light /
-// dark mode, text size, UI language and whether the inspector is open,
-// persisted to appearance.json as {fontSize, inspector, language, mode,
-// style} with the Swift client's raw values. The main process owns the
+// dark mode, text size, UI language, whether the inspector is open and
+// whether a mouse wheel glides the transcript, persisted to appearance.json
+// as {fontSize, inspector, language, mode, style, wheelGlide} with the Swift
+// client's raw values. The main process owns the
 // stored copy (src/main/appearance.ts); renderers read and change it through
 // the bridge (renderer/state/appearance.ts). Pure functions only, so the main
 // process, renderers and tests share them.
@@ -18,6 +19,8 @@ export interface Appearance {
   language: AppLanguage;
   /** Whether the session info panel on the right is open. */
   inspector: boolean;
+  /** Mouse wheel steps in the transcript travel 2.5 times as far and ease to a stop (transcript/glide.ts). */
+  wheelGlide: boolean;
 }
 
 export const STYLES: readonly ThemeStyle[] = ['binary', 'primary'];
@@ -25,8 +28,8 @@ export const MODES: readonly AppearanceMode[] = ['system', 'light', 'dark'];
 export const FONT_SIZES: readonly FontSizeLevel[] = ['small', 'medium', 'large', 'xlarge'];
 export const LANGUAGES: readonly AppLanguage[] = ['en', 'zh'];
 
-/** Defaults: Binary style, the system's mode, medium text, English (no locale detection), inspector open. */
-export const DEFAULT_APPEARANCE: Appearance = { style: 'binary', mode: 'system', fontSize: 'medium', language: 'en', inspector: true };
+/** Defaults: Binary style, the system's mode, medium text, English (no locale detection), inspector open, wheel glide on. */
+export const DEFAULT_APPEARANCE: Appearance = { style: 'binary', mode: 'system', fontSize: 'medium', language: 'en', inspector: true, wheelGlide: true };
 
 /** Body text size in points per level (FontSizeLevel.base). */
 export const BASE_SIZE: Record<FontSizeLevel, number> = { small: 13, medium: 14.5, large: 16, xlarge: 18 };
@@ -42,12 +45,13 @@ export function normalizeAppearance(raw: unknown): Appearance {
     fontSize: pick(FONT_SIZES, o.fontSize, DEFAULT_APPEARANCE.fontSize),
     language: pick(LANGUAGES, o.language, DEFAULT_APPEARANCE.language),
     inspector: typeof o.inspector === 'boolean' ? o.inspector : DEFAULT_APPEARANCE.inspector,
+    wheelGlide: typeof o.wheelGlide === 'boolean' ? o.wheelGlide : DEFAULT_APPEARANCE.wheelGlide,
   };
 }
 
 /** The file's shape, keys sorted as the Swift client writes them. */
 export function storedAppearance(a: Appearance): Record<string, unknown> {
-  return { fontSize: a.fontSize, inspector: a.inspector, language: a.language, mode: a.mode, style: a.style };
+  return { fontSize: a.fontSize, inspector: a.inspector, language: a.language, mode: a.mode, style: a.style, wheelGlide: a.wheelGlide };
 }
 
 /** One text size up (+1) or down (-1), stopping at the ends (AppearanceStore.step). */
