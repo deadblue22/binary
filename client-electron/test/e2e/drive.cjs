@@ -242,7 +242,7 @@ exports.run = async ({ win, evaluate, openSettings }) => {
   await until('appearance.json saved', `return true`);
   for (let i = 0; i < 40 && readJson('appearance.json')?.fontSize !== 'medium'; i++) await sleep(50);
   const ap = readJson('appearance.json');
-  if (JSON.stringify(Object.keys(ap)) !== JSON.stringify(['fontSize', 'inspector', 'language', 'mode', 'style'])) throw new Error('appearance.json keys ' + JSON.stringify(ap));
+  if (JSON.stringify(Object.keys(ap)) !== JSON.stringify(['fontSize', 'inspector', 'language', 'mode', 'style', 'wheelGlide'])) throw new Error('appearance.json keys ' + JSON.stringify(ap));
   log('text size: Bigger Text to Extra Large (then disabled), Default Text Size back to Medium; appearance.json', JSON.stringify(ap));
 
   // 9. The Settings window: a window of its own on the same page, with its own port to the network process.
@@ -297,6 +297,16 @@ exports.run = async ({ win, evaluate, openSettings }) => {
   await sclick(segment('System'));
   await sclick(`document.querySelectorAll('.ap-card')[0]`);
   await until('Binary again', `return document.documentElement.dataset.style === 'binary'`);
+  // The mouse wheel glide switch, after the text size: off in every window and in appearance.json, then on again.
+  const glideSwitch = `document.querySelector('.ap-glide .k-switch input')`;
+  await suntil('glide switch on, after the text size', `const g = document.querySelector('.ap-glide'); return g && g.previousElementSibling?.querySelector('.ap-size') && g.textContent.includes('Glide mouse wheel scrolling') && g.textContent.includes('Trackpads are not affected.') && ${glideSwitch}.checked`);
+  await sclick(glideSwitch);
+  await until('glide off in the main window', `return !document.querySelector('.transcript .column').classList.contains('glides')`);
+  for (let i = 0; i < 40 && readJson('appearance.json')?.wheelGlide !== false; i++) await sleep(50);
+  if (readJson('appearance.json')?.wheelGlide !== false) throw new Error('wheelGlide not saved');
+  await sclick(glideSwitch);
+  await until('glide on again', `return document.querySelector('.transcript .column').classList.contains('glides')`);
+  log('Settings: the mouse wheel glide switched off and on (both windows, appearance.json)');
 
   // 10. Language: the whole UI switches; streams reconnect (the server words its text in the new language).
   await sclick(segment('中文'));

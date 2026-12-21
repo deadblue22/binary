@@ -24,6 +24,9 @@
 // the packaged test bundle (the production bundle has no driver loader):
 //   PACKAGE_TEST=1 OUT=$PWD/out node scripts/package-mac.mjs && E2E_APP="$PWD/out/Binary Electron Test.app" E2E_PORT=7430 node test/e2e/run.mjs
 //
+// glide.cjs measures the mouse wheel glide with the setting on and off, and a
+// trackpad gesture beside it.
+//
 // tools.cjs opens every kind of tool card, copies a code block and opens
 // file links in the preview (an HTML page with relative assets, isolated
 // from the app).
@@ -184,6 +187,10 @@ try {
   if (code === 0 && want('tools')) {
     // Every tool card, Markdown (Copy, links in text, quotes and tables), the file preview and its isolation (tools.cjs).
     code = await runApp('tools.cjs');
+  }
+  if (code === 0 && want('glide')) {
+    // The mouse wheel glide, on and off, against Chromium's own wheel and a trackpad gesture (glide.cjs).
+    code = await runApp('glide.cjs');
   }
   if (code === 0 && want('newsession')) {
     // The new-session screen, projects, the directory browser and Agent settings (newsession.cjs).
