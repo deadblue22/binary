@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ACTION_IDS, CMD, CTRL, OPT, SHIFT, RunDeduper, ShortcutSet, chord, chordAccelerator, chordFromKey, chordLabel, chordText,
+  ACTION_IDS, ACTION_TITLES, CMD, CTRL, DEFAULTS, OPT, SHIFT, SHORTCUT_GROUPS, RunDeduper, ShortcutSet, chord, chordAccelerator, chordFromKey, chordLabel, chordText,
   isReserved, parseChord, type KeyLike,
 } from '../src/shared/shortcuts.ts';
 
@@ -132,6 +132,26 @@ test('⌘+arrows: off removes every one, on restores the free defaults', () => {
   const full = new ShortcutSet({ lowerEffort: ['cmd 1', 'cmd 2'] });
   full.commandArrows = true;
   assert.deepEqual(full.keys('lowerEffort').map(chordText), ['cmd 1', 'cmd 2']);
+});
+
+test('Show Performance: ⌥⌘P by default (Ctrl+Alt+P elsewhere), in the View group, configurable like the others', () => {
+  assert.deepEqual(DEFAULTS.performanceHUD.map(chordText), ['opt cmd p']);
+  assert.ok(!isReserved(chord('p', CMD | OPT)));
+  assert.equal(ACTION_TITLES.performanceHUD, 'Show Performance');
+  assert.equal(chordLabel(chord('p', CMD | OPT), 'darwin'), '⌥⌘P');
+  assert.equal(chordLabel(chord('p', CMD | OPT), 'win32'), 'Ctrl+Alt+P');
+  assert.equal(chordAccelerator(chord('p', CMD | OPT), 'linux'), 'Control+Alt+P');
+  assert.deepEqual(SHORTCUT_GROUPS.find((g) => g.title === 'View')!.actions, ['toggleSidebar', 'sessionInfo', 'biggerText', 'smallerText', 'defaultTextSize', 'performanceHUD']);
+  // The defaults hold no chord twice.
+  const all = ACTION_IDS.flatMap((id) => DEFAULTS[id].map(chordText));
+  assert.equal(new Set(all).size, all.length);
+  const s = new ShortcutSet();
+  assert.equal(s.index().get('opt cmd p'), 'performanceHUD');
+  assert.equal(chordText(chordFromKey(key({ key: 'π', code: 'KeyP', metaKey: true, altKey: true }), 'darwin')!), 'opt cmd p');
+  assert.equal(chordText(chordFromKey(key({ key: 'p', code: 'KeyP', ctrlKey: true, altKey: true }), 'win32')!), 'opt cmd p');
+  s.assign(chord('y', CMD | OPT), 'performanceHUD', 0);
+  assert.deepEqual(new ShortcutSet(s.toJSON()).keys('performanceHUD').map(chordText), ['opt cmd y']);
+  assert.deepEqual(s.toJSON(), { performanceHUD: ['opt cmd y'] });
 });
 
 test('the key index follows the set', () => {

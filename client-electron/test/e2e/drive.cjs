@@ -242,7 +242,7 @@ exports.run = async ({ win, evaluate, openSettings }) => {
   await until('appearance.json saved', `return true`);
   for (let i = 0; i < 40 && readJson('appearance.json')?.fontSize !== 'medium'; i++) await sleep(50);
   const ap = readJson('appearance.json');
-  if (JSON.stringify(Object.keys(ap)) !== JSON.stringify(['fontSize', 'inspector', 'language', 'mode', 'style', 'wheelGlide'])) throw new Error('appearance.json keys ' + JSON.stringify(ap));
+  if (JSON.stringify(Object.keys(ap)) !== JSON.stringify(['fontSize', 'inspector', 'language', 'mode', 'performanceHUD', 'style', 'wheelGlide'])) throw new Error('appearance.json keys ' + JSON.stringify(ap));
   log('text size: Bigger Text to Extra Large (then disabled), Default Text Size back to Medium; appearance.json', JSON.stringify(ap));
 
   // 9. The Settings window: a window of its own on the same page, with its own port to the network process.

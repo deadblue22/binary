@@ -76,7 +76,7 @@ export function registeredActions(): string[] {
 const DEFAULT_KEYS: Record<ActionId, string> = {
   newSession: '⌘N', find: '⌘F', searchSessions: '⌘K', previousSession: '⌥⌘↑', nextSession: '⌥⌘↓', interrupt: '⌘.',
   lowerEffort: '⌘[', raiseEffort: '⌘]', previousModel: '⌘↑', nextModel: '⌘↓',
-  toggleSidebar: '⌘B', sessionInfo: '⌥⌘I', biggerText: '⌘+', smallerText: '⌘-', defaultTextSize: '⌘0',
+  toggleSidebar: '⌘B', sessionInfo: '⌥⌘I', biggerText: '⌘+', smallerText: '⌘-', defaultTextSize: '⌘0', performanceHUD: '⌥⌘P',
   previousMatch: '⇧⌘G', nextMatch: '⌘G', refreshSubagent: '⌘R',
 };
 

@@ -59,7 +59,7 @@ test('Show in Sidebar: the last visible server stays', () => {
 });
 
 test('actions registry: register, enabled signal, run, replace and remove', () => {
-  assert.ok(ACTION_IDS.includes('biggerText') && ACTION_IDS.length === 18);
+  assert.ok(ACTION_IDS.includes('biggerText') && ACTION_IDS.includes('performanceHUD') && ACTION_IDS.length === 19);
   const on = signal(true);
   let ran = 0;
   const off = registerAction('find', { run: () => ran++, enabled: () => on.value });

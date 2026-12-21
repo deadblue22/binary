@@ -15,7 +15,7 @@
 export const ACTION_IDS = [
   'newSession', 'find', 'searchSessions', 'previousSession', 'nextSession', 'interrupt',
   'lowerEffort', 'raiseEffort', 'previousModel', 'nextModel',
-  'toggleSidebar', 'sessionInfo', 'biggerText', 'smallerText', 'defaultTextSize',
+  'toggleSidebar', 'sessionInfo', 'biggerText', 'smallerText', 'defaultTextSize', 'performanceHUD',
   'previousMatch', 'nextMatch', 'refreshSubagent',
 ] as const;
 
@@ -118,6 +118,7 @@ export const DEFAULTS: Record<ActionId, Chord[]> = {
   biggerText: [chord('+')],
   smallerText: [chord('-')],
   defaultTextSize: [chord('0')],
+  performanceHUD: [chord('p', CMD | OPT)],
   previousMatch: [chord('g', CMD | SHIFT)],
   nextMatch: [chord('g')],
   refreshSubagent: [chord('r')],
@@ -145,6 +146,7 @@ export const ACTION_TITLES: Record<ActionId, string> = {
   biggerText: 'Bigger Text',
   smallerText: 'Smaller Text',
   defaultTextSize: 'Default Text Size',
+  performanceHUD: 'Show Performance',
   previousMatch: 'Previous Match',
   nextMatch: 'Next Match',
   refreshSubagent: 'Refresh Subagent',
@@ -154,7 +156,7 @@ export const ACTION_TITLES: Record<ActionId, string> = {
 export const SHORTCUT_GROUPS: { title: string; actions: ActionId[] }[] = [
   { title: 'Session', actions: ['newSession', 'find', 'searchSessions', 'previousSession', 'nextSession', 'interrupt'] },
   { title: 'Effort and Model', actions: ['lowerEffort', 'raiseEffort', 'previousModel', 'nextModel'] },
-  { title: 'View', actions: ['toggleSidebar', 'sessionInfo', 'biggerText', 'smallerText', 'defaultTextSize'] },
+  { title: 'View', actions: ['toggleSidebar', 'sessionInfo', 'biggerText', 'smallerText', 'defaultTextSize', 'performanceHUD'] },
   { title: 'Conversation', actions: ['previousMatch', 'nextMatch', 'refreshSubagent'] },
 ];
 
