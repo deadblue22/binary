@@ -13,6 +13,7 @@
 //            [--overscan <viewports>] [--premeasure on|off] [--keepalive on|off]
 //            [--shots <dir>] [--slow-frames] [--fault measure|anchor]
 //            [--inspector on|off]   (or BENCH_INSPECTOR=1: the real inspector column beside the transcript, its summary updated every second)
+//            [--wheel-glide on|off] (or BENCH_WHEEL_GLIDE=0: the mouse wheel glide, on by default as in the app)
 
 import { app, BrowserWindow, ipcMain, protocol, screen, type Display } from 'electron';
 import { createHash } from 'node:crypto';
@@ -52,6 +53,7 @@ if (!opts.scenario || !opts.fixture || !opts.out) {
 
 const DIST = path.join(__dirname, '..');
 const inspector = (args.inspector ?? (process.env.BENCH_INSPECTOR === '1' ? 'on' : 'off')) === 'on';
+const wheelGlide = (args['wheel-glide'] ?? (process.env.BENCH_WHEEL_GLIDE === '0' ? 'off' : 'on')) !== 'off';
 /** The inspector's default width at the medium text size, plus its divider. */
 const INSPECTOR_PX = 281;
 const scenario = JSON.parse(fs.readFileSync(opts.scenario, 'utf8'));
@@ -320,6 +322,7 @@ app.whenReady().then(async () => {
       premeasure: (args.premeasure ?? 'on') !== 'off',
       keepalive: (args.keepalive ?? 'on') !== 'off',
       inspector,
+      wheelGlide,
     };
   });
   ipcMain.handle('bench:metrics', async () => {

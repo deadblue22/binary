@@ -6,13 +6,14 @@
 
 import { Transcript, type Row } from '../src/renderer/transcript/transcript.ts';
 import { KIND } from '../src/renderer/transcript/prep.ts';
+import { WheelGlide } from '../src/renderer/transcript/glide.ts';
 import type { FromWorker, ToWorker } from '../src/renderer/transcript/worker-protocol.ts';
 import { Checker, quantiles, type CheckResult } from './metrics.ts';
 
 interface Host {
   config(): Promise<{
     scenario: Scenario; fixtureUrl: string; refreshHz: number; checks: boolean; input: string; overscan: number;
-    shots: boolean; debug: boolean; fault: 'measure' | 'anchor' | null; premeasure: boolean; keepalive: boolean; inspector?: boolean;
+    shots: boolean; debug: boolean; fault: 'measure' | 'anchor' | null; premeasure: boolean; keepalive: boolean; inspector?: boolean; wheelGlide?: boolean;
   }>;
   metrics(): Promise<Metrics>;
   /** The host's monotonic clock (Chromium TimeTicks = mach_absolute_time), in seconds, or null. */
@@ -41,9 +42,13 @@ const period = 1000 / cfg.refreshHz;
 // The real inspector column beside the transcript (--inspector on / BENCH_INSPECTOR=1).
 if (cfg.inspector) (await import('./inspector.tsx')).mountInspector(document.body);
 const tr = new Transcript(scroller, { overscan: cfg.overscan, fault: cfg.fault });
+// The mouse wheel glide, as the app installs it with the setting on (its listener and the column's layer).
+if (cfg.wheelGlide) new WheelGlide(tr);
 const checker = new Checker(tr, scroller);
 const invalid: string[] = [];
-const extra: Record<string, unknown> & { notes: string[]; pages: number; toggleScrolledIntoView: number } = { pages: 0, toggleScrolledIntoView: 0, notes: [] };
+const extra: Record<string, unknown> & { notes: string[]; pages: number; toggleScrolledIntoView: number } = { pages: 0, toggleScrolledIntoView: 0, notes: [], wheelGlide: !!cfg.wheelGlide, wheelEvents: 0 };
+// Wheel events the page got (the scenarios drive the offset; any here came from a real device over the window).
+window.addEventListener('wheel', () => (extra.wheelEvents as number)++, { passive: true });
 
 // ---- loading ------------------------------------------------------------------
 
