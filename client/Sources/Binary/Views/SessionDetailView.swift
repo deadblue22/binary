@@ -38,6 +38,7 @@ struct SessionDetailView: View {
                     }
             } else {
                 LoadingView()
+                    .performanceHUDCorner()
             }
             if let notice = controller.notice {
                 NoticeBar(text: notice) { controller.notice = nil }

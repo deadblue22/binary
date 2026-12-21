@@ -189,6 +189,7 @@ The app keeps its settings, projects and cache in its own container, in the same
 - Mode: System / Light / Dark.
 - Text size: Small / Medium (default) / Large / Extra Large, also adjustable with ⌘+ / ⌘- / ⌘0.
 - Glide mouse wheel scrolling (on by default): in the conversation, each mouse wheel step travels 2.5 times the system's line step and eases to a stop over 0.2 s; off, a step travels the system's line step, eased over 0.15 s rather than jumped. Trackpads are not affected.
+- View → Show Performance (⌥⌘P, off by default) puts a small panel in the top right corner of the conversation, updated twice a second: `FPS` (frames delivered in the last second / the display's refresh rate; frames are counted even when nothing changes, so an idle window reads e.g. `120 / 120`), `Frame` (the longest frame interval in the last second and the dropped frames, as `bench/SPEC.md` counts them; orange when a frame was dropped, red past four refresh periods), `Main` (the share of the last second the main thread was busy) and `Memory` (the app's physical footprint). It ignores the mouse, and costs nothing while off.
 
 ### Filter sessions and browse activity
 
@@ -291,6 +292,7 @@ The following behavior applies to **Claude Code**.
 | ⌘B | Show / hide sidebar |
 | ⌥⌘↑ / ⌥⌘↓ | Previous / next session (↑ / ↓ also work when the sidebar has focus) |
 | ⌥⌘I | Show / hide session info panel |
+| ⌥⌘P | Show / hide the performance overlay |
 | ⌘. | Interrupt the current turn |
 | ⌘↩ | Allow a permission request / submit an answer / approve a plan; create in the new-session dialog |
 | ⌘R | Refresh subagent conversation |
@@ -325,7 +327,7 @@ For Claude Code, the server checks the model list when a client connects if ther
 
 ### Client local files
 
-All under `~/Library/Application Support/Binary` (change the directory with `BINARY_CLIENT_DIR`): `servers.json` (server list and tokens, mode 0600), `appearance.json` (style, mode, text size, language, panel visibility, wheel glide), `drafts.json` (unsent draft text per session, 0600), `projects.json` (projects: name, server, folder, branch, worktree, environment variables, starred, last used; a copy of what the servers keep, with `projects-sync.json` noting when each server's list last changed), `sidebar.json` (sort order, filter, and per server: collapsed state, pinned, archived, group order, collapsed and expanded state; pinned, archived and the group order are also on the servers), `cache/<server id>/` (local cache, directory 0700 and files 0600, readable only by the current user: `transcripts/` with the latest 200 entries of each conversation, `sessions.json` with the last session list, and `images/`; capped at 200MB in total, evicting least recently used; the bottom of Settings → Servers shows its size, and "Clear Cache" empties it).
+All under `~/Library/Application Support/Binary` (change the directory with `BINARY_CLIENT_DIR`): `servers.json` (server list and tokens, mode 0600), `appearance.json` (style, mode, text size, language, panel visibility, wheel glide, performance overlay), `drafts.json` (unsent draft text per session, 0600), `projects.json` (projects: name, server, folder, branch, worktree, environment variables, starred, last used; a copy of what the servers keep, with `projects-sync.json` noting when each server's list last changed), `sidebar.json` (sort order, filter, and per server: collapsed state, pinned, archived, group order, collapsed and expanded state; pinned, archived and the group order are also on the servers), `cache/<server id>/` (local cache, directory 0700 and files 0600, readable only by the current user: `transcripts/` with the latest 200 entries of each conversation, `sessions.json` with the last session list, and `images/`; capped at 200MB in total, evicting least recently used; the bottom of Settings → Servers shows its size, and "Clear Cache" empties it).
 
 When connected to an older server (without the groups, child sessions or subagents APIs), the related UI is hidden automatically.
 

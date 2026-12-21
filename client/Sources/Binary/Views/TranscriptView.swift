@@ -157,6 +157,8 @@ struct TranscriptView<Source: TranscriptSource>: View {
             }
         }
             .background(theme.c.background)
+            // Before the Latest button, which stays above it.
+            .performanceHUDCorner()
             .overlay(alignment: .bottomTrailing) {
                 if !table.atBottom {
                     Button { table.scrollToBottom() } label: {

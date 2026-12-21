@@ -56,6 +56,7 @@ struct DetailColumn: View {
 
     var body: some View {
         detail
+            .environment(\.performanceHUD, appearance.performanceHUD)
             // Here rather than in the session's view, which is built anew for
             // each session: the panel stays and only its contents change.
             .sessionInspector(isPresented: Binding(get: { appearance.showInspector && nav.draft == nil && (agent != nil || controller != nil) },
@@ -79,6 +80,7 @@ struct DetailColumn: View {
         if let draft = nav.draft {
             NewSessionView(draft: draft)
                 .id(draft.serial)
+                .performanceHUDCorner()
         } else if let agent {
             SubagentDetailView(controller: agent)
                 .id(agent.ref)
@@ -87,8 +89,10 @@ struct DetailColumn: View {
                 .id(controller.ref)
         } else if store.servers.isEmpty {
             WelcomeView()
+                .performanceHUDCorner()
         } else {
             EmptyDetail()
+                .performanceHUDCorner()
         }
     }
 
