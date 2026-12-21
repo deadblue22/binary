@@ -3,8 +3,8 @@
 Binary manages Claude Code, Codex and Antigravity CLI sessions on local and remote machines.
 
 - **binaryd** (server, TypeScript / Node.js): runs on the machine you want to manage (macOS / Linux). Every interaction with Claude Code goes through the **official Claude Agent SDK** (plus the running-session records Claude Code keeps in `~/.claude/sessions`, the same ones `claude agents --json` lists): it doesn't modify Claude Code, doesn't implement internal protocols, and never touches your login credentials.
-- **Binary.app** (client, SwiftUI, macOS 14+): connects to several servers at once to view and work with their sessions.
-- **Binary for iOS** (client, SwiftUI, iOS 17+): the same client on iPhone and iPad, built from the same sources and installed from Xcode onto your own device (see [iPhone and iPad](#iphone-and-ipad)).
+- **Binary.app** (client, Electron, macOS 13+; in `client-electron/`): connects to several servers at once to view and work with their sessions.
+- **Binary for iOS** (client, SwiftUI, iOS 17+; in `client/`): the client on iPhone and iPad, installed from Xcode onto your own device (see [iPhone and iPad](#iphone-and-ipad)).
 
 ![Binary screenshot](docs/screenshot.png)
 
@@ -58,7 +58,7 @@ The Claude-specific features below include transcript indexing for full-text sea
 
 ## Quick start (local)
 
-Requirements: Node.js 20+, Xcode command line tools (Swift 5.10+), and Claude Code signed in (`claude` works in your terminal).
+Requirements: Node.js 22+ (20+ on a machine that only runs the server), and Claude Code signed in (`claude` works in your terminal). Building the app downloads Electron (about 100MB, once) through `npm install` in `client-electron/`.
 
 ```bash
 make all
@@ -78,7 +78,7 @@ The first run creates `~/.binary/server.json` (with a random token, mode 0600). 
 open dist/Binary.app
 ```
 
-The client reads `~/.binary/server.json` automatically and adds a server named "This Mac"; no manual setup needed.
+The client reads `~/.binary/server.json` automatically and adds a server named "This Mac"; no manual setup needed. If you used the earlier native Binary.app or Binary Electron.app on this Mac, see [Settings folder](#settings-folder) for what the first launch does with their settings.
 
 To start the server at login (launchd on macOS, `systemd --user` on Linux; the current `PATH` is recorded so `claude` and the tools it calls can be found):
 
@@ -92,20 +92,33 @@ Stop the running server before upgrading or rebuilding (`npm install` replaces d
 ./server/bin/binaryd service restart --when-idle
 ```
 
-To update from GitHub, `make update` does all of this: it pulls (fast-forward only), rebuilds `dist/Binary.app` if the client changed and binaryd if the server changed, restarts the service when it runs this checkout and that interrupts nothing (when dependencies changed, it waits for that before `npm install`), and quits and reopens Binary.app if it was running from `dist` (Binary Electron.app likewise, when `client-electron/` changed). It only rebuilds what was built here before. If a step fails after the pull, fix it and run `make all`.
+To update from GitHub, `make update` does all of this: it pulls (fast-forward only), rebuilds `dist/Binary.app` if the client (`client-electron/`) changed and binaryd if the server changed, restarts the service when it runs this checkout and that interrupts nothing (when dependencies changed, it waits for that before `npm install`), and quits and reopens Binary.app if it was running from `dist`. It only rebuilds what was built here before. If a step fails after the pull, fix it and run `make all`.
 
 A restart that does interrupt something gives running turns up to 30 seconds to end, and the next binaryd resumes what was still cut off, telling Claude so.
 
-### Binary Electron next to Binary.app
-
-`client-electron/` is a port of the client to Electron. To compare the two in daily use:
+### Building the app
 
 ```bash
-make electron                      # dist/Binary Electron.app (arm64; UNIVERSAL=1 for arm64 + x86_64, OUT=<folder> elsewhere)
-open "dist/Binary Electron.app"
+make app                                    # dist/Binary.app (arm64)
+make app UNIVERSAL=1                        # arm64 + x86_64
+make app OUT=/tmp/elsewhere                 # another folder
 ```
 
-It is a separate app (bundle id `dev.binary.electron`, a teal icon with an orbit badge) with its own settings in `~/Library/Application Support/Binary Electron/`; it never reads or writes Binary.app's. On first run it adds "This Mac" from `~/.binary/server.json`. To bring over the servers Binary.app knows, use Settings → Servers → "Import Servers from Binary…" (it reads Binary.app's `servers.json` only then, lists names and addresses, and adds the ones not there yet with their ids and tokens). Both apps can be connected to the same sessions at once; pins, archive, group order and projects stay in sync through the servers. Its log is `~/Library/Application Support/Binary Electron/logs/binary-electron.log` (Help → Show Log in Finder). See `client-electron/README.md` for details.
+`make app` (`client-electron/scripts/package-mac.mjs`) builds the bundle from the Electron in `client-electron/node_modules`: bundle id `dev.binary.client`, signed ad hoc with the hardened runtime, no test code, no auto-update, telemetry or crash reporting. `make electron` is the old name of `make app` and goes away in the next release. Details, the test bundle and the end-to-end runs are in `client-electron/README.md`.
+
+### Settings folder
+
+The app keeps its settings in `~/Library/Application Support/Binary` (see [Client local files](#client-local-files)). That was the native Binary.app's folder, and the Electron app used `~/Library/Application Support/Binary Electron` before it took the name, so the first launch sorts them out before it opens any file:
+
+1. If `Binary` exists and was not written by this app (it has no `client.json` saying `"app": "electron"`), it is the native app's: it is renamed to `Binary (macOS app backup YYYY-MM-DD)` (with ` 2`, ` 3`… if that name is taken). Nothing in it is changed or deleted.
+2. If `Binary Electron` exists, `client.json` is written into it and it is renamed to `Binary`: servers, sidebar layout, appearance, shortcuts, drafts, cache, window position and logs carry on as they were.
+3. Otherwise a new, empty `Binary` is made, and "This Mac" is added from `~/.binary/server.json`.
+
+Each step is a single rename, so quitting or a crash at any point leaves both sets of settings whole under one of their names, and the next launch finishes the job. While the native Binary.app or Binary Electron.app is still running, nothing is moved: the app asks you to quit them and try again. With `BINARY_ELECTRON_DIR` set, the app uses that folder and moves nothing.
+
+When a backup exists, Settings → Servers → "Import Servers from the macOS App Backup…" (also in the ⋯ menu under the server list) reads the backup's `servers.json` at that moment only, lists names and addresses, and adds the servers not already there (same id or same address) with their ids and tokens.
+
+To undo: quit Binary, rename `Binary` back to `Binary Electron`, then rename the backup back to `Binary`; each older app then finds its folder as before (and the next launch of this app moves them again). The native app's bundle id is the same as this app's (`dev.binary.client`), so notification and local network permissions and the Dock position carry over in either direction.
 
 ## Managing remote servers
 
@@ -142,7 +155,7 @@ It is a separate app (bundle id `dev.binary.electron`, a teal icon with an orbit
 
 ## iPhone and iPad
 
-`client/iOS` is an iOS 17+ app built from the same models, networking, stores and conversation views as the Mac client (those files compile for both platforms), with its own phone navigation, session list and settings. It isn't on the App Store: you build it and install it on your own device.
+`client/iOS` is an iOS 17+ SwiftUI app. It shares the Swift models, networking, stores and conversation views under `client/`, and has its own phone navigation, session list and settings. It isn't on the App Store: you build it and install it on your own device.
 
 Requirements: Xcode with the iOS SDK, and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`), which generates the Xcode project.
 
@@ -189,7 +202,7 @@ The app keeps its settings, projects and cache in its own container, in the same
 - Mode: System / Light / Dark.
 - Text size: Small / Medium (default) / Large / Extra Large, also adjustable with ⌘+ / ⌘- / ⌘0.
 - Glide mouse wheel scrolling (on by default): in the conversation, each mouse wheel step travels 2.5 times the system's line step and eases to a stop over 0.2 s; off, a step travels the system's line step, eased over 0.15 s rather than jumped. Trackpads are not affected.
-- View → Show Performance (⌥⌘P, off by default) puts a small panel in the top right corner of the conversation, updated twice a second: `FPS` (frames delivered in the last second / the display's refresh rate; frames are counted even when nothing changes, so an idle window reads e.g. `120 / 120`), `Frame` (the longest frame interval in the last second and the dropped frames, as `bench/SPEC.md` counts them; orange when a frame was dropped, red past four refresh periods), `Main` (the share of the last second the main thread was busy) and `Memory` (the app's physical footprint). It ignores the mouse, and costs nothing while off.
+- View → Show Performance (⌥⌘P, off by default; saved as `performanceHUD` in `appearance.json`) puts a small panel in the top right corner of the conversation, updated twice a second: `FPS` (frames delivered in the last second / the display's refresh rate; frames are counted even when nothing changes, so an idle window reads e.g. `120 / 120`), `Frame` (the longest frame interval in the last second and the dropped frames, as `bench/SPEC.md` counts them; orange when a frame was dropped, red past four refresh periods), `Main` (the share of the last second the window's main thread was busy) and `Memory` (the physical footprint of all the app's processes). It ignores the mouse, and costs nothing while off.
 
 ### Filter sessions and browse activity
 
@@ -271,7 +284,6 @@ The following behavior applies to **Claude Code**.
 - Collapsed tool calls and thinking are a single line of faint small text, consecutive ones packed tightly together, so the main text is easier to read; click to expand into the full card.
 - Press **⌘F** to find text in the current conversation (including subagents). Search loads earlier history, lists matching messages newest first, and highlights keywords (orange in the selected message, yellow in other matches). Tool and thinking content are excluded by default and can be enabled separately in Search Options. Search expands and marks the selected message, and wraps with **⌘G** / **⇧⌘G** (next / previous); Escape in the search field closes it. **⌘K** searches sessions in the sidebar. If history cannot be loaded, the search bar indicates that results cover loaded messages only.
 - While a session runs, the view follows new content when you're at the bottom; scrolling up won't pull you back down, and "Latest" appears at the bottom right.
-- If the conversation looks or behaves wrong, the previous transcript (an `NSTableView` of SwiftUI rows: slower with long sessions, otherwise the same) is still there: `defaults write dev.binary.client transcript table` and restart Binary (`defaults delete dev.binary.client transcript` to go back), or start it with `BINARY_TRANSCRIPT=table` for one run.
 - Unsent text in each session's message box is kept across switching sessions and restarting Binary (attached images are kept only until Binary quits).
 - Long conversations open with only the latest 60 messages fetched and rendered; click "Load earlier messages" at the top to load more, a chunk at a time.
 - Local cache: recently opened conversations are saved locally and show instantly when reopened, with a small "Updating…" note at the top ("Offline · saved copy" when the server can't be reached); the server only sends what's new since the cache. Each server's session list and the images in conversations are cached too, so at launch the sidebar first shows the last list. Switching sessions on a slow remote server is almost instant.
@@ -327,7 +339,14 @@ For Claude Code, the server checks the model list when a client connects if ther
 
 ### Client local files
 
-All under `~/Library/Application Support/Binary` (change the directory with `BINARY_CLIENT_DIR`): `servers.json` (server list and tokens, mode 0600), `appearance.json` (style, mode, text size, language, panel visibility, wheel glide, performance overlay), `drafts.json` (unsent draft text per session, 0600), `projects.json` (projects: name, server, folder, branch, worktree, environment variables, starred, last used; a copy of what the servers keep, with `projects-sync.json` noting when each server's list last changed), `sidebar.json` (sort order, filter, and per server: collapsed state, pinned, archived, group order, collapsed and expanded state; pinned, archived and the group order are also on the servers), `cache/<server id>/` (local cache, directory 0700 and files 0600, readable only by the current user: `transcripts/` with the latest 200 entries of each conversation, `sessions.json` with the last session list, and `images/`; capped at 200MB in total, evicting least recently used; the bottom of Settings → Servers shows its size, and "Clear Cache" empties it).
+All under `~/Library/Application Support/Binary` (change the directory with `BINARY_ELECTRON_DIR`; see [Settings folder](#settings-folder) for how it was taken over from the native app): `client.json` (marks the folder as this app's), `servers.json` (server list and tokens, mode 0600), `appearance.json` (style, mode, text size, language, panel visibility, wheel glide, performance overlay), `drafts.json` (unsent draft text per session, 0600), `projects.json` (projects: name, server, folder, branch, worktree, environment variables, starred, last used; a copy of what the servers keep, with `projects-sync.json` noting when each server's list last changed), `sidebar.json` (sort order, filter, and per server: collapsed state, pinned, archived, group order, collapsed and expanded state; pinned, archived and the group order are also on the servers), `cache/<server id>/` (local cache, directory 0700 and files 0600, readable only by the current user: `transcripts/` with the latest 200 entries of each conversation, `sessions.json` with the last session list, and `images/`; capped at 200MB in total, evicting least recently used; the bottom of Settings → Servers shows its size, and "Clear Cache" empties it), `shortcuts.json` (changed shortcuts only), `window.json` (the main window's frame), `new-session.json` (the new-session screen's last choices), `logs/binary.log` (see [Troubleshooting](#troubleshooting)), and Chromium's own profile data (`Local Storage/`, `Preferences` and the like). One copy of the app runs per folder: opening it again brings the running one forward.
+
+### Troubleshooting
+
+- **Log**: `~/Library/Application Support/Binary/logs/binary.log` (Help → Show Log in Finder), rotated at 1MB with three old files kept. It records the start, warnings and errors, crashed or hung windows and helper processes, each server going online or offline with the reason, and what the first launch did with the settings folders. Tokens are replaced by `[token]`; messages, transcripts and file contents are never logged.
+- **"Quit Binary (the macOS app) … first" at launch**: the native Binary.app or Binary Electron.app still runs and the settings folders have not been moved yet; quit it and choose Try Again.
+- **A server shows offline**: Settings → Servers → select it → Test Connection says why (address, token, TLS); the log has the same reason.
+- **The app does not open from Finder**: it is signed ad hoc; right-click it and choose "Open" the first time.
 
 When connected to an older server (without the groups, child sessions or subagents APIs), the related UI is hidden automatically.
 
@@ -373,7 +392,8 @@ curl -N -H "Authorization: Bearer $TOKEN" http://127.0.0.1:7350/api/v1/sessions/
 ```
 server/       binaryd (TypeScript): src/ modules are described in docs/DESIGN.md "3.1 Modules"
               bench/ measurement scripts: SDK read time (session-read), event loop stalls (loop-lag, probe-stalls)
-client/       Binary.app (SwiftUI, SwiftPM): Sources/Binary/{App,Models,Network,Stores,Views}
+client-electron/  Binary.app, the macOS client (Electron, TypeScript): src/{main,net,preload,renderer,shared}; see client-electron/README.md
+client/       Swift sources and resources the iOS app uses (zh-Hans.json, the agents' icons, shared models and views)
 client/iOS/   the iOS app (XcodeGen project.yml): iOS-only Sources/, plus the shared files listed in project.yml
 docs/         design docs
 ```
@@ -384,37 +404,22 @@ make test
 
 Server tests (`node:test`) plug a fake Claude Code (`server/test/fake-claude.mjs`, which speaks the same protocol and writes transcripts in the same format) into the SDK's `pathToClaudeCodeExecutable`. They cover startup, streaming output, permission approval, merging live messages with the transcript, resuming after stop, the `max` effort restart, interrupts, live tracking of external sessions, renaming and groups, worktrees and environment variables, images, fork, session tools, as well as message format conversion, desktop session records, process holder detection and the "recent directories" rules, without calling the real API.
 
-Development environment variables for the client (for checking the UI without screen recording permission; see `client/Sources/Binary/App/DebugHooks.swift`):
+`make test` runs the server tests, the client's type check, unit tests and wire check against the server's types (`client-electron/`: `npm run typecheck && npm test && npm run check:wire`), and the Swift package's build and tests while `client/Package.swift` exists. The client's end-to-end runs drive the app against a sandbox binaryd (`cd client-electron && npm run e2e`; see `client-electron/README.md`).
+
+Environment variables for the client (development and tests; never your real settings):
 
 | Variable | Effect |
 |---|---|
-| `BINARY_CLIENT_DIR=<dir>` | Client config directory (avoids touching your real config during tests) |
+| `BINARY_ELECTRON_DIR=<dir>` | Client settings folder (avoids touching your real settings; nothing is migrated). Also scopes the single-instance lock, so a second copy with another folder runs beside the first |
 | `BINARY_HOME=<dir>` | Directory where the local server config is auto-discovered (default `~/.binary`) |
-| `BINARY_SELECT=<session id>` / `BINARY_SELECT_SERVER=<n>` / `BINARY_SELECT_AGENT=<agent id>` | Select a session (on the nth server) or one of its subagents after launch |
-| `BINARY_NEW_SESSION=1` / `child` | Open the new-session dialog (child: as a child of the selected session) |
-| `BINARY_SETTINGS=1` | Open the Settings window |
-| `BINARY_SNAPSHOT=<file.png>` / `BINARY_SNAPSHOT_DELAY=<seconds>` / `BINARY_SNAPSHOT_QUIT=1` | Render each window to PNG (with a state summary in file.png.txt), then quit |
-| `BINARY_WINDOW=<w>x<h>` | Main window size |
-| `BINARY_FLAT=1` | Flat layout for screenshots (translucent material areas can't be captured) |
-| `BINARY_SCROLL_TOP=1` / `BINARY_EXPAND_TOOLS=1` | Start the conversation at the top / expand tool cards by default |
-| `BINARY_TRANSCRIPT=table` | Show conversations in the previous transcript (see Conversation) |
-| `BINARY_AX_DUMP=<file>` | Write the conversation's accessibility tree (what VoiceOver reads) to a file after 6 seconds |
-| `BINARY_SET_LANGUAGE=en\|zh` / `BINARY_TOGGLE_INSPECTOR=1` / `BINARY_MOVE=<id>=<group>` | After launch, switch language / toggle the info panel / move a session into a group |
-| `BINARY_ATTACH=<a.png,b.jpg>` | Put these images in the message box |
-| `BINARY_PROJECT_PICKER=1` / `BINARY_EDIT_PROJECT=new\|current` | With `BINARY_NEW_SESSION`: open the project list / the project editor |
-| `BINARY_PROJECT_SERVER=<n>` | With `BINARY_PROJECT_PICKER`: open on the n-th server's folders |
-| `BINARY_TIMING=1` | Print timings of each stage of opening a session to stderr |
-| `BINARY_SNAPSHOT_MODE=screen` / `composite` | Capture what's actually on screen (works with the split layout too) / composite popovers, sheets and the main window into one image |
-| `BINARY_SEND_TEXT=<text>` | Type this text into the message box and press ↩ |
-| `BINARY_KEYS=<steps>` | Send keys to the current input field in order, separated by `\|`: `⇧↩`, `↩`, `⇥`, `⌘[`, `⌘]`, `mark:<text>` (simulates input method marked text); anything else is typed as text |
-| `BINARY_EFFORT_PANEL=1` | Open the effort adjustment panel after launch |
-| `BINARY_PREVIEW=<path>` | With `BINARY_SELECT`: preview this file of the session |
-| `BINARY_LOAD_OLDER=1` | Click "Load earlier messages" once, 2.5 seconds after opening a session |
-| `BINARY_LOG=1` | Print the steps of sidebar expand-and-reveal and copy jumps to stderr |
+| `BINARY_ELECTRON_BACKGROUND=1` | Windows open without taking focus |
+| `BINARY_ELECTRON_E2E=<driver.cjs>` | Development and test builds only: run an end-to-end driver |
+| `BINARY_ELECTRON_IMPORT_DIR=<dir>` | Development and test builds only: the folder "Import Servers from the macOS App Backup…" reads |
+| `BINARY_ELECTRON_APP_DATA=<dir>` | Development and test builds only: another Application Support folder, so the first launch's migration runs on copies |
 
-To try a pull request or branch without touching this checkout or the installed app, `scripts/try-branch.sh <PR number | branch>` fetches it into its own worktree under `~/Library/Caches/Binary-try`, runs the client tests, builds `Binary.app` and runs it beside the installed one with its own settings folder (`replace` runs it with your normal settings instead, `back` returns, `clean` deletes it all; run it without arguments for the rest). It asks before copying `servers.json`, which holds the server tokens.
+To try a pull request or branch without touching this checkout or the installed app, `scripts/try-branch.sh <PR number | branch>` fetches it into its own worktree under `~/Library/Caches/Binary-try`, runs the client's type check and unit tests, builds it as `Binary <name>.app` (bundle id `dev.binary.client.try.<name>`, so the Dock and notifications keep it apart) and runs it beside the installed one with its own settings folder (`replace` runs it with your normal settings instead, `back` returns, `clean` deletes it all; run it without arguments for the rest). It asks before copying `servers.json`, which holds the server tokens.
 
-The iOS app reads its own set (see `client/iOS/Sources/App/PhoneDebugHooks.swift`), passed with `SIMCTL_CHILD_<name>=… xcrun simctl launch <device> <bundle id>`: `BINARY_SELECT`, `BINARY_SELECT_SERVER`, `BINARY_SELECT_AGENT`, `BINARY_NEW_SESSION`, `BINARY_INFO=1` (info sheet), `BINARY_SETTINGS=1`, `BINARY_SET_LANGUAGE`, `BINARY_NO_NOTIFICATIONS=1`, `BINARY_SERVER` + `BINARY_TOKEN` (add a server), and `BINARY_SEND_TEXT`, `BINARY_EXPAND_TOOLS`, `BINARY_SCROLL_TOP` as above.
+The iOS app reads its own set (see `client/iOS/Sources/App/PhoneDebugHooks.swift`), passed with `SIMCTL_CHILD_<name>=… xcrun simctl launch <device> <bundle id>`: `BINARY_SELECT`, `BINARY_SELECT_SERVER`, `BINARY_SELECT_AGENT`, `BINARY_NEW_SESSION`, `BINARY_INFO=1` (info sheet), `BINARY_SETTINGS=1`, `BINARY_SET_LANGUAGE`, `BINARY_NO_NOTIFICATIONS=1`, `BINARY_SERVER` + `BINARY_TOKEN` (add a server), and `BINARY_SEND_TEXT` (type a message and send it), `BINARY_EXPAND_TOOLS` (tool cards open by default) and `BINARY_SCROLL_TOP` (start conversations at the top).
 
 ## Known limitations
 
