@@ -9,12 +9,17 @@ import { KIND } from '../src/renderer/transcript/prep.ts';
 import { WheelGlide } from '../src/renderer/transcript/glide.ts';
 import type { FromWorker, ToWorker } from '../src/renderer/transcript/worker-protocol.ts';
 import { Checker, quantiles, type CheckResult } from './metrics.ts';
+import { PerformanceHud } from '../src/renderer/app/performance-hud.ts';
+import type { FrameStats, HudText, PerformanceSample } from '../src/shared/performance.ts';
 
 interface Host {
   config(): Promise<{
     scenario: Scenario; fixtureUrl: string; refreshHz: number; checks: boolean; input: string; overscan: number;
     shots: boolean; debug: boolean; fault: 'measure' | 'anchor' | null; premeasure: boolean; keepalive: boolean; inspector?: boolean; wheelGlide?: boolean;
+    performanceHud?: boolean;
   }>;
+  /** --performance-hud on: the main process's readings for the overlay, twice a second. */
+  onPerfSample(fn: (s: PerformanceSample) => void): () => void;
   metrics(): Promise<Metrics>;
   /** The host's monotonic clock (Chromium TimeTicks = mach_absolute_time), in seconds, or null. */
   clock(): Promise<number | null>;
@@ -44,6 +49,13 @@ if (cfg.inspector) (await import('./inspector.tsx')).mountInspector(document.bod
 const tr = new Transcript(scroller, { overscan: cfg.overscan, fault: cfg.fault });
 // The mouse wheel glide, as the app installs it with the setting on (its listener and the column's layer).
 if (cfg.wheelGlide) new WheelGlide(tr);
+// The app's performance overlay over the transcript (--performance-hud on / BENCH_PERFORMANCE_HUD=1); what it shows is kept per segment.
+interface HudReading { t: number; text: HudText; frames: FrameStats; sample: PerformanceSample | null }
+const hudReadings: HudReading[] = [];
+if (cfg.performanceHud) {
+  const hud = new PerformanceHud(document.body, { onSample: (fn) => host.onPerfSample(fn) });
+  hud.onUpdate = (text, frames, sample) => hudReadings.push({ t: performance.now(), text, frames, sample });
+}
 const checker = new Checker(tr, scroller);
 const invalid: string[] = [];
 const extra: Record<string, unknown> & { notes: string[]; pages: number; toggleScrolledIntoView: number } = { pages: 0, toggleScrolledIntoView: 0, notes: [], wheelGlide: !!cfg.wheelGlide, wheelEvents: 0 };
@@ -295,7 +307,9 @@ function summarize(s: Seg) {
     settledBad: s.settledBad,
   };
   if (s.clicks) out.clickToSettledMs = s.clicks;
+  const hud = cfg.performanceHud ? hudSummary(s) : null;
   out.extra = {
+    ...(hud ? { performanceHud: hud } : {}),
     taskDurationMs: Math.round((s.busy1!.taskDuration - s.busy0.taskDuration) * 1000),
     layoutMs: Math.round((s.busy1!.layoutDuration - s.busy0.layoutDuration) * 1000),
     styleMs: Math.round((s.busy1!.recalcStyleDuration - s.busy0.recalcStyleDuration) * 1000),
@@ -307,6 +321,30 @@ function summarize(s: Seg) {
   };
   if (!cfg.checks) for (const k of ['overlapFrames', 'worstOverlapPt', 'blankFrames', 'worstBlankPt', 'jumpFrames', 'worstJumpPt', 'settledBad']) out[k] = null;
   return out;
+}
+
+/**
+ * What the overlay showed during a segment, beside the segment's own numbers:
+ * its updates whose second lies inside the segment, every other one summed
+ * (non-overlapping seconds) for the dropped frames, and averaged for FPS and Main.
+ */
+function hudSummary(s: Seg) {
+  const inside = hudReadings.filter((r) => r.t - 1000 >= s.t0 && r.t <= s.t1!);
+  if (!inside.length) return { updates: 0 };
+  const seconds = inside.filter((_, i) => i % 2 === 0);
+  const mean = (xs: number[]) => (xs.length ? r1(xs.reduce((a, b) => a + b, 0) / xs.length) : null);
+  const busy = inside.map((r) => r.sample?.mainBusy).filter((x): x is number => x != null);
+  const mem = inside.map((r) => r.sample?.memoryMb).filter((x): x is number => x != null);
+  return {
+    updates: inside.length,
+    seconds: seconds.length,
+    meanFps: mean(inside.map((r) => r.frames.frames)),
+    droppedInSeconds: seconds.reduce((a, r) => a + r.frames.dropped, 0),
+    longestMs: r1(Math.max(...inside.map((r) => r.frames.longestMs))),
+    meanMainPercent: busy.length ? r1((busy.reduce((a, b) => a + b, 0) / busy.length) * 100) : null,
+    lastMemoryMb: mem.length ? Math.round(mem[mem.length - 1]) : null,
+    shown: inside.map((r) => [r.text.fps, r.text.frame, r.text.main, r.text.memory].join(' | ')),
+  };
 }
 
 // ---- steps ---------------------------------------------------------------------------

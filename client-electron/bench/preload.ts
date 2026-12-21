@@ -12,4 +12,9 @@ contextBridge.exposeInMainWorld('host', {
   shot: (name: string) => ipcRenderer.invoke('bench:shot', name),
   done: (result: unknown) => ipcRenderer.invoke('bench:done', result),
   log: (...args: unknown[]) => ipcRenderer.send('bench:log', args.map(String).join(' ')),
+  onPerfSample: (fn: (s: unknown) => void) => {
+    const h = (_e: unknown, s: unknown) => fn(s);
+    ipcRenderer.on('perf:sample', h);
+    return () => ipcRenderer.removeListener('perf:sample', h);
+  },
 });

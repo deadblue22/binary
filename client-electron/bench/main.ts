@@ -14,6 +14,8 @@
 //            [--shots <dir>] [--slow-frames] [--fault measure|anchor]
 //            [--inspector on|off]   (or BENCH_INSPECTOR=1: the real inspector column beside the transcript, its summary updated every second)
 //            [--wheel-glide on|off] (or BENCH_WHEEL_GLIDE=0: the mouse wheel glide, on by default as in the app)
+//            [--performance-hud on|off] (or BENCH_PERFORMANCE_HUD=1: the app's performance overlay over the transcript, with the
+//                                       main process's readings twice a second; its numbers per segment go in the result)
 
 import { app, BrowserWindow, ipcMain, protocol, screen, type Display } from 'electron';
 import { createHash } from 'node:crypto';
@@ -22,6 +24,8 @@ import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { Readable } from 'node:stream';
+import { footprints, psTimeMs } from '../src/main/process-metrics.ts';
+import { samplePeriodically } from '../src/main/performance-hud.ts';
 
 function parseArgs(argv: string[]): Record<string, string> {
   const out: Record<string, string> = {};
@@ -54,6 +58,7 @@ if (!opts.scenario || !opts.fixture || !opts.out) {
 const DIST = path.join(__dirname, '..');
 const inspector = (args.inspector ?? (process.env.BENCH_INSPECTOR === '1' ? 'on' : 'off')) === 'on';
 const wheelGlide = (args['wheel-glide'] ?? (process.env.BENCH_WHEEL_GLIDE === '0' ? 'off' : 'on')) !== 'off';
+const performanceHud = (args['performance-hud'] ?? (process.env.BENCH_PERFORMANCE_HUD === '1' ? 'on' : 'off')) === 'on';
 /** The inspector's default width at the medium text size, plus its divider. */
 const INSPECTOR_PX = 281;
 const scenario = JSON.parse(fs.readFileSync(opts.scenario, 'utf8'));
@@ -99,20 +104,12 @@ async function memoryMb() {
   const pids = metrics.map((m) => m.pid);
   const perProcess: Record<number, number> = {};
   let total = 0;
-  try {
-    const a = ['-f', 'bytes', '--noCategories'];
-    for (const pid of pids) a.push('-p', String(pid));
-    const text = await new Promise<string>((resolve, reject) =>
-      execFile('/usr/bin/footprint', a, { maxBuffer: 1 << 24 }, (err, stdout) => (err ? reject(err) : resolve(stdout))));
-    for (const m of text.matchAll(/\[(\d+)\]: .*?Footprint: (\d+) B/g)) {
-      const pid = Number(m[1]);
-      if (!pids.includes(pid) || perProcess[pid] != null) continue;
-      perProcess[pid] = Number(m[2]) / 1048576;
-      total += perProcess[pid];
-    }
-  } catch (e) {
-    console.error('footprint failed:', (e as Error).message);
+  // One footprint run for all of them, as the benchmark always did (the overlay reads one process per run instead: process-metrics.ts).
+  for (const [pid, bytes] of await footprints(pids)) {
+    perProcess[pid] = bytes / 1048576;
+    total += perProcess[pid];
   }
+  if (!Object.keys(perProcess).length) console.error('footprint failed');
   const byType: Record<string, number> = {};
   for (const m of metrics) {
     const mb = perProcess[m.pid] ?? m.memory.workingSetSize / 1024;
@@ -145,20 +142,6 @@ function readWindowServer(): number | null {
   );
   return token;
 }
-// "[[dd-]hh:]mm:ss.cc" to ms.
-function psTimeMs(text: string): number | null {
-  let t = String(text).trim();
-  if (!t) return null;
-  let days = 0;
-  const dash = t.indexOf('-');
-  if (dash > 0) {
-    days = Number(t.slice(0, dash));
-    t = t.slice(dash + 1);
-  }
-  const v = t.split(':').reduce((acc, part) => acc * 60 + Number(part), 0);
-  return Number.isFinite(v) ? (days * 86400 + v) * 1000 : null;
-}
-
 function envInfo() {
   let machine = 'unknown';
   let rev = 'unknown';
@@ -313,6 +296,8 @@ app.whenReady().then(async () => {
     win!.showInactive();
     setTimeout(markShown, 300);
   });
+  // The performance overlay's readings, as the app's main process sends them while it shows.
+  if (performanceHud) samplePeriodically(() => (win && !win.isDestroyed() ? win : undefined), (w, s) => w.webContents.send('perf:sample', s));
   ipcMain.handle('bench:config', async () => {
     await shown;
     return {
@@ -329,6 +314,7 @@ app.whenReady().then(async () => {
       keepalive: (args.keepalive ?? 'on') !== 'off',
       inspector,
       wheelGlide,
+      performanceHud,
     };
   });
   ipcMain.handle('bench:metrics', async () => {
