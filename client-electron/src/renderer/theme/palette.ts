@@ -10,7 +10,7 @@ export type PaletteToken =
   // Accent (the app's tint, not the system accent)
   | 'accent' | 'accentHover' | 'onAccent' | 'focus'
   // Conversation
-  | 'userBubble' | 'userBubbleBorder' | 'userText' | 'code' | 'codeHeader' | 'inlineCode' | 'inlineCodeBackground' | 'link'
+  | 'userBubble' | 'userBubbleBorder' | 'userText' | 'code' | 'codeHeader' | 'inlineCode' | 'inlineCodeBackground' | 'link' | 'linkHover'
   | 'quoteBar' | 'quoteBackground' | 'tableHeader' | 'tableRow' | 'tableRowAlt' | 'listMarker' | 'tag' | 'statusChip'
   // Status
   | 'success' | 'warning' | 'danger' | 'running' | 'external'
@@ -31,6 +31,7 @@ const hsl = (h: number, s: number, l: number, dark: [number, number, number]): P
 const hsla = (h: number, s: number, l: number, a: number, dark: [number, number, number, number]): Pair => [`hsl(${h} ${s}% ${l}% / ${a})`, `hsl(${dark[0]} ${dark[1]}% ${dark[2]}% / ${dark[3]})`];
 const black = (la: number, da: number): Pair => [`rgba(0, 0, 0, ${la})`, `rgba(0, 0, 0, ${da})`];
 
+const binaryLink = hex(0x4a4bcc, 0x9a9cfa);
 const BINARY: Record<PaletteToken, Pair> = {
   background: hex(0xf7f8fa, 0x16181d),
   sidebar: hex(0xeef0f4, 0x111317),
@@ -57,7 +58,8 @@ const BINARY: Record<PaletteToken, Pair> = {
   codeHeader: hex(0xeaecf2, 0x171a1f),
   inlineCode: hex(0xb8336a, 0xf28cb4),
   inlineCodeBackground: hex(0xeeeef6, 0x262830),
-  link: hex(0x4a4bcc, 0x9a9cfa),
+  link: binaryLink,
+  linkHover: binaryLink,
   quoteBar: hex(0xc4c7ea, 0x3e4268),
   quoteBackground: hex(0xf1f1fb, 0x1b1d28),
   tableHeader: hex(0xeff1f5, 0x22252d),
@@ -101,7 +103,9 @@ const PRIMARY: Record<PaletteToken, Pair> = {
   codeHeader: hsl(34, 34, 90, [29, 16, 13]),
   inlineCode: hsl(4, 59, 64, [4, 91, 67]),
   inlineCodeBackground: hsl(36, 38, 98, [24, 18, 11]),
-  link: hsl(4, 72, 55, [4, 91, 67]),
+  // Primary's external links. Its generic HTML anchor red overlaps inline code.
+  link: hsl(149, 50, 39, [154, 57, 42]),
+  linkHover: hsl(148, 48, 47, [152, 51, 54]),
   quoteBar: hsl(37, 38, 83, [31, 27, 25]),
   quoteBackground: hsl(36, 38, 98, [29, 16, 13]),
   tableHeader: hsl(35, 37, 92, [24, 18, 11]),

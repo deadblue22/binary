@@ -48,12 +48,18 @@ test('shape tokens per style', () => {
 });
 
 test('palettes: every token, both styles, light and dark; the theme CSS carries them all', () => {
-  assert.equal(PALETTE_TOKENS.length, 40);
-  for (const st of ['binary', 'primary'] as const) for (const m of ['light', 'dark'] as const) assert.equal(Object.keys(PALETTES[st][m]).length, 40);
+  assert.equal(PALETTE_TOKENS.length, 41);
+  for (const st of ['binary', 'primary'] as const) for (const m of ['light', 'dark'] as const) assert.equal(Object.keys(PALETTES[st][m]).length, 41);
   assert.equal(PALETTES.binary.light.accent, '#5A5BE0');
   assert.equal(PALETTES.binary.dark.shadow, 'rgba(0, 0, 0, 0.35)');
   assert.equal(PALETTES.primary.light.selection, 'hsl(197 82% 27% / 0.5)');
   assert.equal(PALETTES.primary.dark.external, 'hsl(242 52% 69%)');
+  assert.equal(PALETTES.primary.light.link, 'hsl(149 50% 39%)');
+  assert.equal(PALETTES.primary.dark.link, 'hsl(154 57% 42%)');
+  for (const p of Object.values(PALETTES.primary)) {
+    assert.notEqual(p.link, p.inlineCode);
+    assert.notEqual(p.linkHover, p.link);
+  }
   const css = themeCss();
   for (const t of PALETTE_TOKENS) assert.ok(css.includes(`${cssVar(t)}: ${PALETTES.primary.dark[t]};`), t);
   for (const lvl of ['small', 'medium', 'large', 'xlarge']) assert.ok(css.includes(`:root[data-size="${lvl}"]`));

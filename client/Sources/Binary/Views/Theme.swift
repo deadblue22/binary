@@ -484,7 +484,7 @@ extension Palette {
         codeHeader: .hsl(34, 34, 90, dark: (29, 16, 13)),
         inlineCode: .hsl(4, 59, 64, dark: (4, 91, 67)),              // red-10 / d-red-20
         inlineCodeBackground: .hsl(36, 38, 98, dark: (24, 18, 11)),
-        link: .hsl(4, 72, 55, dark: (4, 91, 67)),                    // red-20
+        link: .hsl(149, 50, 39, dark: (154, 57, 42)),                // external link: green-30 / d-green-20
         quoteBar: .hsl(37, 38, 83, dark: (31, 27, 25)),
         quoteBackground: .hsl(36, 38, 98, dark: (29, 16, 13)),
         tableHeader: .hsl(35, 37, 92, dark: (24, 18, 11)),

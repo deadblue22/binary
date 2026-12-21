@@ -488,7 +488,7 @@ private buttons, fields or icons; extend them here when something is missing.
 ### Theme (`renderer/theme/`, generated into `app.css`)
 
 - CSS variables, set for the current style, mode and size (never hard-code a color or size):
-  - palette: `--background --sidebar --surface --surface-alt --border --border-strong --hover --selection --selection-text --input --text --text-muted --text-faint --heading --accent --accent-hover --on-accent --focus --user-bubble --user-bubble-border --user-text --code --code-header --inline-code --inline-code-bg --link --quote-bar --quote-bg --table-header --table-row --table-row-alt --list-marker --tag --status-chip --success --warning --danger --running --external --shadow`;
+  - palette: `--background --sidebar --surface --surface-alt --border --border-strong --hover --selection --selection-text --input --text --text-muted --text-faint --heading --accent --accent-hover --on-accent --focus --user-bubble --user-bubble-border --user-text --code --code-header --inline-code --inline-code-bg --link --link-hover --quote-bar --quote-bg --table-header --table-row --table-row-alt --list-marker --tag --status-chip --success --warning --danger --running --external --shadow`;
   - type scale (px): `--body --callout --caption --small --headline --title --h1 --h2 --h3 --h4 --mono --mono-small --row-title --row-meta`, plus `--base --scale --line-spacing --mono-line-spacing --reading-width`;
   - shape: `--card-radius --control-radius --row-radius --chip-radius --bubble-radius --gutter --send-button`, `--card-shadow`, `--heading-weight`, fonts `--font --font-mono`.
 - Continuous corners: add class `continuous` and use the `--card-corner`, `--control-corner`, `--row-corner`, `--chip-corner` or `--bubble-corner` radius.

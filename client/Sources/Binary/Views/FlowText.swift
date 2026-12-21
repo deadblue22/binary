@@ -169,6 +169,7 @@ enum MarkdownAttributed {
             }
             if let url = run.link {
                 attrs[.link] = url
+                if theme.isPrimary { attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue }
             }
             attrs[.font] = font
             out.append(NSAttributedString(string: piece, attributes: attrs))

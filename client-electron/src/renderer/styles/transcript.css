@@ -323,9 +323,12 @@ html:not(.inactive) .find-bar .ib:hover:not(:disabled) { background: var(--hover
 .md .li.done .mk { color: var(--success); }
 .md .li.done .lt { color: var(--text-muted); text-decoration: line-through; }
 /* Inline */
-.md a, .md a code, .transcript .utext a { color: var(--link); text-decoration: none; cursor: pointer; }
-.md a:hover, .transcript .utext a:hover { text-decoration: underline; }
+.md a, .transcript .utext a { color: var(--link); text-decoration: none; cursor: pointer; }
+.md a:hover, .transcript .utext a:hover { color: var(--link-hover); text-decoration: underline; }
+:root[data-style="primary"] :is(.md, .utext) a { text-decoration: underline 1.5px; text-underline-offset: 2px; }
+:root[data-style="primary"] :is(.md, .utext) a:not(:hover, :focus-visible) { text-decoration-color: color-mix(in srgb, currentColor 22%, transparent); }
 .md code { font-family: var(--font-mono); font-size: calc(1em - 1px); color: var(--inline-code); background: var(--inline-code-bg); }
+.md a code { color: inherit; }
 .md s { text-decoration: line-through; }
 /* Quote: inline text on quoteBackground, a 3 pt bar on the left */
 .md blockquote { position: relative; margin: 0; padding: 9px 12px 9px 16px; border-radius: max(0px, var(--control-radius) - 2px); background: var(--quote-bg); color: var(--text-muted); }

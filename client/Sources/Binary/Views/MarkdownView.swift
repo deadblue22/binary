@@ -256,9 +256,10 @@ enum MarkdownParser {
     static func styled(_ s: String, theme: Theme, size: CGFloat) -> AttributedString {
         var a = inline(s)
         for run in a.runs {
+            if theme.isPrimary, run.link != nil { a[run.range].underlineStyle = .single }
             guard let intent = run.inlinePresentationIntent, intent.contains(.code) else { continue }
             let codeFont: Font = theme.mono(size - 1)
-            let fg: Color = theme.c.inlineCode
+            let fg: Color = run.link != nil && theme.isPrimary ? theme.c.link : theme.c.inlineCode
             let bg: Color = theme.c.inlineCodeBackground
             a[run.range].font = codeFont
             a[run.range].foregroundColor = fg
