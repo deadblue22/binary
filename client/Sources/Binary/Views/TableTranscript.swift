@@ -900,10 +900,11 @@ extension TableTranscript.Coordinator: TranscriptProbe {
 /// Glides a mouse wheel's steps instead of jumping by them; trackpads and
 /// other precise devices scroll as the system does.
 final class TranscriptScrollView: NSScrollView {
-    /// Steps are this many times AppKit's.
+    /// With the glide on, steps are this many times AppKit's.
     static let stepScale: CGFloat = 2.5
-    /// The appearance setting (AppearanceStore.wheelGlide): off, a wheel
-    /// scrolls as AppKit's does. Read per event, so a change applies at once.
+    /// The appearance setting (AppearanceStore.wheelGlide): off, a wheel step
+    /// is AppKit's length, still eased rather than jumped. Read per event, so
+    /// a change applies at once.
     static var wheelGlide = true
     /// Where the glide in progress ends.
     private var target: NSPoint?
@@ -930,25 +931,33 @@ final class TranscriptScrollView: NSScrollView {
 
     deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
 
-    /// Whether an event glides: a plain mouse wheel's vertical step, with the
-    /// setting on. Trackpads and other precise devices are left to the system.
-    nonisolated static func glides(enabled: Bool, precise: Bool, phased: Bool, deltaY: CGFloat) -> Bool {
-        enabled && !precise && !phased && deltaY != 0
+    /// Whether an event is eased here: a plain mouse wheel's vertical step.
+    /// AppKit jumps a whole step in one frame, which reads as a low frame rate.
+    /// Trackpads and other precise devices are left to the system.
+    nonisolated static func eases(precise: Bool, phased: Bool, deltaY: CGFloat) -> Bool {
+        !precise && !phased && deltaY != 0
     }
 
+    /// How far a step goes, in AppKit's steps: longer with the glide on.
+    nonisolated static func stepFactor(glide: Bool) -> CGFloat { glide ? stepScale : 1 }
+
+    /// How long a step eases: as Chromium's own wheel animation with the glide off.
+    nonisolated static func stepDuration(glide: Bool) -> Double { glide ? 0.2 : 0.15 }
+
     override func scrollWheel(with event: NSEvent) {
-        guard Self.glides(enabled: Self.wheelGlide, precise: event.hasPreciseScrollingDeltas,
-                          phased: !event.phase.isEmpty || !event.momentumPhase.isEmpty,
-                          deltaY: event.scrollingDeltaY),
+        guard Self.eases(precise: event.hasPreciseScrollingDeltas,
+                         phased: !event.phase.isEmpty || !event.momentumPhase.isEmpty,
+                         deltaY: event.scrollingDeltaY),
               let doc = documentView else {
             stopGliding()
             return super.scrollWheel(with: event)
         }
         let clip = contentView
         // The wheel's lines (accelerated by the system) times a line height,
-        // from where the glide is heading. AppKit's own line (24 pt) moved a
-        // long transcript too little per step.
-        let step = event.scrollingDeltaY * max(verticalLineScroll, 1) * Self.stepScale
+        // from where the glide is heading. With the glide on, AppKit's own line
+        // (24 pt) is lengthened: it moved a long transcript too little per step.
+        let glideOn = Self.wheelGlide
+        let step = event.scrollingDeltaY * max(verticalLineScroll, 1) * Self.stepFactor(glide: glideOn)
         var to = target ?? clip.bounds.origin
         to.y += doc.isFlipped ? -step : step
         to.y = min(max(to.y, 0), max(0, doc.frame.height - clip.bounds.height))
@@ -957,7 +966,7 @@ final class TranscriptScrollView: NSScrollView {
         glide += 1
         let current = glide
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.2
+            ctx.duration = Self.stepDuration(glide: glideOn)
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             clip.animator().setBoundsOrigin(to)
         } completionHandler: { [weak self] in

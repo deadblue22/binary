@@ -188,7 +188,7 @@ The app keeps its settings, projects and cache in its own container, in the same
 - Style: Binary (default, cool gray with indigo) / Primary (colors and type settings based on the [Primary](https://github.com/primary-theme/obsidian) theme for Obsidian, using only its color values and style parameters; Inter / Cascadia Code are used automatically if installed).
 - Mode: System / Light / Dark.
 - Text size: Small / Medium (default) / Large / Extra Large, also adjustable with ⌘+ / ⌘- / ⌘0.
-- Glide mouse wheel scrolling (on by default): in the conversation, each mouse wheel step travels 2.5 times the system's line step and eases to a stop over 0.2 s; off, the wheel scrolls as elsewhere in macOS. Trackpads are not affected.
+- Glide mouse wheel scrolling (on by default): in the conversation, each mouse wheel step travels 2.5 times the system's line step and eases to a stop over 0.2 s; off, a step travels the system's line step, eased over 0.15 s rather than jumped. Trackpads are not affected.
 
 ### Filter sessions and browse activity
 

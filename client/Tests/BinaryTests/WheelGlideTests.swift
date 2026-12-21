@@ -55,13 +55,14 @@ final class WheelGlideTests: XCTestCase {
     }
 
     func testDecision() {
-        // A plain mouse wheel glides only with the setting on.
-        XCTAssertTrue(TranscriptScrollView.glides(enabled: true, precise: false, phased: false, deltaY: 1))
-        XCTAssertTrue(TranscriptScrollView.glides(enabled: true, precise: false, phased: false, deltaY: -3))
-        XCTAssertFalse(TranscriptScrollView.glides(enabled: false, precise: false, phased: false, deltaY: 1))
-        // Trackpads, phased (gesture or momentum) and sideways-only events never do.
-        XCTAssertFalse(TranscriptScrollView.glides(enabled: true, precise: true, phased: false, deltaY: 1))
-        XCTAssertFalse(TranscriptScrollView.glides(enabled: true, precise: false, phased: true, deltaY: 1))
-        XCTAssertFalse(TranscriptScrollView.glides(enabled: true, precise: false, phased: false, deltaY: 0))
+        // A plain mouse wheel is eased either way; the setting picks the step length.
+        XCTAssertTrue(TranscriptScrollView.eases(precise: false, phased: false, deltaY: 1))
+        XCTAssertTrue(TranscriptScrollView.eases(precise: false, phased: false, deltaY: -3))
+        XCTAssertFalse(TranscriptScrollView.eases(precise: true, phased: false, deltaY: 1))
+        XCTAssertFalse(TranscriptScrollView.eases(precise: false, phased: true, deltaY: 1))
+        XCTAssertFalse(TranscriptScrollView.eases(precise: false, phased: false, deltaY: 0))
+        XCTAssertEqual(TranscriptScrollView.stepFactor(glide: true), 2.5)
+        XCTAssertEqual(TranscriptScrollView.stepFactor(glide: false), 1)
+        XCTAssertGreaterThan(TranscriptScrollView.stepDuration(glide: false), 0)
     }
 }
