@@ -175,6 +175,7 @@ export class SessionController {
       return;
     }
     if (this.closed) {
+      net.offStream(this.sub);
       void net.call.closeSession(this.sub);
       return;
     }
@@ -198,6 +199,7 @@ export class SessionController {
   }
 
   private post(m: ToWorker): void {
+    if (this.closed) return;
     if (m.type === 'snapshot' || m.type === 'entries' || m.type === 'page') this.inflight++;
     postToWorker(m);
   }
@@ -236,11 +238,14 @@ export class SessionController {
   }
 
   private setOutgoing(list: Outgoing[]): void {
+    // The pane is shared. A send can finish after another session owns it.
+    if (this.closed) return;
     this.outgoing.value = list;
     this.tr.setOutgoing(list);
   }
 
   private setSummary(s: Summary): void {
+    if (this.closed) return;
     this.summary.value = s;
     upsertSummary(this.server, s);
     this.updateBusy();
@@ -291,6 +296,7 @@ export class SessionController {
 
   /** Stream events (exported for tests). */
   handle(ev: StreamEvent): void {
+    if (this.closed) return;
     switch (ev.type) {
       case 'link':
         if (ev.connected) {
@@ -496,7 +502,7 @@ export class SessionController {
     this.forking.value = true;
     try {
       const copy = await this.fork('');
-      if (copy) select(copy.id);
+      if (copy && !this.closed) select(copy.id);
     } finally {
       this.forking.value = false;
     }

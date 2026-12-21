@@ -11,6 +11,7 @@ import { tr } from '../../shared/i18n.ts';
 import type { QueuedSummary } from '../../shared/wire.ts';
 import type { SessionController } from '../state/session.ts';
 import { select } from '../state/navigation.ts';
+import { openSession } from '../state/open-session.ts';
 import { registerAction, withShortcut } from '../state/actions.ts';
 import { setAppearance } from '../state/appearance.ts';
 import { onFlush } from '../app/lifecycle.ts';
@@ -126,8 +127,8 @@ export function Composer({ ctl, attachments }: { ctl: SessionController; attachm
       try {
         if (fork) {
           const copy = await ctl.fork(msg, wires);
-          if (copy) select({ server: ctl.server, session: copy.id });
-          else restore(msg, files);
+          if (!copy) restore(msg, files);
+          else if (openSession.peek() === ctl) select({ server: ctl.server, session: copy.id });
           return;
         }
         const r = await ctl.send(msg, {
@@ -136,7 +137,7 @@ export function Composer({ ctl, attachments }: { ctl: SessionController; attachm
           fileNames: files.filter((f) => f.name !== undefined).map((f) => f.name!),
         });
         if (!r.ok) restore(msg, files);
-        else if (r.queued) {
+        else if (r.queued && openSession.peek() === ctl) {
           st.local.set(r.queued, { text: msg, files });
           showQueued({ id: r.queued, text: msg.slice(0, 200), images: files.length, at: new Date().toISOString() });
         }
@@ -146,8 +147,16 @@ export function Composer({ ctl, attachments }: { ctl: SessionController; attachm
     })();
   };
   const restore = (msg: string, files: PendingAttachment[]) => {
-    st.buffer.replace(msg);
-    attachments.set(files);
+    // A detached buffer no longer saves drafts. Restore to the original
+    // session's key and preserve edits made while the request was pending.
+    if (openSession.peek() !== ctl) {
+      st.buffer.flush();
+      drafts.setText(key, [msg, drafts.text(key)].filter(Boolean).join('\n'));
+      drafts.setImages(key, [...files, ...drafts.images(key)]);
+      return;
+    }
+    st.buffer.replace([msg, st.buffer.text].filter(Boolean).join('\n'));
+    attachments.set([...files, ...attachments.list.peek()]);
   };
   const showQueued = (q: QueuedSummary) => {
     st.justQueued.value = [...st.justQueued.peek(), q];

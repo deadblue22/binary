@@ -83,6 +83,41 @@ exports.run = async ({ win, evaluate }) => {
     return;
   }
 
+  // Hold A's request until B is visible. A late reply must neither show A's
+  // message in B nor clear B's outgoing row. A failed send belongs in A's draft.
+  for (const fail of [false, true]) {
+    await open(chat);
+    const text = fail ? 'restore in A' : 'late send from A';
+    await js(`const net = window.__binaryNet; const invoke = net.invoke.bind(net);
+      window.__release = null;
+      net.invoke = (method, args) => method !== 'send' ? invoke(method, args) : new Promise((resolve, reject) => {
+        window.__release = () => { net.invoke = invoke;
+          if (${fail}) reject(new Error('delayed failure')); else resolve(invoke(method, args));
+        };
+      });
+      const send = ctl.send.bind(ctl);
+      ctl.send = (...args) => window.__pending = send(...args);
+      return true`);
+    await type(text);
+    key('Return');
+    await until('pending in A', `return !!window.__release && !!document.querySelector('.row.user.outgoing')`);
+    await open(image);
+    await type('draft in B');
+    await js(`ctl.showOutgoing({ text: 'outgoing in B', sent: false }); return true`);
+    await until('pending in B', `return document.querySelector('.row.user.outgoing')?.textContent.includes('outgoing in B')`);
+    await js(`window.__release(); await window.__pending;
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); return true`);
+    if (!await js(`return B.selection.value.session === ${JSON.stringify(image)} && ${box}.value === 'draft in B'
+      && document.querySelector('.row.user.outgoing')?.textContent.includes('outgoing in B')
+      && !document.querySelector('.transcript').textContent.includes(${JSON.stringify(text)})`)) throw new Error('late send updated B');
+    await clear();
+    if (fail) {
+      await open(chat);
+      await until('failed message in A only', `return ${box}.value === ${JSON.stringify(text)}`);
+      await clear();
+    }
+  }
+  log('switch during send: late success and failure leave the next session alone');
   await open(image);
 
   // 1. An input method composes: ↩ confirms the candidate and never sends; the placeholder hides meanwhile.
@@ -354,5 +389,4 @@ exports.run = async ({ win, evaluate }) => {
   await open(long);
   await type('typed just before quitting');
   log('drafts: saved 1.3 s after typing (drafts.json 0600); one more typed just before quitting');
-  void chat;
 };

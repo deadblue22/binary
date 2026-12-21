@@ -185,6 +185,43 @@ test('outgoing: shown at once, marked sent, settled by the worker; queued and fa
   c.close();
 });
 
+test('switching sessions before a send finishes leaves the new transcript alone', async (t0) => {
+  for (const result of ['sent', 'queued', 'failed']) {
+    await t0.test(result, async () => {
+      const { c, t } = await open();
+      answer = (method) => {
+        if (method !== 'send') return { ok: true, value: null };
+        if (result === 'failed') return { ok: false, error: 'offline' };
+        return { ok: true, value: result === 'queued' ? { queued: 'q1' } : {} };
+      };
+      const pending = c.send('message from A');
+      c.close();
+      const next = new SessionController('S', 's2', t as never);
+      next.showOutgoing({ text: 'message from B', sent: false });
+      const r = await pending;
+      assert.equal(r.ok, result !== 'failed');
+      assert.deepEqual(t.outgoing.map(o => o.text), ['message from B']);
+      next.close();
+    });
+  }
+});
+
+test('late events from a closed view cannot reach a reopened session with the same id', async () => {
+  const { c, t, ev } = await open();
+  answer = (method) => ({ ok: true, value: method === 'update' ? { session: summary({ title: 'stale' }) } : null });
+  const update = c.update({ title: 'stale' });
+  c.close();
+  const reopened = new SessionController('S', 's1', t as never);
+  posted.length = 0;
+  ev({ type: 'partial', partial: { messageId: 'old', index: 0, type: 'text', text: 'late reply', size: 10 } });
+  ev({ type: 'cached', hasMore: false, entriesJson: '[]', count: 0 });
+  await update;
+  assert.equal(reopened.summary.value?.title, 'T');
+  assert.deepEqual(t.streamed, []);
+  assert.deepEqual(posted, []);
+  reopened.close();
+});
+
 test('older pages go through the stream; marking seen and the folder probe', async () => {
   servers.missingFolders.value = new Set();
   const { c, ev } = await open({ updatedAt: '2026-01-02T00:00:00Z', seenAt: '2026-01-01T00:00:00Z', cwd: '/gone', id: 's1' });
