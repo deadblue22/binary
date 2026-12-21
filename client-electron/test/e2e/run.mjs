@@ -27,6 +27,10 @@
 // glide.cjs measures the mouse wheel glide with the setting on and off, and a
 // trackpad gesture beside it.
 //
+// perf.cjs turns the performance overlay on with its shortcut, checks its
+// lines, place and that the pointer goes through it, measures its cost, and
+// turns it off from the View menu.
+//
 // tools.cjs opens every kind of tool card, copies a code block and opens
 // file links in the preview (an HTML page with relative assets, isolated
 // from the app).
@@ -191,6 +195,10 @@ try {
   if (code === 0 && want('glide')) {
     // The mouse wheel glide, on and off, against Chromium's own wheel and a trackpad gesture (glide.cjs).
     code = await runApp('glide.cjs');
+  }
+  if (code === 0 && want('perf')) {
+    // The performance overlay (perf.cjs; E2E_PERF_OUT=<file> keeps its numbers and cost).
+    code = await runApp('perf.cjs');
   }
   if (code === 0 && want('newsession')) {
     // The new-session screen, projects, the directory browser and Agent settings (newsession.cjs).
