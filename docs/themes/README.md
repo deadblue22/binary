@@ -24,8 +24,8 @@
 | --- | --- | --- | --- |
 | Background / surface | background | `#29231d`（压暗补偿） | `#f8f5f1` |
 | Foreground / ink | text | `#d7c0a3` | `#593e22` |
-| Accent | accent | `#775c40` | `#a58a6f` |
-| Diff added | success | `#4ec68e` | `#329562` |
+| Accent | accent | `#5a4533` | `#a58a6f` |
+| Diff added | success | `#108454` | `#329562` |
 | Diff removed | danger | `#f35044` | `#bf3f36` |
 | Skill | external | `#8a87d9` | `#744596` |
 | Contrast | — | 30 | 45 |
@@ -38,7 +38,7 @@ UI 字体为 Inter，代码字体优先 Cascadia Code、其次 Cascadia Mono；�
 
 修订版将 Dark 基础背景从 `#2e261f` 调为 `#29231d`，contrast 从 60 降到 30，以减小侧栏和控件的提亮幅度。这是折中：正文背景也会略深，侧栏与输入框仍无法独立匹配。文字、强调色和语义色保持 Binary 原值。Light 保留原始背景色，尚无并排截图校准。
 
-Codex 自动派生侧栏、边框、卡片、次级文字和按钮颜色；导入格式不能逐项指定 Binary 的全部颜色，也不接受任意自定义代码主题 ID。布局、控件、蓝色选中行和红色链接等细节无法完整复刻。
+Codex 自动派生侧栏、边框、卡片、次级文字和按钮颜色；导入格式不能逐项指定 Binary 的全部颜色，也不接受任意自定义代码主题 ID。布局、控件、蓝色选中行和绿色链接等细节无法完整复刻。
 
 ## 验证范围
 

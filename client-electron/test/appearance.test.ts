@@ -47,6 +47,16 @@ test('shape tokens per style', () => {
   assert.deepEqual(shapeOf('primary'), { cardRadius: 8, controlRadius: 8, rowRadius: 6, chipRadius: 4, bubbleRadius: 10, tactile: true, gutter: 28, sendButton: 28 });
 });
 
+test('Primary dark matches Classic Original selection, quotes, buttons and status text', () => {
+  const p = PALETTES.primary.dark;
+  assert.equal(p.selectionText, p.text);
+  assert.equal(p.quoteBar, p.border);
+  assert.equal(p.accent, 'hsl(28 27.54% 27.6%)');
+  assert.equal(p.accentHover, 'hsl(26 31.32% 32.16%)');
+  assert.equal(p.success, 'hsl(155 78% 29%)');
+  assert.equal(p.warning, 'hsl(22 82% 47%)');
+});
+
 test('palettes: every token, both styles, light and dark; the theme CSS carries them all', () => {
   assert.equal(PALETTE_TOKENS.length, 41);
   for (const st of ['binary', 'primary'] as const) for (const m of ['light', 'dark'] as const) assert.equal(Object.keys(PALETTES[st][m]).length, 41);

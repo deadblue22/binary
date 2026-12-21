@@ -467,14 +467,14 @@ extension Palette {
         borderStrong: .hsl(34, 37, 70, dark: (31, 27, 25)),          // gray-70 / d-gray-70
         hover: .hsl(35, 36, 94, dark: (33, 20, 17)),
         selection: .hsla(197, 82, 27, 0.5, dark: (197, 45, 29, 0.5)),  // nav selected
-        selectionText: .hsl(35, 36, 96, dark: (32, 48, 85)),
+        selectionText: .hsl(35, 36, 96, dark: (34, 39, 74)),
         input: .hsl(35, 37, 92, dark: (24, 18, 11)),                 // form field
         text: .hsl(31, 45, 24, dark: (34, 39, 74)),                  // gray-130 / d-gray-20
         textMuted: .hsl(35, 28, 40, dark: (35, 27, 55)),             // gray-100 / d-gray-40
         textFaint: .hsl(34, 29, 60, dark: (34, 24, 46)),             // gray-80 / d-gray-50
         heading: .hsl(33, 54, 17, dark: (32, 48, 85)),               // gray-140 / d-gray-10
-        accent: .hsl(30, 23, 54, dark: (30, 30, 36)),                // interactive accent
-        accentHover: .hsl(28, 31, 60, dark: (28, 34, 41)),
+        accent: .hsl(30, 23, 54, dark: (28, 27.54, 27.6)),           // interactive accent
+        accentHover: .hsl(28, 31, 60, dark: (26, 31.32, 32.16)),
         onAccent: .hsl(36, 38, 98, dark: (32, 48, 85)),
         focus: .hsl(31, 23, 50, dark: (34, 31, 68)),
         userBubble: .hsl(36, 35, 88, dark: (28, 22, 19)),            // gray-50 / d-gray-80
@@ -485,7 +485,7 @@ extension Palette {
         inlineCode: .hsl(4, 59, 64, dark: (4, 91, 67)),              // red-10 / d-red-20
         inlineCodeBackground: .hsl(36, 38, 98, dark: (24, 18, 11)),
         link: .hsl(149, 50, 39, dark: (154, 57, 42)),                // external link: green-30 / d-green-20
-        quoteBar: .hsl(37, 38, 83, dark: (31, 27, 25)),
+        quoteBar: .hsl(37, 38, 83, dark: (28, 22, 19)),
         quoteBackground: .hsl(36, 38, 98, dark: (29, 16, 13)),
         tableHeader: .hsl(35, 37, 92, dark: (24, 18, 11)),
         tableRow: .hsl(36, 38, 98, dark: (29, 16, 13)),
@@ -493,8 +493,8 @@ extension Palette {
         listMarker: .hsl(34, 29, 60, dark: (34, 24, 46)),
         tag: .hsl(200, 64, 37, dark: (197, 48, 49)),                 // blue-30
         statusChip: .hsl(38, 62, 36, dark: (40, 62, 58)),            // ochre: warm and low in blue, unlike tag
-        success: .hsl(149, 50, 39, dark: (152, 51, 54)),
-        warning: .hsl(18, 69, 50, dark: (26, 85, 58)),
+        success: .hsl(149, 50, 39, dark: (155, 78, 29)),
+        warning: .hsl(18, 69, 50, dark: (22, 82, 47)),
         danger: .hsl(4, 56, 48, dark: (4, 88, 61)),
         running: .hsl(200, 64, 37, dark: (194, 59, 56)),
         external: .hsl(275, 37, 43, dark: (242, 52, 69)),
