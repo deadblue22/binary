@@ -188,6 +188,7 @@ The app keeps its settings, projects and cache in its own container, in the same
 - Style: Binary (default, cool gray with indigo) / Primary (colors and type settings based on the [Primary](https://github.com/primary-theme/obsidian) theme for Obsidian, using only its color values and style parameters; Inter / Cascadia Code are used automatically if installed).
 - Mode: System / Light / Dark.
 - Text size: Small / Medium (default) / Large / Extra Large, also adjustable with ⌘+ / ⌘- / ⌘0.
+- Glide mouse wheel scrolling (on by default): in the conversation, each mouse wheel step travels 2.5 times the system's line step and eases to a stop over 0.2 s; off, the wheel scrolls as elsewhere in macOS. Trackpads are not affected.
 
 ### Filter sessions and browse activity
 
@@ -324,7 +325,7 @@ For Claude Code, the server checks the model list when a client connects if ther
 
 ### Client local files
 
-All under `~/Library/Application Support/Binary` (change the directory with `BINARY_CLIENT_DIR`): `servers.json` (server list and tokens, mode 0600), `appearance.json` (style, mode, text size, language, panel visibility), `drafts.json` (unsent draft text per session, 0600), `projects.json` (projects: name, server, folder, branch, worktree, environment variables, starred, last used; a copy of what the servers keep, with `projects-sync.json` noting when each server's list last changed), `sidebar.json` (sort order, filter, and per server: collapsed state, pinned, archived, group order, collapsed and expanded state; pinned, archived and the group order are also on the servers), `cache/<server id>/` (local cache, directory 0700 and files 0600, readable only by the current user: `transcripts/` with the latest 200 entries of each conversation, `sessions.json` with the last session list, and `images/`; capped at 200MB in total, evicting least recently used; the bottom of Settings → Servers shows its size, and "Clear Cache" empties it).
+All under `~/Library/Application Support/Binary` (change the directory with `BINARY_CLIENT_DIR`): `servers.json` (server list and tokens, mode 0600), `appearance.json` (style, mode, text size, language, panel visibility, wheel glide), `drafts.json` (unsent draft text per session, 0600), `projects.json` (projects: name, server, folder, branch, worktree, environment variables, starred, last used; a copy of what the servers keep, with `projects-sync.json` noting when each server's list last changed), `sidebar.json` (sort order, filter, and per server: collapsed state, pinned, archived, group order, collapsed and expanded state; pinned, archived and the group order are also on the servers), `cache/<server id>/` (local cache, directory 0700 and files 0600, readable only by the current user: `transcripts/` with the latest 200 entries of each conversation, `sessions.json` with the last session list, and `images/`; capped at 200MB in total, evicting least recently used; the bottom of Settings → Servers shows its size, and "Clear Cache" empties it).
 
 When connected to an older server (without the groups, child sessions or subagents APIs), the related UI is hidden automatically.
 

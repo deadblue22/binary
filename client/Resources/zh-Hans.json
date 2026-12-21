@@ -83,6 +83,8 @@
  "Allow {0}{1}": "允许 {0}{1}",
  "Also in the View menu: {0}. Body text is {1} pt.": "也可以在「显示」菜单里用 {0} 调整。正文 {1} pt。",
  "Also in the View menu. Body text is {0} pt.": "也可以在「显示」菜单里调整。正文 {0} pt。",
+ "Glide mouse wheel scrolling": "鼠标滚轮滑行",
+ "Mouse wheel steps travel further and ease to a stop. Trackpads are not affected.": "滚轮每格滚得更远，并缓慢停下。不影响触控板。",
  "Also open in {0}. Before continuing there, close and reopen it there.": "这个会话也开在{0}里。回那边继续前，先在那边关掉再打开。",
  "Also open in {0}. Before continuing there, exit claude there and resume.": "这个会话也开在{0}里。回那边继续前，先在那边退出 claude 再 resume。",
  "Always Allow": "始终允许",

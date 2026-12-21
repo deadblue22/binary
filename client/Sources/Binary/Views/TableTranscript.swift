@@ -902,6 +902,9 @@ extension TableTranscript.Coordinator: TranscriptProbe {
 final class TranscriptScrollView: NSScrollView {
     /// Steps are this many times AppKit's.
     static let stepScale: CGFloat = 2.5
+    /// The appearance setting (AppearanceStore.wheelGlide): off, a wheel
+    /// scrolls as AppKit's does. Read per event, so a change applies at once.
+    static var wheelGlide = true
     /// Where the glide in progress ends.
     private var target: NSPoint?
     private var glide = 0
@@ -927,9 +930,17 @@ final class TranscriptScrollView: NSScrollView {
 
     deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
 
+    /// Whether an event glides: a plain mouse wheel's vertical step, with the
+    /// setting on. Trackpads and other precise devices are left to the system.
+    nonisolated static func glides(enabled: Bool, precise: Bool, phased: Bool, deltaY: CGFloat) -> Bool {
+        enabled && !precise && !phased && deltaY != 0
+    }
+
     override func scrollWheel(with event: NSEvent) {
-        guard !event.hasPreciseScrollingDeltas, event.phase.isEmpty, event.momentumPhase.isEmpty,
-              event.scrollingDeltaY != 0, let doc = documentView else {
+        guard Self.glides(enabled: Self.wheelGlide, precise: event.hasPreciseScrollingDeltas,
+                          phased: !event.phase.isEmpty || !event.momentumPhase.isEmpty,
+                          deltaY: event.scrollingDeltaY),
+              let doc = documentView else {
             stopGliding()
             return super.scrollWheel(with: event)
         }

@@ -141,8 +141,8 @@ func tr(_ p: Phrase) -> String {
     return p.fill(p.key, spaced: false)
 }
 
-/// Theme, light/dark, text size and language, persisted to appearance.json
-/// next to servers.json.
+/// Theme, light/dark, text size, language and wheel glide, persisted to
+/// appearance.json next to servers.json.
 @MainActor
 @Observable
 final class AppearanceStore {
@@ -152,9 +152,11 @@ final class AppearanceStore {
     var language: AppLanguage = .en { didSet { L10n.lang = language; changed() } }
     /// Whether the session info panel on the right is open.
     var showInspector = true { didSet { changed() } }
+    /// Whether a mouse wheel's steps in the transcript glide (see TranscriptScrollView).
+    var wheelGlide = true { didSet { changed(); applyWheelGlide() } }
 
     @ObservationIgnored private var loading = false
-    private let fileURL = ClientFiles.url("appearance.json")
+    private let fileURL: URL
 
     private struct Stored: Codable {
         var style: ThemeStyle?
@@ -162,9 +164,11 @@ final class AppearanceStore {
         var fontSize: FontSizeLevel?
         var language: AppLanguage?
         var inspector: Bool?
+        var wheelGlide: Bool?
     }
 
-    init() {
+    init(fileURL: URL = ClientFiles.url("appearance.json")) {
+        self.fileURL = fileURL
         loading = true
         if let data = try? Data(contentsOf: fileURL), let s = try? JSONDecoder().decode(Stored.self, from: data) {
             style = s.style ?? .binary
@@ -172,9 +176,18 @@ final class AppearanceStore {
             fontSize = s.fontSize ?? .medium
             language = s.language ?? .en
             showInspector = s.inspector ?? true
+            wheelGlide = s.wheelGlide ?? true
         }
         L10n.lang = language
+        applyWheelGlide()
         loading = false
+    }
+
+    /// The transcript's scroll view is AppKit's and reads this on every wheel event.
+    private func applyWheelGlide() {
+        #if os(macOS)
+        TranscriptScrollView.wheelGlide = wheelGlide
+        #endif
     }
 
     var theme: Theme { Theme(style: style, size: fontSize, lang: language) }
@@ -214,7 +227,7 @@ final class AppearanceStore {
         guard !loading else { return }
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let stored = Stored(style: style, mode: mode, fontSize: fontSize, language: language, inspector: showInspector)
+        let stored = Stored(style: style, mode: mode, fontSize: fontSize, language: language, inspector: showInspector, wheelGlide: wheelGlide)
         guard let data = try? enc.encode(stored) else { return }
         ClientFiles.write(data, to: fileURL)
     }

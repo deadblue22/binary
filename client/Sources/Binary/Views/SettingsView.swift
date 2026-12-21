@@ -72,6 +72,14 @@ struct AppearanceSettings: View {
                         FontPreview()
                     }
                 }
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle(tr("Glide mouse wheel scrolling"), isOn: $appearance.wheelGlide)
+                        .toggleStyle(.switch)
+                        .font(theme.font(.body))
+                    Text(tr("Mouse wheel steps travel further and ease to a stop. Trackpads are not affected."))
+                        .font(theme.font(.caption))
+                        .foregroundStyle(theme.c.textMuted)
+                }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(tr("The Primary style's colors and type settings follow Primary for Obsidian (Cecilia May). Only color values and style parameters are used, none of its CSS."))
                     Text(fontNote)
