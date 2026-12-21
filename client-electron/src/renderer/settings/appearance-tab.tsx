@@ -1,6 +1,6 @@
 // Settings → Appearance (AppearanceSettings): language, style cards with
 // light and dark mini windows, mode, text size with its caption and a font
-// preview, and the notes on Primary's attribution and fonts.
+// preview, the mouse wheel glide switch, and the notes on Primary's attribution and fonts.
 
 import type { ComponentChildren, CSSProperties } from 'preact';
 import { useMemo } from 'preact/hooks';
@@ -9,7 +9,7 @@ import { FONT_SIZES, MODES, STYLES, type AppLanguage, type AppearanceMode, type 
 import { appearance, setAppearance, theme } from '../state/appearance.ts';
 import { shortcutLabel } from '../state/actions.ts';
 import { PALETTES, type Palette } from '../theme/palette.ts';
-import { Segmented, cx } from '../ui/controls.tsx';
+import { Segmented, Switch, cx } from '../ui/controls.tsx';
 import { Icon } from '../ui/icon.tsx';
 import { md } from '../transcript/prep.ts';
 
@@ -56,6 +56,10 @@ export function AppearanceSettings() {
             <FontPreview />
           </div>
         </Section>
+        <div class="ap-glide">
+          <Switch label={tr('Glide mouse wheel scrolling')} checked={a.wheelGlide} onChange={(wheelGlide) => setAppearance({ wheelGlide })} />
+          <div class="ap-caption">{tr('Mouse wheel steps travel further and ease to a stop. Trackpads are not affected.')}</div>
+        </div>
         <div class="ap-notes">
           <div>{tr("The Primary style's colors and type settings follow Primary for Obsidian (Cecilia May). Only color values and style parameters are used, none of its CSS.")}</div>
           <div>{fontNote()}</div>
