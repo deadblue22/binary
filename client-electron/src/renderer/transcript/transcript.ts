@@ -607,27 +607,36 @@ export class Transcript {
         }
         break;
       case 'activity':
-        el.className = 'row activity-row';
-        el.innerHTML = activityHtml(x.text, x.waiting);
-        break;
       case 'partial':
-        if (x.kind === 'thinking') {
-          el.className = 'row activity-row thinking-partial';
-          el.innerHTML = activityHtml(partialLabel('thinking', undefined, 0), false);
-          const t = x.text.trim();
-          if (t) {
-            const tail = document.createElement('div');
-            tail.className = 'ptail';
-            tail.textContent = t.length > 600 ? t.slice(-600) : t;
-            el.appendChild(tail);
-          }
-        } else {
-          el.className = 'row activity-row';
-          el.innerHTML = activityHtml(partialLabel(x.kind, x.name, x.size), false);
-        }
+        this.renderActivity(el, x);
         break;
     }
     return el;
+  }
+
+  /** Keep the spinner mounted as tool bytes or thinking text arrive, so its animation keeps running. */
+  private renderActivity(el: RowEl, x: Extract<Extra, { t: 'activity' | 'partial' }>): void {
+    const thinking = x.t === 'partial' && x.kind === 'thinking';
+    const waiting = x.t === 'activity' && x.waiting;
+    const label = x.t === 'activity' ? x.text : partialLabel(x.kind, x.name, x.size);
+    if (!el.firstChild || (x.t === 'activity' && waiting !== !!el.querySelector('.wait'))) {
+      el.className = thinking ? 'row activity-row thinking-partial' : 'row activity-row';
+      el.innerHTML = activityHtml(label, waiting);
+    } else if (!thinking) {
+      el.querySelector('.atext')!.textContent = label;
+    }
+    if (thinking) {
+      const text = x.text.trim().slice(-600);
+      const tail = el.querySelector('.ptail');
+      if (!text) tail?.remove();
+      else if (tail) tail.textContent = text;
+      else {
+        const div = document.createElement('div');
+        div.className = 'ptail';
+        div.textContent = text;
+        el.appendChild(div);
+      }
+    }
   }
 
   /** Fills a user row's thumbnails as their images arrive (the strip's height is fixed: no re-measure). */
@@ -1029,7 +1038,7 @@ export class Transcript {
     this.extrasDirty = false;
     const wantHead: Extra[] = [];
     if (this.hasMore) wantHead.push({ t: 'loading' });
-    if (this.loaded && this.hi === this.lo && !this.partial && !this.busy) wantHead.push({ t: 'empty' });
+    if (this.loaded && this.hi === this.lo && !this.partial && !this.busy && !this.outgoing.length) wantHead.push({ t: 'empty' });
     const wantFoot: Extra[] = [...this.outgoing];
     if (this.partial) wantFoot.push(this.partial);
     else if (this.activity) wantFoot.push(this.activity);
@@ -1066,7 +1075,8 @@ export class Transcript {
               changed.add(r);
             }
           } else {
-            if (r.el) this.rebuild(r);
+            if (r.el && (x.t === 'activity' || x.t === 'partial')) this.renderActivity(r.el, x);
+            else if (r.el) this.rebuild(r);
             r.mg = -1;
             changed.add(r);
           }

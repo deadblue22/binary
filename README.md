@@ -279,6 +279,8 @@ The following behavior applies to **Claude Code**.
 - To work with sessions on an SSH machine, deploy binaryd on that machine (see "Managing remote servers").
 
 ### Conversation
+- The first message appears as soon as you send it. While the server prepares the session, you can draft the next message. If creation fails, the composer restores the original text, attachments and any new edits. If you already switched away, the next blank new session in the same app run offers the draft again.
+- In the message box, start a line with `1. ` or `- ` and type an item. A new line (⇧↩ or ⌥↩ on Mac, Return at the end of the draft on iPhone and iPad) continues the list with the next number or bullet, keeping the indentation. Start a new line on an empty item to leave the list. On Mac, ↩ alone still sends.
 - Consecutive paragraphs, headings and lists within a message can be selected together by dragging; code blocks, quotes and tables are selected on their own.
 - Links in messages that point to files (images, HTML, PDF, SVG, text; paths may be relative to the session directory) open in Binary's file preview, including files on remote servers; CSS, images and so on that an HTML file references from the same directory load too. Local files can also be opened with "Open in Default App" or "Show in Finder". Web links open in the browser as usual.
 - Collapsed tool calls and thinking are a single line of faint small text, consecutive ones packed tightly together, so the main text is easier to read; click to expand into the full card.

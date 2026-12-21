@@ -79,8 +79,39 @@ final class ComposerBuffer {
         if slashQuery != query { slashQuery = query }
     }
 
+    // Only extend a list for a single Return at the end of the draft. Restoring
+    // a draft, pasting multiple lines and editing earlier text stay literal.
+    private func continuingList() -> String? {
+        let start = plain.lastIndex(where: \.isNewline).map { plain.index(after: $0) } ?? plain.startIndex
+        let line = plain[start...]
+        guard let match = line.prefixMatch(of: #/([ \t]*)([-*+]|[0-9]{1,3}[.)])([ \t]+)(?:\[[ xX]\]([ \t]+))?/#) else { return nil }
+
+        var fence: Substring?
+        for m in plain[..<start].matches(of: #/(?m)^[ \t]*(```|~~~)/#) {
+            if fence == nil { fence = m.1 }
+            else if m.1 == fence { fence = nil }
+        }
+        guard fence == nil else { return nil }
+        if match.range.upperBound == plain.endIndex { return String(plain[..<start]) }
+
+        let (_, indent, marker, space, taskSpace) = match.output
+        var next = String(marker)
+        if let number = Int(marker.dropLast()), let separator = marker.last {
+            next = String(format: "%0*d", marker.count - 1, number + 1) + String(separator)
+        }
+        let task = taskSpace.map { "[ ]" + $0 } ?? ""
+        return "\(plain)\n\(indent)\(next)\(space)\(task)"
+    }
+
     /// For the text field.
     var binding: Binding<String> {
-        Binding(get: { self.plain }, set: { self.plain = $0; self.changed() })
+        Binding(get: { self.plain }, set: { value in
+            if value.utf8.last == 10, value.dropLast() == self.plain[...], let continued = self.continuingList() {
+                self.plain = continued
+            } else {
+                self.plain = value
+            }
+            self.changed()
+        })
     }
 }

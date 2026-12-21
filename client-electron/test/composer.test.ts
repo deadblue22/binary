@@ -12,6 +12,25 @@ import { ladderIndex, ladderRows, nextEffort, SettingSteps, StepHud, version, ty
 import { addWithin, afterPng, fitSize, kindOf, passesThrough, pasteChoice, prepare, fitsLimit, PICK_EXTENSIONS, type ImageWorkerApi } from '../src/renderer/composer/attachments.ts';
 import { cardKind, complete, deny, describeSuggestions, keepPlanning, noAnswers, pick, questions, skipQuestions, submitAnswers, toolCard, typeOther } from '../src/renderer/composer/permissions.ts';
 import { ComposerBuffer, ComposerDrafts, type Timers } from '../src/renderer/composer/drafts.ts';
+import { listBreak } from '../src/renderer/composer/list-break.ts';
+
+test('list breaks preserve indentation and marker style, increment numbers and clear checkboxes', () => {
+  for (const [text, next] of [
+    ['1. 第一项', '2. '], ['计划\n  9. 复核', '  10. '], ['009) item', '010) '],
+    ['- task', '- '], ['\t* item', '\t* '], ['  +  [x] done', '  +  [ ] '],
+    ['```\n- code\n```\n- item', '- '],
+  ]) assert.deepEqual(listBreak(text, text.length), { from: text.length, insert: '\n' + next }, text);
+  assert.deepEqual(listBreak('- abcdef', 5), { from: 5, insert: '\n- ' });
+  assert.deepEqual(listBreak('1. A\n2. \nnext', 8), { from: 5, insert: '' });
+  assert.deepEqual(listBreak('  - [ ] ', 8), { from: 0, insert: '' });
+});
+
+test('list breaks skip prose, code fences and the start of an existing item', () => {
+  for (const text of ['', 'hello - there', '1.2', '---', '-x', '2026. report', '```md\n- item', '~~~\n```\n1. item']) {
+    assert.equal(listBreak(text, text.length), null, text);
+  }
+  assert.equal(listBreak('- untouched', 2), null);
+});
 
 const summary = (extra: Partial<Summary> = {}): Summary => ({
   id: 's1', title: 'T', cwd: '/w', project: 'w', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z', state: 'idle', live: true,

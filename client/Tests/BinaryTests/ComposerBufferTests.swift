@@ -3,6 +3,32 @@ import XCTest
 
 @MainActor
 final class ComposerBufferTests: XCTestCase {
+    func testReturnContinuesAndEndsLists() {
+        let b = ComposerBuffer()
+        for (typed, expected) in [
+            ("1. 第一项", "1. 第一项\n2. "),
+            ("计划\n  9. 复核", "计划\n  9. 复核\n  10. "),
+            ("009) step", "009) step\n010) "),
+            ("- item", "- item\n- "),
+            ("\t* item", "\t* item\n\t* "),
+            ("  +  [x] done", "  +  [x] done\n  +  [ ] "),
+            ("1. A\n2. ", "1. A\n"),
+            ("  - [ ] ", ""),
+            ("1.2", "1.2\n"),
+            ("```md\n- example", "```md\n- example\n"),
+            ("~~~\n```\n1. example", "~~~\n```\n1. example\n"),
+            ("```\n- code\n```\n- item", "```\n- code\n```\n- item\n- "),
+        ] {
+            b.replace(with: typed)
+            b.binding.wrappedValue = typed + "\n"
+            XCTAssertEqual(b.text, expected)
+            XCTAssertEqual(b.isEmpty, expected.isEmpty)
+        }
+        b.replace(with: "- one")
+        b.binding.wrappedValue = "- one\n- two\n"
+        XCTAssertEqual(b.text, "- one\n- two\n")
+    }
+
     func testFlagsFollowTheText() {
         let b = ComposerBuffer()
         let cases: [(String, empty: Bool, visible: Bool, query: String?)] = [

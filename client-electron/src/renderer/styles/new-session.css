@@ -14,7 +14,11 @@
 .ns-hint { display: flex; gap: 12px; padding-top: 34px; font-size: var(--body); color: var(--text-faint); opacity: 0.55; pointer-events: none; }
 .ns-hint-key { font-weight: 500; }
 .ns-composer { padding-top: 6px; }
-.ns-creating { align-self: flex-end; margin-bottom: 6px; }
+.transcript.ns-pending { display: flex; flex-direction: column-reverse; }
+.transcript.ns-pending .column { flex: none; margin-bottom: auto; padding: 22px 0; }
+.transcript.ns-pending .row.user { position: static; margin-bottom: 16px; }
+.transcript.ns-pending .strip img { max-width: 240px; max-height: 150px; border-radius: 10px; }
+.ns-composer [inert] { opacity: 0.65; }
 .ns-project:disabled { opacity: 0.45; }
 
 /* ---- agent cards ---- */

@@ -24,6 +24,7 @@ import { acceptCommand, matchCommands, MCP_POLL, mcpSettling, slashKey, SlashSug
 import { McpMenu, McpModel, SlashMenu } from './slash-menu.tsx';
 import { fileSize } from './format.ts';
 import { MAX_PER_MESSAGE } from './attachments.ts';
+import { listBreak } from './list-break.ts';
 
 /** Focus is taken this long after the box appears (sessions only passed through don't pay for it). */
 export const FOCUS_DELAY = 250;
@@ -170,7 +171,7 @@ export function MessageBox(p: MessageBoxProps) {
 
   const onKeyDown = (e: KeyboardEvent) => {
     const pp = props.current;
-    const ime = e.isComposing || e.keyCode === 229;
+    const ime = composing.peek() || e.isComposing || e.keyCode === 229;
     const m = pp.mcp?.peek();
     const action = slashKey(
       { key: e.key, shift: e.shiftKey, alt: e.altKey, meta: e.metaKey, ctrl: e.ctrlKey, composing: ime },
@@ -185,10 +186,22 @@ export function MessageBox(p: MessageBoxProps) {
       apply(action);
       return;
     }
-    if (e.key === 'Enter' && !ime && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
+    if (e.key !== 'Enter' || ime || e.metaKey || e.ctrlKey) return;
+    if (!e.shiftKey && !e.altKey) {
       e.preventDefault();
       pp.onSubmit();
+      return;
     }
+    const el = field.current!;
+    const caret = el.selectionStart;
+    if (caret !== el.selectionEnd) return;
+    const edit = listBreak(el.value, caret);
+    if (!edit) return;
+    // Keep native undo, caret scrolling and the input event that updates the draft.
+    if (edit.from !== caret) el.setSelectionRange(edit.from, caret);
+    const applied = edit.insert ? document.execCommand('insertText', false, edit.insert) : document.execCommand('delete');
+    if (applied) e.preventDefault();
+    else el.setSelectionRange(caret, caret);
   };
 
   return (

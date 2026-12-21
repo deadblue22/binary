@@ -27,6 +27,14 @@ struct OutgoingMessage: Identifiable {
     var sent = false
     /// User rows already shown when it was sent: its copy is a row not among these.
     let before: Set<String>
+
+    init(text: String, images: [PlatformImage], fileNames: [String], before: Set<String> = []) {
+        // Documents appear above the text, as in the server's copy.
+        self.text = (fileNames.map { "📎 \($0)" } + [text.trimmingCharacters(in: .whitespacesAndNewlines)])
+            .filter { !$0.isEmpty }.joined(separator: "\n\n")
+        self.images = images
+        self.before = before
+    }
 }
 
 /// Live view of one session: transcript, streaming text, pending permission
@@ -88,10 +96,11 @@ final class SessionController {
     private var olderBySeq = true
     @ObservationIgnored private var task: Task<Void, Never>?
 
-    init(conn: ServerConnection, id: String) {
+    init(conn: ServerConnection, id: String, firstMessage: OutgoingMessage? = nil) {
         self.conn = conn
         self.id = id
         self.summary = conn.sessions[id]
+        if let firstMessage { outgoing = [firstMessage] }
     }
 
     var ref: SessionRef { SessionRef(server: conn.id, session: id) }
@@ -368,9 +377,7 @@ final class SessionController {
     /// images, `fileNames` its documents), marked sent once the server has it.
     func send(_ text: String, images: [WireImage] = [], previews: [PlatformImage] = [], fileNames: [String] = [], steer: Bool = false) async -> SendResult {
         let before = Set(items.compactMap { if case .user = $0.kind { $0.id } else { nil } })
-        // Documents show as "📎 name" lines above the text, as the server's copy does.
-        let shown = (fileNames.map { "📎 \($0)" } + [text.trimmingCharacters(in: .whitespacesAndNewlines)]).filter { !$0.isEmpty }.joined(separator: "\n\n")
-        let msg = OutgoingMessage(text: shown, images: previews, before: before)
+        let msg = OutgoingMessage(text: text, images: previews, fileNames: fileNames, before: before)
         outgoing.append(msg)
         let result = await post(text, images: images, steer: steer)
         if result == .sent {

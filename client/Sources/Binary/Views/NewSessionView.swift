@@ -17,14 +17,18 @@ struct NewSessionView: View {
     @State private var git: GitInfo?
     @State private var parent: SessionRef?
     @State private var group = ""
-    @Bindable private var drafts = ComposerDrafts.shared
-    /// The prompt.
-    @State private var buffer = ComposerBuffer()
+    private let drafts = ComposerDrafts.shared
+    @State private var prompt = ComposerBuffer()
+    @State private var pending: SessionStart?
+    private var creating: Bool { pending != nil }
+    private var buffer: ComposerBuffer { pending?.next ?? prompt }
     private var images: [PendingImage] {
-        get { drafts.newSessionImages }
-        nonmutating set { drafts.newSessionImages = newValue }
+        get { pending?.nextImages ?? drafts.newSessionImages }
+        nonmutating set {
+            if let pending { pending.nextImages = newValue }
+            else { drafts.newSessionImages = newValue }
+        }
     }
-    @State private var creating = false
     @State private var hud = StepHUD()
     @State private var error: String?
     @State private var picking = false
@@ -65,16 +69,28 @@ struct NewSessionView: View {
     private var isRepo: Bool { git?.isRepo == true }
     private var canSend: Bool {
         (buffer.hasVisibleText || !images.isEmpty)
-            && !creating && !folder.isEmpty && conn?.status == .online && conn?.info?.canStart(config.provider) == true
+            && !creating && !folder.isEmpty && conn?.id == target?.server
+            && conn?.status == .online && conn?.info?.canStart(config.provider) == true
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            ViewThatFits(in: .vertical) {
-                header.fixedSize(horizontal: false, vertical: true)
-                ScrollView { header.padding(.vertical, 10) }
+            if let pending {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        UserMessageView(text: pending.message.text, localImages: pending.message.images)
+                        ActivityRow(text: tr("Preparing \(pending.config.provider.name)") + "…", waiting: false)
+                    }
+                    .padding(.horizontal, theme.gutter)
+                    .padding(.vertical, 22)
+                }
+            } else {
+                ViewThatFits(in: .vertical) {
+                    header.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { header.padding(.vertical, 10) }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
             composer
                 .keepsKeyboard(while: focused)
         }
@@ -93,30 +109,28 @@ struct NewSessionView: View {
         .background {
             // ⌥⌘1…9 pick starred projects, ⌥⌘0 adds one, without opening the list.
             ForEach(0..<min(9, projects.favorites.count), id: \.self) { i in
-                Button("") { picking = false; choose(projects.favorites[i]) }
+                Button("") { picking = false; choose(projects.favorites[i]) }.disabled(creating)
                     .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: [.command, .option])
                     .hidden()
             }
-            Button("") { picking = false; newProject() }.keyboardShortcut("0", modifiers: [.command, .option]).hidden()
+            Button("") { picking = false; newProject() }.disabled(creating).keyboardShortcut("0", modifiers: [.command, .option]).hidden()
         }
         .navigationTitle(parent == nil ? tr("New Session") : tr("New Child Session"))
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear(perform: setUp)
-        .onDisappear { paste.remove(); composingWatcher.remove() }
+        .onAppear {
+            setUp()
+            prompt.replace(with: drafts.newSessionText)
+            prompt.track { ComposerDrafts.shared.newSessionText = $0 }
+        }
+        .onDisappear { paste.remove(); composingWatcher.remove(); prompt.flush() }
         .onChange(of: config.model) { _, _ in
             if !effortLevels.isEmpty && !config.effort.isEmpty && !effortLevels.contains(config.effort) { config.effort = "" }
         }
         .onChange(of: browsing) { _, open in if !open { browseServer = nil } }
         .onChange(of: focused) { _, f in paste.active = f }
         .onChange(of: buffer.isEmpty) { _, _ in composing = focused && ComposingWatcher.composing() }
-        // Unsent text survives leaving this page and restarts.
-        .onAppear {
-            buffer.replace(with: drafts.newSessionText)
-            buffer.track { ComposerDrafts.shared.newSessionText = $0 }
-        }
-        .onDisappear { buffer.flush() }
-        .onChange(of: nav.effortStep) { _, step in stepEffort(step.delta) }
-        .onChange(of: nav.modelStep) { _, step in stepModel(step.delta) }
+        .onChange(of: nav.effortStep) { _, step in if !creating { stepEffort(step.delta) } }
+        .onChange(of: nav.modelStep) { _, step in if !creating { stepModel(step.delta) } }
         .task(id: target) { await loadGit() }
         // A child starts in its parent's folder; that isn't a place picked.
         .onChange(of: target) { _, t in
@@ -191,7 +205,7 @@ struct NewSessionView: View {
                     .lineLimit(4)
                     .textSelection(.enabled)
             }
-            if !images.isEmpty { AttachmentStrip(images: $drafts.newSessionImages) }
+            if !images.isEmpty { AttachmentStrip(images: Binding(get: { images }, set: { images = $0 })) }
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton { add($0) }
                 ZStack(alignment: .topLeading) {
@@ -214,16 +228,10 @@ struct NewSessionView: View {
                 }
                 .padding(.vertical, 5)
                 Button(action: create) {
-                    Group {
-                        if creating {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: "arrow.up").font(.system(size: 13, weight: .bold))
-                        }
-                    }
-                    .frame(width: theme.sendButton, height: theme.sendButton)
-                    .background(Circle().fill(canSend ? theme.c.accent : theme.c.border))
-                    .foregroundStyle(canSend ? theme.c.onAccent : theme.c.textFaint)
+                    Image(systemName: "arrow.up").font(.system(size: 13, weight: .bold))
+                        .frame(width: theme.sendButton, height: theme.sendButton)
+                        .background(Circle().fill(canSend ? theme.c.accent : theme.c.border))
+                        .foregroundStyle(canSend ? theme.c.onAccent : theme.c.textFaint)
                 }
                 .buttonStyle(.plain)
                 .disabled(!canSend)
@@ -241,6 +249,7 @@ struct NewSessionView: View {
             .onTapGesture { focused = true }
             .slashCommands(buffer: buffer, focused: focused, conn: config.provider == .claude ? conn : nil, cwd: folder.isEmpty ? nil : folder)
             controls
+                .disabled(creating)
                 .padding(.horizontal, 4)
         }
         .padding(.horizontal, theme.gutter)
@@ -474,6 +483,19 @@ struct NewSessionView: View {
         paste.install()
         paste.active = true
         composingWatcher.install { composing = focused && $0 }
+        guard !creating else { return }
+        // A background failure must not replace another draft or reopen this screen.
+        if draft.parent == nil, draft.template == nil, draft.folder == nil, draft.group == nil,
+           drafts.newSessionText.isEmpty, drafts.newSessionImages.isEmpty, !nav.failedStarts.isEmpty {
+            let (start, reason) = nav.failedStarts.removeFirst()
+            target = start.target
+            config = start.config
+            parent = start.parent
+            group = start.group
+            error = reason
+            start.restore(in: drafts)
+            return
+        }
         parent = draft.parent
         group = draft.group ?? ""
         if let r = draft.parent, let p = store.connection(r.server)?.sessions[r.session] {
@@ -554,18 +576,22 @@ struct NewSessionView: View {
 
     private func create() {
         guard canSend, let conn, let target else { return }
-        creating = true
         error = nil
         // Branch and worktree only mean something in a repository.
         var used = config
         if !isRepo { used.branch = nil; used.worktree = false }
         let switchBranch = used.branch.flatMap { $0 == git?.current && !used.worktree ? nil : $0 }
         let env = project?.envDictionary ?? [:]
-        let sentText = buffer.text
+        let start = SessionStart(draft: draft, target: target, config: config, group: group,
+                                 parent: parent, text: buffer.text, images: images)
+        pending = start
+        prompt.replace(with: "")
+        prompt.flush()
+        drafts.newSessionImages = []
         let req = CreateSessionRequest(
             agent: used.agent,
             cwd: target.folder,
-            prompt: sentText.trimmingCharacters(in: .whitespacesAndNewlines),
+            prompt: start.text.trimmingCharacters(in: .whitespacesAndNewlines),
             model: used.model,
             effort: used.effort,
             permissionMode: effectiveMode,
@@ -575,23 +601,24 @@ struct NewSessionView: View {
             branch: switchBranch,
             worktree: used.worktree ? true : nil,
             env: env.isEmpty ? nil : env,
-            images: images.isEmpty ? nil : images.map(\.wire)
+            images: start.images.isEmpty ? nil : start.images.map(\.wire)
         )
-        let group = group
-        let sentImages = images
         Task {
             do {
                 let s = try await conn.create(req)
-                if !group.isEmpty { org.addGroup(conn.id, group) }
+                if !start.group.isEmpty { org.addGroup(conn.id, start.group) }
                 projects.remember(target, used)
-                // Keep edits made while the creation request was in flight.
-                if buffer.text == sentText { buffer.replace(with: "") }
-                if drafts.newSessionImages == sentImages { drafts.newSessionImages = [] }
-                nav.selection = SessionRef(server: conn.id, session: s.id)
+                nav.created(start, id: s.id, drafts: drafts)
             } catch {
+                guard nav.draft == draft, nav.selection == nil else {
+                    nav.failedStarts.append((start, error.localizedDescription))
+                    return
+                }
+                start.restore(in: drafts)
+                prompt.replace(with: drafts.newSessionText)
                 self.error = error.localizedDescription
+                pending = nil
             }
-            creating = false
         }
     }
 }

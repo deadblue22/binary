@@ -21,7 +21,7 @@ import type { Attachments } from '../composer/attach-state.ts';
 import { canStart, provider } from '../composer/format.ts';
 import { SessionHeader } from './header.tsx';
 import { BottomBar, bottomKind } from './bars.tsx';
-import { NewSessionView } from '../new-session/new-session.tsx';
+import { NewSessionView, takeFirstMessage } from '../new-session/new-session.tsx';
 import { SidebarProjectEditor } from '../new-session/sidebar-provider.tsx';
 import { SubagentController } from '../inspector/subagent-controller.ts';
 import { shownSubagent, SubagentFooter, SubagentHeader, SubagentNotice } from '../inspector/subagent-view.tsx';
@@ -91,6 +91,8 @@ export function SessionView() {
         return;
       }
       const c = new SessionController(ref.server, ref.session, tr0, { home });
+      const first = takeFirstMessage(ref);
+      if (first) c.showOutgoing(first);
       p.setSource(c.source);
       prev = c;
       current = c;
@@ -138,7 +140,7 @@ export function SessionView() {
       {ctl ? <SessionHeader ctl={ctl} /> : sub ? <SubagentHeader ctl={sub} /> : <div class="toolbar drag" />}
       {/* Keyed: the transcript lives in this element, and an unkeyed diff reused it for the header's placeholder when a session gave way to the new-session screen (the transcript was left detached, empty for every later session). */}
       <div key="transcript-pane" class={'transcript-pane' + (ctl || sub ? '' : ' invisible')} ref={host} />
-      {ctl && !ctl.loaded.value && <LoadingView />}
+      {ctl && !ctl.loaded.value && !ctl.outgoing.value.length && <LoadingView />}
       {sub && !sub.loaded.value && <LoadingView />}
       {ctl && <SavedCopyHint ctl={ctl} />}
       {/* What the column shows, first match: a new session being set up (a fresh screen for each draft), a subagent, a session, Welcome, nothing selected. */}

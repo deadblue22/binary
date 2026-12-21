@@ -5,7 +5,7 @@
 // text comes back if the send fails. Registers the actions it owns:
 // interrupt, lowerEffort, raiseEffort, previousModel, nextModel.
 
-import { useEffect, useMemo, useRef } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'preact/hooks';
 import { signal, useComputed, type ReadonlySignal } from '@preact/signals';
 import { tr } from '../../shared/i18n.ts';
 import type { QueuedSummary } from '../../shared/wire.ts';
@@ -57,15 +57,21 @@ export function Composer({ ctl, attachments }: { ctl: SessionController; attachm
   const canSend = useComputed(() => (st.buffer.hasVisibleText.value || attachments.list.value.length > 0) && !st.sending.value);
 
   // Unsent text survives switching sessions and restarts.
-  useEffect(() => {
+  useLayoutEffect(() => {
     let live = true;
     const b = st.buffer;
-    void drafts.load().then(() => {
+    const restore = () => {
       if (!live) return;
       const saved = drafts.text(key);
       if (saved && b.isEmpty.peek()) b.replace(saved);
       b.track(drafts, (t) => drafts.setText(key, t));
-    });
+    };
+    // The new-session box was already editable. Hand off its draft and focus
+    // before paint so typing can continue through the change of session id.
+    if (ctl.outgoing.peek().length) {
+      restore();
+      if (document.activeElement === document.body) field.current?.focus({ preventScroll: true });
+    } else void drafts.load().then(restore);
     return () => {
       live = false;
       b.untrack();

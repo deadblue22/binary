@@ -101,6 +101,22 @@ exports.run = async ({ win, evaluate }) => {
   await until('placeholder back', `return document.querySelector('.composer-placeholder')?.textContent === 'Message Claude… (resumes the session)'`);
   log('IME: composition hid the placeholder; ↩ while composing confirmed "你好" without sending');
 
+  // Both newline shortcuts extend lists. An empty item exits without submitting.
+  await type('9. 第一项');
+  key('Return', ['shift']);
+  await until('numbered list', `return ${box}.value === '9. 第一项\\n10. '`);
+  await type('第二项');
+  key('Return', ['alt']);
+  await until('next number', `return ${box}.value.endsWith('10. 第二项\\n11. ')`);
+  key('Return', ['shift']);
+  await until('leave list', `return ${box}.value.endsWith('第二项\\n')`);
+  await type('  - 子项');
+  key('Return', ['shift']);
+  await until('bullet indent', `return ${box}.value.endsWith('  - 子项\\n  - ')`);
+  if (await js(`return ctl.outgoing.value.length || ${box}.selectionStart !== ${box}.value.length`)) throw new Error('list caret or submission');
+  await clear();
+  log('lists: ⇧↩ and ⌥↩ continue numbering and indentation, empty item ends the list');
+
   // 2. Slash commands: the popup fills in a command (with its argument hint: a trailing space).
   await type('/comp');
   await until('slash popup', `return [...document.querySelectorAll('.slash-row .slash-name')].some((e) => e.textContent === '/compact')`, 20000);

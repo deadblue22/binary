@@ -83,7 +83,7 @@ struct RootView: View {
                 controller?.stop()
                 controller = nil
                 if let conn = store.connection(session.server) {
-                    let c = SessionController(conn: conn, id: session.session)
+                    let c = SessionController(conn: conn, id: session.session, firstMessage: nav.takeFirstMessage(for: session))
                     c.start()
                     controller = c
                 }

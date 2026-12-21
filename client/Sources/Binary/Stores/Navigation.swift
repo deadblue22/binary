@@ -28,6 +28,40 @@ struct NewSessionDraft: Equatable {
     var folder: String?
 }
 
+/// One create request owns its first message and any edits made while waiting
+/// for a session id. Opening another new session uses a separate draft.
+@MainActor
+@Observable
+final class SessionStart {
+    let draft: NewSessionDraft
+    let target: StartTarget
+    let config: StartConfig
+    let group: String
+    let parent: SessionRef?
+    let text: String
+    let images: [PendingImage]
+    let message: OutgoingMessage
+    let next = ComposerBuffer()
+    var nextImages: [PendingImage] = []
+
+    init(draft: NewSessionDraft, target: StartTarget, config: StartConfig, group: String,
+         parent: SessionRef?, text: String, images: [PendingImage]) {
+        self.draft = draft
+        self.target = target
+        self.config = config
+        self.group = group
+        self.parent = parent
+        self.text = text
+        self.images = images
+        message = OutgoingMessage(text: text, images: images.compactMap(\.thumbnail), fileNames: images.compactMap(\.name))
+    }
+
+    func restore(in drafts: ComposerDrafts) {
+        drafts.newSessionText = [text, next.text].filter { !$0.isEmpty }.joined(separator: "\n")
+        drafts.newSessionImages = images + nextImages
+    }
+}
+
 struct TranscriptJump: Equatable {
     var ref: SessionRef
     /// The entry to show (rows of one entry share it as their id or id prefix).
@@ -42,6 +76,26 @@ final class Navigation {
     /// A new session being set up in the detail column; it becomes a real
     /// session when its first message is sent.
     var draft: NewSessionDraft?
+    @ObservationIgnored private var draftSerial = 0
+    @ObservationIgnored private var firstMessage: (SessionRef, OutgoingMessage)?
+    @ObservationIgnored var failedStarts: [(SessionStart, String)] = []
+
+    func created(_ start: SessionStart, id: String, drafts: ComposerDrafts) {
+        let ref = SessionRef(server: start.target.server, session: id)
+        if !start.next.isEmpty { drafts.setText(start.next.text, for: ref) }
+        if !start.nextImages.isEmpty { drafts.setImages(start.nextImages, for: ref) }
+        guard draft == start.draft, selection == nil else { return }
+        var message = start.message
+        message.sent = true
+        firstMessage = (ref, message)
+        selection = ref
+    }
+
+    func takeFirstMessage(for ref: SessionRef) -> OutgoingMessage? {
+        defer { firstMessage = nil }
+        return firstMessage?.0 == ref ? firstMessage?.1 : nil
+    }
+
     /// A file a message links to, shown in the preview sheet.
     var filePreview: FilePreviewRequest?
     var taskOutput: TaskOutputRequest?
@@ -52,7 +106,8 @@ final class Navigation {
     /// (a group's +) or from `folder` on its server (a project's +), or as a
     /// child of `parent`.
     func newSession(parent: SessionRef? = nil, group: String? = nil, template: SessionRef? = nil, folder: String? = nil) {
-        draft = NewSessionDraft(serial: (draft?.serial ?? 0) + 1, parent: parent?.sessionOnly, group: group, template: template, folder: folder)
+        draftSerial += 1
+        draft = NewSessionDraft(serial: draftSerial, parent: parent?.sessionOnly, group: group, template: template, folder: folder)
         selection = nil
     }
 

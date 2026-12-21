@@ -95,7 +95,7 @@ struct TranscriptView<Source: TranscriptSource>: View {
                                 .frame(maxWidth: .infinity)
                                 .padding(.bottom, rowGap)
                         }
-                        if source.items.isEmpty && source.partial == nil && !busy {
+                        if source.items.isEmpty && source.outgoing.isEmpty && source.partial == nil && !busy {
                             VStack(spacing: 8) {
                                 Image(systemName: "bubble.left.and.bubble.right")
                                     .font(.system(size: 28))

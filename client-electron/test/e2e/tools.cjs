@@ -73,6 +73,26 @@ exports.run = async ({ win, evaluate }) => {
   await until('tools session open', `return B.selection.value?.session === ${JSON.stringify(id)} && B.session()?.loaded.value && B.transcript().count >= 18`);
   await sleep(300);
 
+  // A byte count update must not restart the spinner's CSS animation.
+  const continuous = await js(`return (async () => {
+    const t = B.transcript();
+    const tick = () => new Promise(resolve => requestAnimationFrame(resolve));
+    const spinner = () => t.column.querySelector('.activity .spin');
+    t.toBottom();
+    t.stream('tool_use', '', 'Agent', 'test', 10);
+    await tick();
+    const animation = spinner()?.getAnimations()[0];
+    t.stream('tool_use', '', 'Agent', 'test', 1053);
+    await tick();
+    const ok = !!animation && spinner()?.getAnimations()[0] === animation &&
+      t.column.querySelector('.activity .atext')?.textContent === 'Preparing Agent (1053 bytes)';
+    t.endStream();
+    await tick();
+    return ok;
+  })()`);
+  if (!continuous) throw new Error('the preparing spinner restarted or its byte count did not update');
+  log('Preparing Agent: same animation across byte count updates');
+
   // 1. Every tool card: open each row, bring it into view, read its card.
   const want = {
     Bash: (c) => c.box[0] === '$ npm test' && c.title === 'Bash' && c.summary === 'Run the tests',

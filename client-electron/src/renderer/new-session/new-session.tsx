@@ -11,14 +11,15 @@ import { computed, signal, type Signal } from '@preact/signals';
 import { tr } from '../../shared/i18n.ts';
 import type { AgentId, GitInfo } from '../../shared/wire.ts';
 import { list, net, organizer, servers, isViewOnly, summaryOf, upsertSummary, type ServerState } from '../state/servers.ts';
-import { select, type NewSessionDraft, type SessionRef } from '../state/navigation.ts';
+import { draft as activeDraft, select, type NewSessionDraft, type SessionRef } from '../state/navigation.ts';
 import { hiddenServers } from '../state/server-visibility.ts';
 import { registerAction } from '../state/actions.ts';
 import { Icon, IconButton, IconTile, Popover, showMenu } from '../ui/kit.ts';
 import { hasLayer } from '../ui/layers.ts';
 import { tildePath } from '../ui/format.ts';
-import { ComposerBuffer, drafts, NEW_SESSION } from '../composer/drafts.ts';
+import { ComposerBuffer, draftKey, drafts, NEW_SESSION } from '../composer/drafts.ts';
 import { Attachments } from '../composer/attach-state.ts';
+import type { Outgoing } from '../state/session.ts';
 import { toWire } from '../composer/attachments.ts';
 import { AttachmentStrip, MessageBox } from '../composer/input.tsx';
 import { ControlLabel, ControlsBar, type ControlsModel } from '../composer/controls.tsx';
@@ -53,6 +54,20 @@ export function groupsOn(server: string): string[] {
   return organizer.orderedGroups(list.server(server)?.groups.keys() ?? []);
 }
 
+// Only the selection resulting from this POST gets an optimistic first row.
+// The controller then reconciles it like any other outgoing message.
+type FirstMessage = Omit<Outgoing, 'id'>;
+const firstMessages = new WeakMap<SessionRef, FirstMessage>();
+export function takeFirstMessage(ref: SessionRef): FirstMessage | undefined {
+  const first = firstMessages.get(ref);
+  firstMessages.delete(ref);
+  return first;
+}
+
+// A failed background request must not replace a different draft or steal focus.
+// Offer it again on the next plain ⌘N, with its original target and attachments.
+const failedStarts: NewSessionModel[] = [];
+
 /** The screen's state; one per draft (the view is keyed on its serial). */
 export class NewSessionModel {
   readonly target = signal<StartTarget | null>(null);
@@ -60,7 +75,8 @@ export class NewSessionModel {
   readonly git = signal<GitInfo | null>(null);
   readonly parent = signal<SessionRef | undefined>(undefined);
   readonly group = signal('');
-  readonly creating = signal(false);
+  readonly pending = signal<FirstMessage | null>(null);
+  readonly creating = computed(() => !!this.pending.value);
   readonly error = signal<string | null>(null);
   readonly picking = signal(false);
   /** The directory browser: on which server, from where, and what a choice does. */
@@ -69,7 +85,9 @@ export class NewSessionModel {
   /** Agent settings as a sheet, for this server. */
   readonly agentSheet = signal<string | null>(null);
   readonly buffer = new ComposerBuffer();
-  readonly attachments = new Attachments(drafts.images(NEW_SESSION), (l) => drafts.setImages(NEW_SESSION, l));
+  readonly attachments = new Attachments(drafts.images(NEW_SESSION), (l) => {
+    if (!this.creating.peek()) drafts.setImages(NEW_SESSION, l);
+  });
   readonly hud = new StepHud();
   readonly steps: SettingSteps;
   /** Groups on the target's server, read when the server changes (not on every session update). */
@@ -114,7 +132,7 @@ export class NewSessionModel {
       images: this.attachments.list.value.length,
       creating: this.creating.value,
       folder: this.folder.value,
-      online: this.online.value,
+      online: this.online.value && this.conn.value?.view.id === this.target.value?.server,
       canStart: !!this.conn.value?.info && canStart(this.conn.value.info, this.agent.value),
     }));
   }
@@ -243,7 +261,7 @@ export class NewSessionModel {
     const conn = this.conn.peek();
     const target = this.target.peek();
     if (!this.canSend.peek() || !conn || !target) return;
-    this.creating.value = true;
+    const owner = activeDraft.peek();
     this.error.value = null;
     const config = this.config.peek();
     const git = this.git.peek();
@@ -256,19 +274,45 @@ export class NewSessionModel {
       config, target, git, text: sentText, mode: effectiveMode(config, this.scoped.peek()), parentId: this.parentSummary.peek()?.id, group,
       env: project ? envDictionary(project.env) : {}, images: sentImages.map(toWire),
     });
+    const first = {
+      text: [...sentImages.filter((a) => a.name).map((a) => `📎 ${a.name}`), sentText.trim()].filter(Boolean).join('\n\n'),
+      images: sentImages.flatMap((a) => a.thumb ? [a.thumb] : []),
+      sent: false,
+    };
+    this.pending.value = first;
+    // Release the shared ⌘N draft. Further edits belong to this request until
+    // a real session id exists, even if another draft is opened in the meantime.
+    drafts.setText(NEW_SESSION, '');
+    drafts.setImages(NEW_SESSION, []);
+    this.buffer.replace('');
+    this.attachments.clear();
+    let s;
     try {
-      const s = await net.call.createSession(conn.view.id, req);
-      if (group) organizer.addGroup(group);
-      projects.remember(target, used);
-      // Keep edits made while the request was in flight.
-      if (this.buffer.text === sentText) this.buffer.replace('');
-      if (this.attachments.list.peek() === sentImages) this.attachments.clear();
-      upsertSummary(conn.view.id, s);
-      select({ server: conn.view.id, session: s.id });
+      s = await net.call.createSession(conn.view.id, req);
     } catch (err) {
       this.error.value = (err as Error).message;
+      this.buffer.replace([sentText, this.buffer.text].filter(Boolean).join('\n'));
+      this.attachments.set([...sentImages, ...this.attachments.list.peek()]);
+      if (activeDraft.peek() === owner) {
+        drafts.setImages(NEW_SESSION, this.attachments.list.peek());
+      } else {
+        this.buffer.untrack();
+        failedStarts.push(this);
+      }
+      this.pending.value = null;
+      return;
     }
-    this.creating.value = false;
+    if (group) organizer.addGroup(group);
+    projects.remember(target, used);
+    const key = draftKey(conn.view.id, s.id);
+    if (this.buffer.text) drafts.setText(key, this.buffer.text);
+    if (this.attachments.list.peek().length) drafts.setImages(key, this.attachments.list.peek());
+    upsertSummary(conn.view.id, s);
+    if (activeDraft.peek() === owner) {
+      const ref = { server: conn.view.id, session: s.id };
+      firstMessages.set(ref, { ...first, sent: true });
+      select(ref);
+    }
   }
 }
 
@@ -276,12 +320,22 @@ export class NewSessionModel {
 export let currentNewSession: NewSessionModel | null = null;
 
 export function NewSessionView({ draft }: { draft: NewSessionDraft }) {
-  const m = useMemo(() => new NewSessionModel(), []);
+  const m = useMemo(() => {
+    const blank = !draft.parent && !draft.template && !draft.folder && !draft.group;
+    if (blank && failedStarts.length) currentNewSession?.buffer.flush();
+    if (blank && failedStarts.length && !drafts.text(NEW_SESSION) && !drafts.images(NEW_SESSION).length) {
+      const retry = failedStarts.shift()!;
+      drafts.setText(NEW_SESSION, retry.buffer.text);
+      drafts.setImages(NEW_SESSION, retry.attachments.list.peek());
+      return retry;
+    }
+    return new NewSessionModel();
+  }, []);
   const projectBtn = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     currentNewSession = m;
-    void projects.load().then(() => m.setUp(draft));
+    if (!m.target.peek()) void projects.load().then(() => m.setUp(draft));
     return () => {
       if (currentNewSession === m) currentNewSession = null;
     };
@@ -295,7 +349,9 @@ export function NewSessionView({ draft }: { draft: NewSessionDraft }) {
       if (!live) return;
       const saved = drafts.text(NEW_SESSION);
       if (saved && b.isEmpty.peek()) b.replace(saved);
-      b.track(drafts, (t) => drafts.setText(NEW_SESSION, t));
+      b.track(drafts, (t) => {
+        if (!m.creating.peek()) drafts.setText(NEW_SESSION, t);
+      });
     });
     return () => {
       live = false;
@@ -312,6 +368,7 @@ export function NewSessionView({ draft }: { draft: NewSessionDraft }) {
 
   // The step actions this screen owns while it shows.
   useEffect(() => {
+    if (m.creating.value) return;
     const offs = [
       registerAction('lowerEffort', { run: () => m.stepEffort(-1), enabled: () => m.levels.value.length > 0 }),
       registerAction('raiseEffort', { run: () => m.stepEffort(1), enabled: () => m.levels.value.length > 0 }),
@@ -319,13 +376,13 @@ export function NewSessionView({ draft }: { draft: NewSessionDraft }) {
       registerAction('nextModel', { run: () => m.stepModel(1) }),
     ];
     return () => offs.forEach((f) => f());
-  }, []);
+  }, [m.creating.value]);
 
   // ⌥⌘1…9 pick starred projects (across servers), ⌥⌘0 adds one; the open list answers its own.
   useEffect(() => {
     const mac = document.documentElement.dataset.platform === 'darwin';
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || hasLayer() || !e.altKey || e.shiftKey || !(mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)) return;
+      if (m.creating.peek() || e.defaultPrevented || e.isComposing || hasLayer() || !e.altKey || e.shiftKey || !(mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)) return;
       const d = /^Digit(\d)$/.exec(e.code)?.[1];
       if (d === undefined) return;
       e.preventDefault();
@@ -337,6 +394,7 @@ export function NewSessionView({ draft }: { draft: NewSessionDraft }) {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  const first = m.pending.value;
   const drop = useDrop(m);
   const conn = m.conn.value;
 
@@ -348,9 +406,17 @@ export function NewSessionView({ draft }: { draft: NewSessionDraft }) {
           {conn && <div class="sub">{displayName(conn)}</div>}
         </div>
       </header>
-      <div class="ns-scroll">
-        <Header m={m} />
-      </div>
+      {first ? (
+        <div class="transcript ns-pending">
+          <div class="column">
+            <div class="row user">
+              {!!first.images?.length && <div class="strip">{first.images.map((src) => <img src={src} alt="" />)}</div>}
+              {first.text && <div class="bubble"><div class="utext">{first.text}</div></div>}
+            </div>
+            <span class="activity" role="status"><span class="spin" />{tr('Preparing {0}', agentName(m.agent.value))}…</span>
+          </div>
+        </div>
+      ) : <div class="ns-scroll"><Header m={m} /></div>}
       <Composer m={m} focusKey={draft.serial} projectBtn={projectBtn} />
       <Popover anchor={projectBtn.current} open={m.picking.value && !!conn} onClose={() => (m.picking.value = false)} width={400} tallest={560} align="start" class="pk-pop">
         {conn && (
@@ -480,9 +546,10 @@ function Composer({ m, focusKey, projectBtn }: { m: NewSessionModel; focusKey: n
         slash={slash}
         focusKey={focusKey}
         focusDelay={150}
-        trailing={m.creating.value ? <span class="ns-creating k-spinner k-mini" role="progressbar" aria-label={tr('Start the session')} /> : undefined}
       />
-      <ControlsBar m={model} leading={<Leading m={m} projectBtn={projectBtn} />} />
+      <div inert={m.creating.value}>
+        <ControlsBar m={model} leading={<Leading m={m} projectBtn={projectBtn} />} />
+      </div>
       <StepHudView hud={m.hud} levels={m.levels.value} info={info} />
     </div>
   );

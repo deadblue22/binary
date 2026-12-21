@@ -382,6 +382,15 @@ export class SessionController {
     }
   }
 
+  /** Also used for the first message already accepted by POST /sessions. */
+  showOutgoing(message: Omit<Outgoing, 'id'>): string {
+    const id = String(nextOutgoing++);
+    this.post({ type: 'outgoing', view: this.view, id, text: message.text });
+    this.setOutgoing([...this.outgoing.value, { ...message, id }]);
+    if (message.sent) this.post({ type: 'outgoingSent', view: this.view, id });
+    return id;
+  }
+
   /**
    * Sends a message, shown in the transcript at once ("Sending…", then
    * "Sent") until the server's copy arrives. Documents show as "📎 name"
@@ -390,11 +399,7 @@ export class SessionController {
    */
   async send(text: string, opts: { images?: WireImage[]; steer?: boolean; fileNames?: string[]; previews?: string[] } = {}): Promise<SendOutcome> {
     const shown = [...(opts.fileNames ?? []).map((n) => `📎 ${n}`), text.trim()].filter(Boolean).join('\n\n');
-    const id = String(nextOutgoing++);
-    this.post({ type: 'outgoing', view: this.view, id, text: shown });
-    const out: Outgoing = { id, text: shown, sent: false };
-    if (opts.previews?.length) out.images = opts.previews;
-    this.setOutgoing([...this.outgoing.value, out]);
+    const id = this.showOutgoing({ text: shown, sent: false, images: opts.previews });
     let queued: string | undefined;
     try {
       queued = (await net.call.send(this.server, this.id, text, { images: opts.images, steer: opts.steer })).queued;

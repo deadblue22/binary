@@ -69,12 +69,76 @@ exports.run = async ({ win, openSettings }) => {
   await js(`${box}.focus(); return true`);
   await type('first from new session');
   if (await js(`return document.querySelector('.ns-composer .round.send').disabled`)) throw new Error('send disabled');
+  // Hold each network phase separately so the optimistic row must survive both.
+  await js(`const invoke = N.invoke.bind(N);
+    window.__starts = 0;
+    N.invoke = (method, args) => {
+      if (method === 'createSession') {
+        window.__starts++;
+        return new Promise((resolve, reject) => {
+          window.__start = () => resolve(invoke(method, args));
+          window.__fail = () => reject(new Error('fake start failure'));
+        });
+      }
+      if (method === 'openSession') return new Promise((resolve) => {
+        window.__open = () => { N.invoke = invoke; resolve(invoke(method, args)); };
+      });
+      return invoke(method, args);
+    }; return true`);
+  const pending = `document.querySelector('.ns-pending .utext')?.textContent === 'first from new session' && !!document.querySelector('.ns-pending .activity .spin')`;
+  await js(`m.attachments.set([{ id:'doc', name:'test.txt', data:'QQ==', mediaType:'text/plain', size:1 }]); return true`);
   key('Return');
+  await until('pending with attachment', `return document.querySelector('.ns-pending .utext')?.textContent.includes('test.txt') && !!window.__fail`);
+  await js(`window.__fail(); return true`);
+  await until('failed start restores the entire draft', `return ${box}.value === 'first from new session' && m.attachments.list.value[0]?.name === 'test.txt' && !!document.querySelector('.ns-error')`);
+  await js(`m.attachments.clear(); ${box}.focus(); return true`);
+  key('Return');
+  await until('optimistic message', `return ${pending} && !${box}.value && document.activeElement === ${box}`);
+  await shot('pending');
+  await type('next draft');
+  key('Return');
+  await js(`await m.create(); if (window.__starts !== 2 || !document.querySelector('.ns-composer .round.send').disabled) throw new Error('duplicate creation'); window.__start(); return true`);
   const created = await until('selected', `const s = B.selection.value; return s && !B.newSession() && s.session`, 20000);
+  await until('message survives selection', `return !!window.__open && document.querySelector('.transcript .row.user.outgoing')?.textContent.includes('first from new session')`);
+  if (!await js(`const field = document.querySelector('.composer textarea'); return field && document.activeElement === field && field.value === 'next draft'`)) throw new Error('follow-up lost focus or text on selection');
+  wc.insertText(' continued');
+  await js(`window.__open(); return true`);
+  await until('follow-up draft', `return document.querySelector('.composer textarea')?.value === 'next draft continued'`);
   await until('reply streamed', `return [...document.querySelectorAll('.transcript .row.md')].some((e) => e.textContent.includes('echo: first from new session'))`, 25000);
+  await until('exactly one settled first message', `return !document.querySelector('.transcript .row.user.outgoing') && document.querySelectorAll('.transcript .row.user').length === 1`);
+  log('failed draft restored, first row visible during create and open, follow-up kept, settled once');
   const memory = JSON.parse(fs.readFileSync(path.join(process.env.E2E_CLIENT_DIR, 'new-session.json'), 'utf8'));
   if (memory.last?.folder !== alpha) throw new Error('remembered place ' + JSON.stringify(memory));
   log('created', created, 'selected, reply streamed; new-session.json remembers the place');
+
+  // A background success must not navigate away from a different new session.
+  await js(`B.runAction('newSession'); return true`);
+  await until('fresh draft', `return !!m?.target.value && !${box}.value`);
+  await js(`const invoke = N.invoke.bind(N);
+    N.invoke = (method, args) => method !== 'createSession' ? invoke(method, args) : new Promise(resolve => {
+      window.__finish = () => { N.invoke = invoke; resolve(invoke(method, args)); };
+    });
+    m.buffer.replace('background'); window.__background = m.create(); return true`);
+  await until('background start', `return !!window.__finish && !!document.querySelector('.ns-pending')`);
+  await js(`B.runAction('newSession'); return true`);
+  await until('second new draft', `return !!m?.target.value && !m.creating.value && !${box}.value`);
+  await js(`m.buffer.replace('another'); window.__finish(); await window.__background; return true`);
+  if (!await js(`return !B.selection.value && ${box}?.value === 'another' && m.canSend.value`)) throw new Error('background create stole focus or draft');
+  // The second creation fails after leaving the screen. Recover on a blank ⌘N.
+  await js(`const invoke = N.invoke.bind(N);
+    N.invoke = (method, args) => method !== 'createSession' ? invoke(method, args) : new Promise((resolve, reject) => {
+      window.__abort = () => { N.invoke = invoke; reject(new Error('background failure')); };
+    });
+    window.__background = m.create(); m.buffer.replace('follow-up');
+    B.select({ server: ${JSON.stringify(server)}, session: ${JSON.stringify(created)} }); return true`);
+  await until('back to original', `return !m && !!document.querySelector('.composer textarea')`);
+  await js(`window.__abort(); await window.__background; return true`);
+  if (!await js(`return B.selection.value?.session === ${JSON.stringify(created)}`)) throw new Error('background failure stole focus');
+  await js(`B.runAction('newSession'); return true`);
+  await until('recover failed background draft', `return m?.error.value === 'background failure' && ${box}.value === 'another\\nfollow-up'`);
+  await js(`m.buffer.replace(''); B.select({ server: ${JSON.stringify(server)}, session: ${JSON.stringify(created)} }); return true`);
+  await until('original after recovery', `return !m && !!document.querySelector('.composer textarea')`);
+  log('background success and failure left selection untouched, failed draft recovered');
 
   // 3. A child session: the chip, no agent cards, parentId on the new session.
   await js(`B.startNewSession({ parent: { server: ${JSON.stringify(server)}, session: ${JSON.stringify(created)} } }); return true`);
