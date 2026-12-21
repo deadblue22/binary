@@ -194,7 +194,7 @@ function toolKinds(dir, port) {
     '| [missing](missing.txt) | text |',
     '| [report](report.docx) | Word |',
     '',
-    'And [the web](https://example.com/web).',
+    'And [the web](https://example.com/web). 见https://example.com/raw?a=1&b=2。',
   ].join('\n');
   const calls = [
     ['Bash', { command: 'npm test', description: 'Run the tests' }, 'ok 12 tests', false],

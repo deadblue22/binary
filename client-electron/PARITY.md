@@ -431,7 +431,7 @@ Conventions:
   - `done` pipe table (alignment ignored);
   - `done` lists: indent / 2 gives the level; markers `-*+` and `1-3 digits` with `.` or `)`; task items `[ ]` / `[x]` drawn as ☐ / ☑; continuation lines need 2 spaces or a tab;
   - `done` paragraph, where every newline is a visible line break.
-- `done` Not supported: setext headings, syntax highlighting, math, images, HTML, footnotes, indented code, bare-URL autolinks (`<url>` autolinks are unverified).
+- `done` Not supported: setext headings, syntax highlighting, math, images, HTML, footnotes, indented code. The Mac client also links bare web URLs.
 - `done` Inline formatting: bold, italic, strikethrough, links (`link` color), inline code (mono at size − 1, `inlineCode` on `inlineCodeBackground`).
 - Code block:
   - `done` Header on `codeHeader`: the `</>` icon, the language or "code", and a Copy button. Copy shows "Copied" for 1.2 s and copies the raw code.

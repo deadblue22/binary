@@ -16,7 +16,7 @@
 //   [x]; continuation lines start with 2 spaces or a tab), and paragraphs,
 //   whose every newline is a line break.
 // Not supported, as in the Swift client: setext headings, indented code,
-// HTML, images (their alt text shows), footnotes, math, bare-URL links.
+// HTML, images (their alt text shows), footnotes, math.
 //
 // Inline formatting (bold, italic, strikethrough, `code`, links, <url>
 // autolinks) goes through markdown-it's inline parser, as Foundation's
@@ -32,7 +32,42 @@
 import MarkdownIt from 'markdown-it';
 import { tr } from '../../shared/i18n.ts';
 
-export const md = new MarkdownIt({ html: false, linkify: false, typographer: false, breaks: false });
+export const md = new MarkdownIt({ html: false, linkify: true, typographer: false, breaks: false });
+// Avoid treating filenames, protocol-relative paths and arbitrary schemes as web links.
+md.linkify.set({ fuzzyLink: false, fuzzyEmail: false }).add('//', null).add('ftp:', null);
+md.linkify.add('www.', {
+  validate(text, pos, parser) {
+    const prefix = 'https://www.';
+    const match = parser.matchAtStart(prefix + text.slice(pos));
+    return match ? match.raw.length - prefix.length : 0;
+  },
+  normalize(match) { match.url = 'https://' + match.raw; },
+});
+
+// User bubbles preserve literal text, including Markdown syntax. Start matching at
+// the scheme so a preceding Chinese word doesn't need a space.
+export function* webLinks(text: string) {
+  const start = /(?<![a-z0-9_@])(?:https?:\/\/|www\.)/gi;
+  const source = text.replaceAll("`", " ");
+  let match;
+  while ((match = start.exec(source))) {
+    const link = md.linkify.matchAtStart(source.slice(match.index));
+    if (!link) continue;
+    start.lastIndex = match.index + link.raw.length;
+    yield { start: match.index, end: start.lastIndex, href: md.normalizeLink(link.url) };
+  }
+}
+
+// Only a standalone URL in backticks is actionable. Keep commands and link labels literal.
+const renderCode = md.renderer.rules.code_inline!;
+md.renderer.rules.code_inline = (tokens, i, options, env, self) => {
+  const html = renderCode(tokens, i, options, env, self);
+  const { content, level } = tokens[i];
+  if (level || !/^(?:https?:\/\/|www\.)/i.test(content)) return html;
+  const link = md.linkify.matchAtStart(content);
+  return link?.raw === content ? '<a href="' + md.utils.escapeHtml(md.normalizeLink(link.url)) + '">' + html + '</a>' : html;
+};
+
 // Foundation keeps newlines and spaces as they are (inlineOnlyPreservingWhitespace): no <br> doubling under pre-wrap.
 md.renderer.rules.softbreak = () => '\n';
 md.renderer.rules.hardbreak = () => '\n';

@@ -323,8 +323,8 @@ html:not(.inactive) .find-bar .ib:hover:not(:disabled) { background: var(--hover
 .md .li.done .mk { color: var(--success); }
 .md .li.done .lt { color: var(--text-muted); text-decoration: line-through; }
 /* Inline */
-.md a { color: var(--link); text-decoration: none; cursor: pointer; }
-.md a:hover { text-decoration: underline; }
+.md a, .md a code, .transcript .utext a { color: var(--link); text-decoration: none; cursor: pointer; }
+.md a:hover, .transcript .utext a:hover { text-decoration: underline; }
 .md code { font-family: var(--font-mono); font-size: calc(1em - 1px); color: var(--inline-code); background: var(--inline-code-bg); }
 .md s { text-decoration: line-through; }
 /* Quote: inline text on quoteBackground, a 3 pt bar on the left */

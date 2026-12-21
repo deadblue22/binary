@@ -5,7 +5,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inlineHtml, listItem, parseBlocks, renderMarkdown, splitOpen, stableCut, type MDBlock } from '../src/renderer/transcript/markdown.ts';
+import { inlineHtml, webLinks, listItem, parseBlocks, renderMarkdown, splitOpen, stableCut, type MDBlock } from '../src/renderer/transcript/markdown.ts';
 
 /** Blocks without their line numbers. */
 const blocks = (s: string): MDBlock[] => parseBlocks(s).map(({ line: _line, ...b }) => b as MDBlock);
@@ -110,11 +110,11 @@ test('markdown HTML: flow runs, headings, lists, code, quotes, tables, rules', (
   assert.match(renderMarkdown('10. ten'), /class="li wide"/, 'numbers take the wider marker column');
 });
 
-test('markdown inline: styles, links, line breaks, no HTML, no images, no bare URLs', () => {
+test('markdown inline: styles, links, line breaks, no HTML, no images', () => {
   assert.equal(inlineHtml('**b** *i* ~~s~~ `c`'), '<strong>b</strong> <em>i</em> <s>s</s> <code>c</code>');
   assert.equal(inlineHtml('[x](https://a.example/b)'), '<a href="https://a.example/b">x</a>');
   assert.equal(inlineHtml('<https://a.example>'), '<a href="https://a.example">https://a.example</a>');
-  assert.equal(inlineHtml('see https://a.example'), 'see https://a.example');
+  assert.equal(inlineHtml('see https://a.example'), 'see <a href="https://a.example">https://a.example</a>');
   assert.equal(inlineHtml('a\nb'), 'a\nb');
   assert.equal(inlineHtml('a  \nb'), 'a\nb');
   assert.equal(inlineHtml('<b>x</b>'), '&lt;b&gt;x&lt;/b&gt;');
@@ -122,6 +122,25 @@ test('markdown inline: styles, links, line breaks, no HTML, no images, no bare U
   assert.equal(inlineHtml('[f](file:///tmp/a.md)'), '<a href="file:///tmp/a.md">f</a>');
   assert.equal(inlineHtml('[f](src/a.ts:12)'), '<a href="src/a.ts:12">f</a>');
   assert.equal(inlineHtml('[x](javascript:alert(1))'), '[x](javascript:alert(1))');
+});
+
+test('bare web links keep balanced parentheses and queries without surrounding punctuation', () => {
+  const url = 'https://a.example/a_(b)?x=1&amp;y=2#top';
+  assert.equal(inlineHtml('见https://a.example/a_(b)?x=1&y=2#top。'), `见<a href="${url}">${url}</a>。`);
+  assert.equal(inlineHtml('（www.example.com）'), '（<a href="https://www.example.com">www.example.com</a>）');
+  assert.equal(inlineHtml('`https://a.example`'), '<a href="https://a.example"><code>https://a.example</code></a>');
+  assert.equal(inlineHtml('[`https://a.example`](https://b.example)'), '<a href="https://b.example"><code>https://a.example</code></a>');
+  assert.doesNotMatch(inlineHtml('main.py src/a.ts //host `curl https://a.example` javascript:alert(1)'), /<a /);
+  assert.doesNotMatch(renderMarkdown('```\nhttps://a.example\n```'), /<a /);
+});
+
+test('plain user text keeps literal labels and multiple adjacent web links', () => {
+  const s = '查看`http://localhost:3000/x`，见https://a.example/中文。www.example.com！';
+  assert.deepEqual([...webLinks(s)].map(l => [s.slice(l.start, l.end), l.href]), [
+    ['http://localhost:3000/x', 'http://localhost:3000/x'],
+    ['https://a.example/中文', 'https://a.example/%E4%B8%AD%E6%96%87'],
+    ['www.example.com', 'https://www.example.com'],
+  ]);
 });
 
 test('markdown: links in quotes and tables are links too', () => {

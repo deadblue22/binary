@@ -224,5 +224,8 @@ exports.run = async ({ win, evaluate }) => {
   const t0 = Date.now();
   while (!external.length && Date.now() - t0 < 5000) await sleep(50);
   if (external[0] !== 'https://example.com/web') throw new Error('external link ' + JSON.stringify(external));
+  await click(link('https://example.com/raw?a=1&b=2'));
+  for (let i = 0; i < 100 && external.length < 2; i++) await sleep(50);
+  if (external[1] !== 'https://example.com/raw?a=1&b=2') throw new Error('bare web link ' + JSON.stringify(external));
   log('links: quote (Markdown as text), table (missing file), Word file (not shown), web link (to the system)');
 };

@@ -8,6 +8,7 @@
 // The first child of a tool row is always its header: the collapsed line,
 // or the card's header that closes it (the benchmark clicks it).
 
+import { webLinks } from './markdown.ts';
 import { tr } from '../../shared/i18n.ts';
 import { clock } from '../ui/format.ts';
 import { esc } from '../ui/html.ts';
@@ -132,7 +133,20 @@ export function userHtml(text: string, images: readonly (string | null)[] | unde
 /** Sets a user row's text (plain text, never HTML). */
 export function fillUserText(el: HTMLElement, text: string, expanded: boolean): void {
   const box = el.querySelector('.utext');
-  if (box) box.textContent = text.length > LONG_TEXT && !expanded ? text.slice(0, LONG_TEXT) + '…' : text;
+  if (!box) return;
+  const truncated = text.length > LONG_TEXT && !expanded;
+  const shown = truncated ? text.slice(0, LONG_TEXT) : text;
+  box.replaceChildren();
+  let pos = 0;
+  for (const { start, end, href } of webLinks(shown)) {
+    if (truncated && end === shown.length) break;
+    const a = document.createElement('a');
+    a.href = href;
+    a.textContent = shown.slice(start, end);
+    box.append(shown.slice(pos, start), a);
+    pos = end;
+  }
+  box.append(shown.slice(pos) + (truncated ? '…' : ''));
 }
 
 function notificationHtml(m: RowMeta, ctx: BuildContext): string {
