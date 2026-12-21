@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import CryptoKit
+import FrameMetrics
 import QuartzCore
 import SwiftUI
 
@@ -40,57 +41,6 @@ struct BenchConfig {
                            rev: env["BINARY_BENCH_REV"] ?? "unknown",
                            display: env["BENCH_DISPLAY"] ?? "main",
                            fixtureSHA: env["BINARY_BENCH_FIXTURE_SHA256"])
-    }
-}
-
-/// The refreshes of the bench window's display, delivered on the main thread.
-///
-/// AppKit delivers CADisplayLink callbacks (NSView's and NSScreen's alike) on
-/// the process's update cycle, which in a run follows the main display: on a
-/// 100 Hz main display, the link of a window on the 120 Hz built-in panel
-/// fired every 10 ms while reporting 120 Hz timestamps, so every fifth
-/// interval read two periods though the main thread was idle. A CVDisplayLink
-/// runs on the display's own vsync; each refresh is handed to the main thread,
-/// at most one at a time, so a main thread still busy at the next refresh
-/// still shows as a long interval.
-final class DisplayClock: @unchecked Sendable {
-    typealias Tick = @MainActor (_ now: Double, _ target: Double, _ period: Double) -> Void
-    private var link: CVDisplayLink?
-    private let lock = NSLock()
-    private var pending = false
-    private var latest = (now: 0.0, target: 0.0, period: 0.0)
-
-    init?(display: CGDirectDisplayID, tick: @escaping Tick) {
-        guard CVDisplayLinkCreateWithCGDisplay(display, &link) == kCVReturnSuccess, let link else { return nil }
-        var tb = mach_timebase_info_data_t()
-        mach_timebase_info(&tb)
-        let unit = Double(tb.numer) / Double(tb.denom) / 1e9
-        CVDisplayLinkSetOutputHandler(link) { [weak self] _, now, out, _, _ in
-            guard let self else { return kCVReturnSuccess }
-            let period = Double(now.pointee.videoRefreshPeriod) / Double(max(now.pointee.videoTimeScale, 1))
-            self.lock.lock()
-            // The refresh being shown and the next one, on the display's grid
-            // (the callback's own "now" wanders by a millisecond or two).
-            let target = Double(out.pointee.hostTime) * unit
-            self.latest = (target - period, target, period)
-            let post = !self.pending
-            self.pending = true
-            self.lock.unlock()
-            guard post else { return kCVReturnSuccess }
-            DispatchQueue.main.async {
-                self.lock.lock()
-                let v = self.latest
-                self.pending = false
-                self.lock.unlock()
-                MainActor.assumeIsolated { tick(v.now, v.target, v.period) }
-            }
-            return kCVReturnSuccess
-        }
-        CVDisplayLinkStart(link)
-    }
-
-    func stop() {
-        if let link { CVDisplayLinkStop(link) }
     }
 }
 
@@ -941,7 +891,7 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
                                  input: "offset",
                                  env: BenchResult.Env(os: Self.osName, machine: Self.machine, refreshHz: refreshHz, scale: scale, display: displayName),
                                  scenario: scenario?.name ?? "", fixture: fixtureInfo,
-                                 openMs: openMs.map(BenchMath.round1), memoryMb: Self.footprintMb().map(BenchMath.round1),
+                                 openMs: openMs.map(BenchMath.round1), memoryMb: ProcessMetrics.footprintMb().map(BenchMath.round1),
                                  segments: out, extra: notes)
         if NativeTranscript.enabled { result.stack = "binary-native" }
         if let file = traceFile { try? traceLines.joined(separator: "\n").write(toFile: file, atomically: true, encoding: .utf8) }
@@ -1001,7 +951,7 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
 
     // MARK: Helpers
 
-    private func cpu() -> Double { Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e9 }
+    private func cpu() -> Double { ProcessMetrics.threadCPU() }
     private func ms(_ s: Double) -> Int { Int(s * 1000) }
     private func log(_ s: String) { FileHandle.standardError.write(Data(("bench: " + s + "\n").utf8)) }
 
@@ -1030,18 +980,6 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
         var buf = [CChar](repeating: 0, count: max(size, 1))
         sysctlbyname("hw.model", &buf, &size, nil, 0)
         return String(cString: buf)
-    }
-
-    /// Physical footprint, as Activity Monitor's Memory column.
-    static func footprintMb() -> Double? {
-        var info = task_vm_info_data_t()
-        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
-        let kr = withUnsafeMutablePointer(to: &info) {
-            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
-            }
-        }
-        return kr == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : nil
     }
 }
 #endif

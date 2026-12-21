@@ -1,5 +1,6 @@
 #if os(macOS)
 import Foundation
+import FrameMetrics
 
 // The files of the rendering benchmark (bench/SPEC.md): scenario, fixture and
 // result, and the arithmetic of the per-segment numbers.
@@ -247,7 +248,7 @@ enum BenchMath {
     /// shorter than half a period (two callbacks for one refresh) counts 0,
     /// not -1.
     static func droppedFrames(_ intervals: [Double], period: Double) -> Int {
-        intervals.reduce(0) { $0 + max(0, Int((($1 / period)).rounded()) - 1) }
+        FrameMath.droppedFrames(intervals, period: period)
     }
 
     /// Time past one period of intervals longer than 1.5 periods, per second of `durationMs`.
