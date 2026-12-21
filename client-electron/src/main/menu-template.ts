@@ -19,7 +19,9 @@ export interface MenuItemData {
   id?: string;
   label?: string;
   role?: string;
-  type?: 'separator' | 'submenu' | 'normal';
+  type?: 'separator' | 'submenu' | 'normal' | 'checkbox';
+  /** A checkbox item's state (type 'checkbox'). */
+  checked?: boolean;
   accelerator?: string;
   /** false: shown, but the key is left to the page (Windows, Linux). */
   registerAccelerator?: boolean;
@@ -37,6 +39,8 @@ export interface MenuInput {
   enabled(id: ActionId): boolean;
   /** false while Settings records a shortcut: no configurable key reaches the menu. */
   accelerators: boolean;
+  /** Whether a toggle action is on now (Show Performance: the performanceHUD setting). */
+  checked?(id: ActionId): boolean;
 }
 
 const SEP: MenuItemData = { type: 'separator' };
@@ -84,6 +88,8 @@ export function menuTemplate(m: MenuInput): MenuItemData[] {
       item('biggerText', tr('Bigger Text'))!,
       item('smallerText', tr('Smaller Text'))!,
       item('defaultTextSize', tr('Default Text Size'))!,
+      SEP,
+      { ...item('performanceHUD', tr('Show Performance'))!, type: 'checkbox', checked: !!m.checked?.('performanceHUD') },
       SEP,
       { role: 'togglefullscreen' },
     ],

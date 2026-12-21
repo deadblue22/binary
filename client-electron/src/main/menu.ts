@@ -3,10 +3,11 @@
 // recording state change, and its items enabled in place as the main
 // window's actions register and change (`actions:states`). A chosen item
 // runs the action in the main window (`menu:action`); the text size items
-// also work with no window open, as the main process owns the appearance.
+// and Show Performance (checked while the overlay shows) also work with no
+// window open, as the main process owns the appearance.
 
 import { app, BrowserWindow, ipcMain, Menu, type MenuItemConstructorOptions } from 'electron';
-import { canStepFontSize, stepFontSize } from '../shared/appearance.ts';
+import { canStepFontSize, stepFontSize, type Appearance } from '../shared/appearance.ts';
 import { isActionId, type ActionId } from '../shared/shortcuts.ts';
 import { flatItems, menuTemplate, type AppCommand, type MenuItemData } from './menu-template.ts';
 import type { AppearanceStore } from './appearance.ts';
@@ -23,6 +24,9 @@ export interface MenuDeps {
 }
 
 const TEXT_SIZE: ReadonlySet<string> = new Set(['biggerText', 'smallerText', 'defaultTextSize']);
+/** Checkbox items: an action that flips an appearance setting, and that setting. */
+const TOGGLES = { performanceHUD: 'performanceHUD' } as const satisfies Partial<Record<ActionId, keyof Appearance>>;
+const isToggle = (id: string): id is keyof typeof TOGGLES => id in TOGGLES;
 
 export class AppMenu {
   /** What the main window says about each action (registered and enabled). */
@@ -49,7 +53,7 @@ export class AppMenu {
     this.deps.shortcuts.onChange(() => this.rebuild());
     this.deps.appearance.onChange((a, old) => {
       if (a.language !== old.language) this.rebuild();
-      else if (a.fontSize !== old.fontSize) this.refresh();
+      else if (a.fontSize !== old.fontSize || a.performanceHUD !== old.performanceHUD) this.refresh();
     });
     this.rebuild();
   }
@@ -61,6 +65,7 @@ export class AppMenu {
 
   enabled(id: ActionId): boolean {
     if (TEXT_SIZE.has(id) && !this.deps.mainWindow()) return this.textSizeEnabled(id);
+    if (isToggle(id) && !this.deps.mainWindow()) return true;
     return !!this.states[id];
   }
 
@@ -73,6 +78,7 @@ export class AppMenu {
     const w = this.deps.mainWindow();
     if (!w) {
       if (TEXT_SIZE.has(id) && this.textSizeEnabled(id)) this.runTextSize(id);
+      if (isToggle(id)) this.deps.appearance.set({ [TOGGLES[id]]: !this.deps.appearance.value[TOGGLES[id]] });
       return;
     }
     // `key`: the menu saw a key press the page may have run already; the page drops the second run.
@@ -92,6 +98,7 @@ export class AppMenu {
       keys: s.value,
       enabled: (id) => this.enabled(id),
       accelerators: !s.recording,
+      checked: (id) => this.checked(id),
     });
     this.menu = Menu.buildFromTemplate(this.toElectron(this.template));
     Menu.setApplicationMenu(this.menu);
@@ -102,7 +109,12 @@ export class AppMenu {
     this.refresh();
   }
 
-  /** Enabled states in place, without rebuilding the menu. */
+  /** Whether a checkbox item is checked (its setting is on). */
+  checked(id: ActionId): boolean {
+    return isToggle(id) && !!this.deps.appearance.value[TOGGLES[id]];
+  }
+
+  /** Enabled and checked states in place, without rebuilding the menu. */
   private refresh(): void {
     if (!this.menu) return;
     for (const it of flatItems(this.template)) {
@@ -111,6 +123,10 @@ export class AppMenu {
       it.enabled = on;
       const mi = this.menu.getMenuItemById(it.id!);
       if (mi && mi.enabled !== on) mi.enabled = on;
+      if (it.type === 'checkbox') {
+        it.checked = this.checked(it.action);
+        if (mi && mi.checked !== it.checked) mi.checked = it.checked;
+      }
     }
   }
 
@@ -137,10 +153,15 @@ export class AppMenu {
       if (it.accelerator) o.accelerator = it.accelerator;
       if (it.registerAccelerator === false) o.registerAccelerator = false;
       if (it.enabled !== undefined) o.enabled = it.enabled;
+      if (it.checked !== undefined) o.checked = it.checked;
       if (it.submenu) o.submenu = this.toElectron(it.submenu);
       const action = it.action;
       if (action) {
-        o.click = (_item, _win, event) => this.run(action, (event as { triggeredByAccelerator?: boolean })?.triggeredByAccelerator ? 'key' : 'menu');
+        o.click = (item, _win, event) => {
+          // A checkbox flips itself when chosen; it shows the setting, which changes (or not) when the action runs.
+          if (it.type === 'checkbox' && isActionId(action)) item.checked = this.checked(action);
+          this.run(action, (event as { triggeredByAccelerator?: boolean })?.triggeredByAccelerator ? 'key' : 'menu');
+        };
       }
       return o;
     });

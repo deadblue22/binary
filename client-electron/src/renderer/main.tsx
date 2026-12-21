@@ -9,7 +9,7 @@ import { App } from './app/app.tsx';
 import { cacheSize, clearCache, list, net, scheduleList, servers, startServers } from './state/servers.ts';
 import { provideLocalCache } from './settings/local-cache.ts';
 import { jump, newSession, select, selection } from './state/navigation.ts';
-import { initAppearance, lang, registerTextSizeActions } from './state/appearance.ts';
+import { initAppearance, lang, registerPerformanceHudAction, registerTextSizeActions } from './state/appearance.ts';
 import { initServerVisibility } from './state/server-visibility.ts';
 import { registerAction, runAction } from './state/actions.ts';
 import { bridge, exposeForTests, hasBridge } from './ui/bridge.ts';
@@ -43,6 +43,7 @@ async function main() {
   document.documentElement.dataset.platform = hasBridge() ? bridge().platform : '';
   await Promise.all([initAppearance(), initServerVisibility(), initShortcuts(), settings ? undefined : initSidebarState()]);
   registerTextSizeActions();
+  registerPerformanceHudAction();
   // Keys for the configurable shortcuts; the main window runs them, Settings forwards them there.
   installShortcuts({ main: !settings });
   installFlush();

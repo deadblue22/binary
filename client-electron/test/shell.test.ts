@@ -16,6 +16,8 @@ import type { ListRow } from '../src/renderer/state/session-list.ts';
 import { readFileSync } from 'node:fs';
 
 const zh = JSON.parse(readFileSync(new URL('../../client/Resources/zh-Hans.json', import.meta.url), 'utf8')) as Record<string, string>;
+// As build.mjs merges them: the port's own strings over the Swift table.
+const zhMerged = { ...zh, ...(JSON.parse(readFileSync(new URL('../src/zh-Hans.port.json', import.meta.url), 'utf8')) as Record<string, string>) };
 
 function sum(id: string, over: Partial<Summary> = {}): Summary {
   return {
@@ -135,9 +137,25 @@ test('menu: every item of the Session, View and File menus, second keys as secon
   assert.equal(find(t, 'action:biggerText')!.accelerator, 'Command+Plus');
   assert.equal(find(t, 'action:newSession')!.accelerator, 'Command+N');
   assert.equal(find(t, 'settings')!.accelerator, 'Command+,');
-  assert.deepEqual(labels(t[3].submenu), ['Bigger Text', 'Smaller Text', 'Default Text Size', 'separator', 'togglefullscreen']);
+  assert.deepEqual(labels(t[3].submenu), ['Bigger Text', 'Smaller Text', 'Default Text Size', 'separator', 'Show Performance', 'separator', 'togglefullscreen']);
   // macOS: accelerators are real (the page drops a doubled run).
   assert.equal(find(t, 'action:find')!.registerAccelerator, undefined);
+});
+
+test('menu: Show Performance, a checkbox with ⌥⌘P, checked while the setting is on', () => {
+  const off = menuTemplate({ platform: 'darwin', appName: 'Binary', keys: new ShortcutSet(), enabled: () => true, accelerators: true });
+  const item = find(off, 'action:performanceHUD')!;
+  assert.equal(item.label, 'Show Performance');
+  assert.equal(item.action, 'performanceHUD');
+  assert.equal(item.type, 'checkbox');
+  assert.equal(item.checked, false);
+  assert.equal(item.accelerator, 'Command+Alt+P');
+  const on = menuTemplate({ platform: 'darwin', appName: 'Binary', keys: new ShortcutSet(), enabled: () => true, accelerators: true, checked: (id) => id === 'performanceHUD' });
+  assert.equal(find(on, 'action:performanceHUD')!.checked, true);
+  const linux = menuTemplate({ platform: 'linux', appName: 'Binary', keys: new ShortcutSet({ performanceHUD: ['shift cmd p'] }), enabled: () => false, accelerators: true });
+  assert.equal(find(linux, 'action:performanceHUD')!.accelerator, 'Control+Shift+P');
+  assert.equal(find(linux, 'action:performanceHUD')!.registerAccelerator, false);
+  assert.equal(find(linux, 'action:performanceHUD')!.enabled, false);
 });
 
 test('menu: shortcuts changed, keys off, recording, other platforms', () => {
@@ -170,12 +188,13 @@ test('menu: enabled per action', () => {
 });
 
 test('menu: in Chinese', () => {
-  setLanguage('zh', zh);
+  setLanguage('zh', zhMerged);
   try {
     const t = menuTemplate({ platform: 'darwin', appName: 'Binary', keys: new ShortcutSet(), enabled: () => true, accelerators: true });
     assert.equal(t[4].label, zh['Session']);
     assert.equal(find(t, 'action:find')!.label, zh['Find in Conversation…']);
     assert.equal(find(t, 'action:biggerText')!.label, zh['Bigger Text']);
+    assert.equal(find(t, 'action:performanceHUD')!.label, '显示性能信息');
     assert.equal(find(t, 'action:lowerEffort:2')!.label, zh['Lower Effort']);
     assert.equal(find(t, 'action:newSession')!.label, zh['New Session']);
     assert.equal(find(t, 'settings')!.label, zh['Settings'] + '…');

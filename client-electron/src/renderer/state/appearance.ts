@@ -1,9 +1,9 @@
 // The appearance settings in a renderer: a signal mirroring the main
 // process's copy (src/main/appearance.ts), the theme attributes on <html>,
-// the UI language, and the text size actions (Bigger, Smaller, Default Text
-// Size; disabled at the ends of the range).
+// the UI language, the text size actions (Bigger, Smaller, Default Text
+// Size; disabled at the ends of the range) and Show Performance.
 //
-//   appearance.value            {style, mode, fontSize, language, inspector, wheelGlide}
+//   appearance.value            {style, mode, fontSize, language, inspector, wheelGlide, performanceHUD}
 //   theme.value                 {style, level, lang, base, scale, size (per role), lineSpacing, readingWidth, shape}: read it to re-render on a change
 //   setAppearance({ style: 'primary' })
 //   lang.value                  'en' | 'zh': views that cache text key on it
@@ -85,4 +85,12 @@ export function registerTextSizeActions(): () => void {
     registerAction('defaultTextSize', { run: defaultTextSize }),
   ];
   return () => offs.forEach((f) => f());
+}
+
+/** View → Show Performance: the overlay over the conversation (renderer/app/performance-hud.ts). */
+export const togglePerformanceHud = () => setAppearance({ performanceHUD: !appearance.peek().performanceHUD });
+
+/** Registers performanceHUD in the actions registry (always enabled; the menu item is checked while it shows). */
+export function registerPerformanceHudAction(): () => void {
+  return registerAction('performanceHUD', { run: togglePerformanceHud });
 }
