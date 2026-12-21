@@ -541,8 +541,11 @@ function SubagentInspector() {
         <div class="isubtitle">{agentTitle(info.value ?? { title: '' })}</div>
         <InfoRow icon="number" label="ID" value={agent} mono scrollable trailing={<CopyButton help={tr('Copy')} text={() => selection.peek()?.agent ?? ''} />} />
         {parentTitle.value !== undefined && (
-          <Button kind="secondary" compact icon="arrow.turn.left.up" class="iback" help={tr('Back to Parent Session')}
-            onClick={() => select({ server: r.server, session: r.session })}>{parentTitle.value}</Button>
+          <Button kind="secondary" compact icon="arrow.turn.left.up" class="iback"
+            help={tr('Back to Parent Session') + '\n' + parentTitle.value}
+            onClick={() => select({ server: r.server, session: r.session })}>
+            <span class="iback-title">{parentTitle.value || tr('Back to Parent Session')}</span>
+          </Button>
         )}
       </InspectorCard>
       <GitHubSlot agent={agent} />

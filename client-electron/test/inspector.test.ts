@@ -300,7 +300,7 @@ test('Poller: a null delay stops until now() (a task output read once more after
 // ---- strings ------------------------------------------------------------------------------------
 
 /** Strings this package words that the Swift client does not have (listed in the report). */
-const ADDED = new Set<string>([]);
+const ADDED = new Set<string>(['Back']);
 
 test("every string the inspector package words is the Swift client's", () => {
   const zh = JSON.parse(readFileSync(new URL('../../client/Resources/zh-Hans.json', import.meta.url), 'utf8')) as Record<string, string>;

@@ -151,6 +151,33 @@ exports.run = async ({ win, evaluate }) => {
   const rows1 = await until('rows after refresh', `const t = B.transcript(); return t.count > ${rows0} && t.count`);
   await until('messages updated', `return ${rowValue('Messages')} === ${S(String(Number(msgs) + 1))}`);
   log(`refreshSubagent: ${rows0} -> ${rows1} rows`);
+  // Even at the minimum inspector width the icon stays visible and only the
+  // parent title is truncated. The title bar provides a way back on its own.
+  const parentTitle = '父会话长标题测试 · Browser integration tests（进行中） ' + 'LongTitle'.repeat(8);
+  await api('PATCH', `/sessions/${agents}`, { title: parentTitle });
+  await js(`B.inspector.savedWidth.value = 240; return true`);
+  await until('long parent title', `const btn = document.querySelector('.iback');
+    const label = btn?.querySelector('.iback-title');
+    if (!label || label.textContent !== ${S(parentTitle)} || !btn.title.includes(label.textContent)) return false;
+    return label.scrollWidth > label.clientWidth && getComputedStyle(label).textOverflow === 'ellipsis' &&
+      btn.scrollWidth <= btn.clientWidth && btn.offsetWidth <= btn.parentElement.clientWidth &&
+      btn.querySelector('.icon-box').getBoundingClientRect().left >= btn.getBoundingClientRect().left;`);
+  await shot('subagent-long-parent');
+  await click(`document.querySelector('.iback')`);
+  const returned = `return B.selection.value?.session === ${S(agents)} && !B.selection.value.agent && !!B.session() && !document.querySelector('.subagent-back')`;
+  await until('inspector back', returned);
+  const reopen = async () => {
+    await js(`B.select({ server: ${S(server)}, session: ${S(agents)}, agent: ${S(agentId)} }); return true`);
+    await until('subagent header', `return !!document.querySelector('.detail .toolbar .subagent-back + .heading')`);
+  };
+  await reopen();
+  await js(`B.runAction('sessionInfo'); return true`);
+  await until('inspector closed', `return !document.querySelector('.inspector')`);
+  await click(`document.querySelector('.toolbar .subagent-back')`);
+  await until('title bar back', returned);
+  await js(`B.inspector.savedWidth.value = ${saved}; B.runAction('sessionInfo'); return true`);
+  await reopen();
+  log('long parent title fits the narrow inspector, both inspector and header return to the parent');
   await click(`[...document.querySelectorAll('.subagent-footer .k-btn')].find((e) => e.textContent.includes('Back to Parent Session'))`);
   await until('back to the parent', `return B.selection.value?.session === ${S(agents)} && !B.selection.value.agent && !!B.session()`);
 

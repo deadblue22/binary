@@ -42,8 +42,8 @@
 .ifaint { font-size: var(--caption); color: var(--text-faint); }
 .isubtitle { font-size: var(--callout); color: var(--text); user-select: text; overflow-wrap: anywhere; }
 .iprompt { font-size: var(--caption); color: var(--text-muted); user-select: text; white-space: pre-wrap; overflow-wrap: anywhere; }
-.iback { max-width: 100%; }
-.iback > span:not(.icon-box) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.iback { min-width: 0; max-width: 100%; }
+.iback-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Toggles and the group menu (Organize). */
 .itoggle, .igroup { display: flex; align-items: center; gap: 8px; font-size: var(--callout); }
@@ -116,7 +116,9 @@
 .ud-plan { color: var(--text-faint); }
 .ud-empty { font-size: var(--caption); color: var(--text-faint); }
 
-/* ---- the subagent view's footer ---- */
+/* ---- the subagent view ---- */
+.toolbar .subagent-back { flex: none; }
+.subagent-back .icon-box { transform: rotate(180deg); }
 .subagent-footer { flex: none; background: color-mix(in srgb, var(--surface-alt) 60%, transparent); border-top: 1px solid var(--border); }
 .subagent-footer-in { box-sizing: border-box; max-width: var(--reading-width); margin: 0 auto; padding: 12px 28px; display: flex; align-items: center; gap: 8px; font-size: var(--caption); color: var(--text-muted); }
 .subagent-footer-text { flex: 1 1 auto; min-width: 0; margin-right: 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

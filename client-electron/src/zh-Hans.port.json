@@ -1,6 +1,7 @@
 {
   " and ": " 和 ",
   "already added": "已添加",
+  "Back": "返回",
   "Binary (the macOS app)": "Binary（macOS 原生版）",
   "Binary moves their settings into its own folder the first time it starts. Quit them, then choose Try Again.": "Binary 首次启动时会把它们的设置移到自己的文件夹。退出它们后，选择“重试”。",
   "By default Ctrl+← / Ctrl+→ step the effort and Ctrl+↑ / Ctrl+↓ the model. When off, they move the cursor in text fields. Other shortcuts don't change.": "默认 Ctrl+← / Ctrl+→ 调整 effort，Ctrl+↑ / Ctrl+↓ 切换模型。关闭后，它们在输入框里移动光标。其他快捷键不变。",

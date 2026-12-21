@@ -31,9 +31,15 @@ export function SubagentHeader({ ctl }: { ctl: SubagentController }) {
   useEffect(() => () => void (document.title = 'Binary'), []);
   useEffect(() => registerAction('refreshSubagent', { run: () => void ctl.reload(), enabled: () => !ctl.refreshing.value }), [ctl]);
   const inspector = appearance.value.inspector;
-  const subtitle = 'Subagent · ' + (parent?.title ?? '');
+  const subtitle = tr('Subagent') + ' · ' + (parent?.title ?? '');
+  const back = tr('Back to Parent Session');
   return (
     <header class="toolbar drag">
+      <Button kind="secondary" compact icon="chevron.right" class="subagent-back no-drag"
+        aria-label={back} help={parent?.title ? back + '\n' + parent.title : back}
+        onClick={() => select({ server: ctl.server, session: ctl.session })}>
+        {tr('Back')}
+      </Button>
       <div class="heading">
         <div class="title" title={title}>{title}</div>
         <div class="sub" title={subtitle}>{subtitle}</div>

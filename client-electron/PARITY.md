@@ -742,6 +742,7 @@ Conventions:
 - `done` Polling, not SSE: every 3 s while the parent is busy, otherwise 15 s.
 - `done` Rows are replaced only when the count or the last uuid changes.
 - `done` Refresh with ⌘R.
+- `diff` The Mac toolbar has a "Back" button beside the subagent title. iOS uses the navigation stack's back button.
 - `done` Footer: "Read-only: subagents are driven by their parent session." plus the 3 s note while the parent runs, and "Back to Parent Session".
 - `done` 404 shows "Subagent not found" or an older-server message.
 - `done` File links and images use the **parent** session id.
