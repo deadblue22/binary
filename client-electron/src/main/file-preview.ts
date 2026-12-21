@@ -1,6 +1,6 @@
 // The file preview's main-process side (the Swift client's
 // Views/FilePreview.swift FileSchemeHandler). A file a message links to is
-// shown in the page's preview sheet, in a sandboxed <iframe> whose address
+// shown as literal text or in a sandboxed <iframe> whose address
 // is binary-file://<grant>-c/<path> (shared/file-links.ts). Every request
 // of that frame, the file itself and an HTML page's relative assets, comes
 // here and goes to GET /sessions/{id}/file?path= through the network
@@ -107,6 +107,10 @@ export function installFilePreview(deps: FilePreviewDeps): void {
     if (!r) return { ok: false, grant, name, local: !!local, error: '', status: 0 };
     if (!r.ok) return { ok: false, grant, name, local: !!local, error: r.error, status: r.status };
     if (!previewable(r.type)) return { ok: false, grant, name, local: !!local, error: '', status: 415 };
+    // Send plain text once, as a string for the themed preview's text node.
+    if (documentType(r.type).startsWith('text/plain;')) {
+      return { ok: true, grant, name, local: !!local, text: new TextDecoder().decode(r.data) };
+    }
     g.first = r;
     return { ok: true, grant, url: previewUrl(grant, path), name, local: !!local };
   });

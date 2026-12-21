@@ -7,7 +7,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { ipcMain } = require('electron');
+const { ipcMain, nativeTheme } = require('electron');
 
 exports.run = async ({ win, evaluate }) => {
   const wc = win.webContents;
@@ -195,17 +195,23 @@ exports.run = async ({ win, evaluate }) => {
   log('file preview: index.html with its stylesheet and image; sandboxed (opaque origin, no parent, no bridge), no network');
 
   // 5. A link in a quote (Markdown as plain text), one in a table (a missing file), a Word file, a web link.
+  const originalTheme = nativeTheme.themeSource;
   await click(`(${mdRow}).el.querySelector('blockquote a')`);
-  await until('notes preview', `return document.querySelector('.file-preview .fp-name')?.textContent === 'notes.md' && !!document.querySelector('.file-preview iframe')`);
-  let text = null;
-  for (let i = 0; i < 200 && !text; i++) {
-    const frame = wc.mainFrame.framesInSubtree.find((f) => f.url.startsWith('binary-file:'));
-    if (frame) text = await frame.executeJavaScript(`document.contentType === 'text/plain' && document.body?.innerText.includes('Some **markdown** source.') ? 'ok' : null`).catch(() => null);
-    if (!text) await sleep(50);
+  await until('notes preview', `return document.querySelector('.file-preview .fp-text')?.textContent.includes('Some **markdown** source.')`);
+  for (const mode of ['light', 'dark']) {
+    nativeTheme.themeSource = mode;
+    await until(mode + ' mode', `return matchMedia('(prefers-color-scheme: ${mode})').matches`);
+    const { text, bg, title } = await js(`
+      const style = (cls) => getComputedStyle(document.querySelector('.file-preview ' + cls));
+      return { text: style('.fp-text').color, bg: style('.fp-body').backgroundColor, title: style('.fp-name').color };
+    `);
+    await shot('tools-notes-' + mode);
+    log(mode, text, bg);
+    if (text === bg || text !== title) throw new Error('Wrong Markdown preview colors in ' + mode);
   }
-  if (!text) throw new Error('Markdown file not shown as text');
   key('Escape');
   await until('preview closed by Esc', `return !document.querySelector('.file-preview')`);
+  nativeTheme.themeSource = originalTheme;
   await click(link('missing.txt'));
   await until('missing file', `const s = document.querySelector('.file-preview'); return s && s.querySelector('.fp-fail-title')?.textContent === "Couldn't open the file" && /no such file|not found/i.test(s.querySelector('.fp-fail-text').textContent)`);
   key('Escape');

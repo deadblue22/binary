@@ -88,7 +88,8 @@ export function FilePreview({ req, onClose }: { req: PreviewRequest; onClose: ()
       </div>
       <div class="fp-body">
         {st.t === 'offline' && <div class="fp-note">{tr("The server isn't connected")}</div>}
-        {open?.ok && (
+        {open?.ok && 'text' in open && <pre class="fp-text">{open.text}</pre>}
+        {open?.ok && 'url' in open && (
           // Sandboxed: an opaque origin, no access to the app, no popups, no top navigation.
           <iframe class="fp-frame" sandbox="allow-scripts" src={open.url} title={open.name} />
         )}

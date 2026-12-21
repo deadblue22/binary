@@ -146,5 +146,5 @@ export interface Bridge {
 }
 
 export type PreviewOpen =
-  | { ok: true; grant: string; url: string; name: string; local: boolean }
+  | ({ ok: true; grant: string; name: string; local: boolean } & ({ text: string } | { url: string }))
   | { ok: false; grant: string; name: string; local: boolean; error: string; status: number };
