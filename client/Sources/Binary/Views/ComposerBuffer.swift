@@ -14,8 +14,6 @@ final class ComposerBuffer {
     /// The command name while the box holds just "/name"
     /// (`SlashSuggestions.query`).
     private(set) var slashQuery: String?
-    /// The next marker, shown only on an empty list item.
-    private(set) var listHint: String?
 
     private var plain = ""
     @ObservationIgnored private var save: ((String) -> Void)?
@@ -79,22 +77,16 @@ final class ComposerBuffer {
         if isEmpty != empty { isEmpty = empty }
         if hasVisibleText != visible { hasVisibleText = visible }
         if slashQuery != query { slashQuery = query }
-        let last = plain.utf8.last
-        let hint = (last == 32 || last == 9) ? listItem(blankOnly: true)?.next : nil
-        if listHint != hint { listHint = hint }
     }
 
-    // Use the same syntax for the preview and the edit. Skip the fence scan
-    // when a space is typed within a non-empty item.
-    private func listItem(blankOnly: Bool) -> (start: String.Index, empty: Bool, next: String, continuation: String)? {
-        let start = plain.lastIndex(where: \.isNewline).map { plain.index(after: $0) } ?? plain.startIndex
-        let line = plain[start...]
+    /// Shared by the TextKit renderer and Return. Offsets count UTF-16 code
+    /// units so a marker after emoji or Chinese text lands on the right glyphs.
+    nonisolated static func listItem(in text: String, at start: String.Index) -> (marker: NSRange, empty: Bool, continuation: String)? {
+        let line = text[start...]
         guard let match = line.prefixMatch(of: #/([ \t]*)([-*+]|[0-9]{1,3}[.)])([ \t]+)(?:\[[ xX]\]([ \t]+))?/#) else { return nil }
-        let empty = match.range.upperBound == plain.endIndex
-        guard !blankOnly || empty else { return nil }
 
         var fence: Substring?
-        for m in plain[..<start].matches(of: #/(?m)^[ \t]*(```|~~~)/#) {
+        for m in text[..<start].matches(of: #/(?m)^[ \t]*(```|~~~)/#) {
             if fence == nil { fence = m.1 }
             else if m.1 == fence { fence = nil }
         }
@@ -106,19 +98,25 @@ final class ComposerBuffer {
             next = String(format: "%0*d", marker.count - 1, number + 1) + String(separator)
         }
         let task = taskSpace.map { "[ ]" + $0 } ?? ""
-        return (start, empty, next, "\(indent)\(next)\(space)\(task)")
+        return (NSRange(marker.startIndex..<marker.endIndex, in: text), match.range.upperBound == text.endIndex, "\(indent)\(next)\(space)\(task)")
     }
+
+    /// The native editor may still show the unmodified Return after the binding writes.
+    @ObservationIgnored var applyListEdit: ((String, String) -> Void)?
 
     /// For the text field.
     var binding: Binding<String> {
         Binding(get: { self.plain }, set: { value in
+            var result = value
             // Only a single Return at the end of the draft, never a multiline paste.
-            if value.utf8.last == 10, value.dropLast() == self.plain[...], let item = self.listItem(blankOnly: false) {
-                self.plain = item.empty ? String(self.plain[..<item.start]) : value + item.continuation
-            } else {
-                self.plain = value
+            if value.utf8.last == 10, value.dropLast() == self.plain[...] {
+                let start = self.plain.lastIndex(where: \.isNewline).map { self.plain.index(after: $0) } ?? self.plain.startIndex
+                if let item = Self.listItem(in: self.plain, at: start) {
+                    result = item.empty ? String(self.plain[..<start]) : value + item.continuation
+                }
             }
-            self.changed()
+            self.replace(with: result)
+            if value != result { self.applyListEdit?(value, result) }
         })
     }
 }

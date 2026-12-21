@@ -137,46 +137,51 @@ exports.run = async ({ win, evaluate }) => {
   log('IME: composition hid the placeholder; ↩ while composing confirmed "你好" without sending');
 
   // Both newline shortcuts extend lists. An empty item exits without submitting.
-  const hint = `document.querySelector('.composer-list-hint')`;
-  await type('9.');
-  if (await js(`return !!${hint}`)) throw new Error('hint before space');
+  const numbers = `CSS.highlights.get('composer-number')`;
+  const bullets = `CSS.highlights.get('composer-bullet')`;
+  await type('1.');
+  if (await js(`return ${numbers}.size !== 0`)) throw new Error('styled before whitespace');
   await type(' ');
-  await until('numbering preview', `return ${hint}?.textContent.includes('Automatic numbering') && ${hint}.querySelector('b').textContent === '10.' && ${box}.value === '9. '`);
+  await until('only the marker styled', `const [r] = ${numbers}; return r?.startOffset === 0 && r.endOffset === 2 &&
+    ${box}.value === '1. ' && !document.querySelector('.composer-list-hint')`);
   await shot('list-number');
+  key('Backspace');
+  await until('removing the space removes the style', `return ${box}.value === '1.' && !${numbers}.size`);
+  await type(' ');
   dbg.attach('1.3');
   await dbg.sendCommand('Input.imeSetComposition', { text: 'di', selectionStart: 2, selectionEnd: 2 });
-  await until('hint hides while composing', `return !${hint}`);
   await dbg.sendCommand('Input.insertText', { text: '第一项' });
   dbg.detach();
-  await until('hint hides while typing', `return !${hint} && ${box}.value === '9. 第一项'`);
+  await until('number preserved while typing', `return ${box}.value === '1. 第一项' && ${numbers}.size === 1`);
   key('Return', ['shift']);
-  await until('numbered list', `return ${box}.value === '9. 第一项\\n10. ' && ${hint}?.querySelector('b').textContent === '11.'`);
+  await until('numbered list', `return ${box}.value === '1. 第一项\\n2. ' && ${numbers}.size === 2`);
   await type('第二项');
   key('Return', ['alt']);
-  await until('next number', `return ${box}.value.endsWith('10. 第二项\\n11. ')`);
+  await until('next number', `return ${box}.value.endsWith('2. 第二项\\n3. ') && ${numbers}.size === 3`);
   key('Return', ['shift']);
-  await until('leave list', `return ${box}.value.endsWith('第二项\\n') && !${hint}`);
-  await type('  - ');
-  await until('bullet preview', `return ${hint}?.textContent.includes('Automatic bullets') && ${hint}.querySelector('b').textContent === '-'`);
+  await until('leave list', `return ${box}.value.endsWith('第二项\\n') && ${numbers}.size === 2`);
+  await type('  -');
+  if (await js(`return ${bullets}.size !== 0`)) throw new Error('bullet before whitespace');
+  await type(' ');
+  await until('bullet', `return ${bullets}.size === 1 && ${box}.value.endsWith('  - ')`);
   await shot('list-bullet');
   await type('子项');
   key('Return', ['shift']);
-  await until('bullet indent', `return ${box}.value.endsWith('  - 子项\\n  - ')`);
+  await until('bullet indent', `return ${box}.value.endsWith('  - 子项\\n  - ') && ${bullets}.size === 2`);
   if (await js(`return ctl.outgoing.value.length || ${box}.selectionStart !== ${box}.value.length`)) throw new Error('list caret or submission');
   await clear();
+  await until('cleared markers', `return !${numbers}.size && !${bullets}.size`);
   await type('A wrapped draft '.repeat(120) + '\n- ');
-  await until('list preview in scrolled draft', `const ta = ${box}; const b = ta.getBoundingClientRect(); const h = ${hint}?.getBoundingClientRect();
-    return ta.scrollTop > 0 && h && h.top > b.top && Math.abs(h.bottom - b.bottom) < 3`);
+  await until('bullet in scrolled draft', `const ta = ${box}; const b = ta.getBoundingClientRect(); const [r] = ${bullets};
+    const h = r?.getBoundingClientRect(); return ta.scrollTop > 0 && h && h.top > b.top && h.bottom <= b.bottom + 4`);
   await shot('list-wrapped');
   await js(`B.runAction('sessionInfo'); return true`);
-  await until('list preview after resize', `const ta = ${box}; return !document.querySelector('.inspector') &&
-    Math.abs(${hint}.getBoundingClientRect().bottom - ta.getBoundingClientRect().bottom) < 3`);
+  await until('bullet after resize', `const [r] = ${bullets}; return !document.querySelector('.inspector') &&
+    r.getBoundingClientRect().bottom <= ${box}.getBoundingClientRect().bottom + 4`);
   await js(`B.runAction('sessionInfo'); return true`);
   await until('inspector restored', `return !!document.querySelector('.inspector')`);
-  await js(`${box}.scrollTop = 0; return true`);
-  await until('list preview scrolls with its line', `return ${hint}.getBoundingClientRect().top > ${box}.getBoundingClientRect().bottom`);
   await clear();
-  log('lists: ⇧↩ and ⌥↩ continue numbering and indentation, empty item ends the list');
+  log('lists: only markers styled, ⇧↩ and ⌥↩ continue lists, Markdown preserved');
 
   // 2. Slash commands: the popup fills in a command (with its argument hint: a trailing space).
   await type('/comp');

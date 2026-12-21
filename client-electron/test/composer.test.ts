@@ -12,18 +12,18 @@ import { ladderIndex, ladderRows, nextEffort, SettingSteps, StepHud, version, ty
 import { addWithin, afterPng, fitSize, kindOf, passesThrough, pasteChoice, prepare, fitsLimit, PICK_EXTENSIONS, type ImageWorkerApi } from '../src/renderer/composer/attachments.ts';
 import { cardKind, complete, deny, describeSuggestions, keepPlanning, noAnswers, pick, questions, skipQuestions, submitAnswers, toolCard, typeOther } from '../src/renderer/composer/permissions.ts';
 import { ComposerBuffer, ComposerDrafts, type Timers } from '../src/renderer/composer/drafts.ts';
-import { listBreak, listHint } from '../src/renderer/composer/list-break.ts';
+import { listBreak, listItems } from '../src/renderer/composer/list-break.ts';
 
-test('a blank list item previews the same marker that a line break will insert', () => {
-  for (const [text, next] of [['1. ', '2.'], ['  9. ', '10.'], ['009) ', '010)'], ['- ', '-'], ['\t* [ ] ', '*']]) {
-    assert.equal(listHint(text, text.length), next);
-    assert.ok(listBreak(text + '项', text.length + 1)?.insert.includes(next));
+test('the marker becomes active after whitespace and stays active as the item grows', () => {
+  for (const text of ['1.', '-', 'text - ', '1.2 ', '2026. report', '~~~\n- ', '```md\n1. code']) {
+    assert.deepEqual([...listItems(text)], [], text);
   }
-  for (const text of ['1.', '-', '1. 内容', '1. 内容 ', 'text - ', '~~~\n- ', '1.2 ']) {
-    assert.equal(listHint(text, text.length), null);
-  }
-  assert.equal(listHint('1. content', 3), null);
-  assert.equal(listHint('1. \nmore', 3), '2.');
+  const draft = '1. 第一项\n  - 子项\n```\n1. code\n```\n009) \n* [x] done\n+ ';
+  const spans = [...listItems(draft)].map(({ start, indent, marker }) => {
+    const from = start + indent.length;
+    return draft.slice(from, from + marker.length);
+  });
+  assert.deepEqual(spans, ['1.', '-', '009)', '*', '+']);
 });
 
 test('list breaks preserve indentation and marker style, increment numbers and clear checkboxes', () => {

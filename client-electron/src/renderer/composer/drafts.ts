@@ -143,6 +143,7 @@ export class ComposerBuffer {
   readonly slashQuery: Signal<string | null> = signal(null);
 
   private host: TextHost | null = null;
+  private decorate?: (text: string) => void;
   /** The text while no field holds it. */
   private plain = '';
   private save: ((t: string) => void) | null = null;
@@ -161,8 +162,9 @@ export class ComposerBuffer {
   }
 
   /** The field now holds the text. */
-  attach(host: TextHost): void {
+  attach(host: TextHost, decorate?: (text: string) => void): void {
     this.host = host;
+    this.decorate = decorate;
     if (host.value !== this.plain) host.value = this.plain;
     this.plain = '';
     this.refresh();
@@ -173,6 +175,7 @@ export class ComposerBuffer {
     if (this.host !== host) return;
     this.plain = host.value;
     this.host = null;
+    this.decorate = undefined;
   }
 
   /** Puts `text` in the box (sending, Edit, a slash command). Also ends an input method's composition and the undo history. */
@@ -214,9 +217,10 @@ export class ComposerBuffer {
     this.saveTimer = this.timers.set(() => this.flush(), BUFFER_DELAY);
   }
 
-  /** Recomputes what views watch, reading only the start of the text; assigns only what changed. */
+  /** Refresh the field's decorations on both typing and programmatic replacements. */
   private refresh(): void {
     const s = this.text;
+    this.decorate?.(s);
     const empty = s.length === 0;
     const visible = /\S/.test(s);
     const query = !empty && s.charCodeAt(0) === 0x2f ? slashQuery(s) : null;

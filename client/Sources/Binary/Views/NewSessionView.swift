@@ -223,11 +223,11 @@ struct NewSessionView: View {
                         .lineSpacing(theme.lineSpacing * 0.6)
                         .lineLimit(1...12)
                         .focused($focused)
+                        .background(ComposerListMarkers(buffer: buffer, color: theme.c.running))
                         .onSubmit(create)
                         .shiftReturnNewline(when: focused)
                 }
                 .padding(.vertical, 5)
-                if focused, !composing, let next = buffer.listHint { ComposerListHint(next: next) }
                 Button(action: create) {
                     Image(systemName: "arrow.up").font(.system(size: 13, weight: .bold))
                         .frame(width: theme.sendButton, height: theme.sendButton)

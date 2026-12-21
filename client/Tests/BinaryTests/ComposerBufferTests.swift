@@ -3,27 +3,24 @@ import XCTest
 
 @MainActor
 final class ComposerBufferTests: XCTestCase {
-    func testListHintTracksOnlyEmptyItems() {
-        let b = ComposerBuffer()
-        for (typed, next) in [("1. ", "2."), ("- ", "-"), ("  9. ", "10."), ("009) ", "010)"), ("\t* [ ] ", "*")] {
-            b.binding.wrappedValue = typed
-            XCTAssertEqual(b.listHint, next)
-            XCTAssertEqual(b.text, typed)
-            b.binding.wrappedValue += "内容"
-            XCTAssertNil(b.listHint)
-            b.binding.wrappedValue += "\n"
-            XCTAssertNotNil(b.listHint)
-            b.binding.wrappedValue += "\n"
-            XCTAssertNil(b.listHint)
+    func testListStyleCoversOnlyTheMarkerAfterWhitespace() {
+        for (line, marker) in [("1. ", "1."), ("- ", "-"), ("  9. 正文", "9."), ("009) item", "009)"), ("\t* [ ] ", "*")] {
+            let prefix = "计划 📌\n"
+            let text = prefix + line
+            let start = text.index(text.startIndex, offsetBy: prefix.count)
+            let item = ComposerBuffer.listItem(in: text, at: start)
+            XCTAssertEqual(item?.marker, (text as NSString).range(of: marker))
         }
-        for typed in ["1.", "-", "1. 已输入 ", "文字 - ", "~~~\n- ", "1.2 "] {
-            b.replace(with: typed)
-            XCTAssertNil(b.listHint)
+        for text in ["1.", "-", "文字 - ", "1.2 ", "~~~\n- ", "```md\n1. code"] {
+            let start = text.lastIndex(of: "\n").map { text.index(after: $0) } ?? text.startIndex
+            XCTAssertNil(ComposerBuffer.listItem(in: text, at: start))
         }
     }
 
     func testReturnContinuesAndEndsLists() {
         let b = ComposerBuffer()
+        var correction: String?
+        b.applyListEdit = { _, updated in correction = updated }
         for (typed, expected) in [
             ("1. 第一项", "1. 第一项\n2. "),
             ("计划\n  9. 复核", "计划\n  9. 复核\n  10. "),
@@ -38,8 +35,10 @@ final class ComposerBufferTests: XCTestCase {
             ("~~~\n```\n1. example", "~~~\n```\n1. example\n"),
             ("```\n- code\n```\n- item", "```\n- code\n```\n- item\n- "),
         ] {
+            correction = nil
             b.replace(with: typed)
             b.binding.wrappedValue = typed + "\n"
+            XCTAssertEqual(correction, expected == typed + "\n" ? nil : expected)
             XCTAssertEqual(b.text, expected)
             XCTAssertEqual(b.isEmpty, expected.isEmpty)
         }
