@@ -1,10 +1,10 @@
 # Binary design
 
-Binary manages Claude Code, Codex and Antigravity CLI sessions on one or more machines. The SwiftUI clients share the session list, conversation log, settings and approval UI. The diagram shows the original Claude Code path.
+Binary manages Claude Code, Codex and Antigravity CLI sessions on one or more machines. Two clients use it: the Mac client, an Electron app in `client-electron/` (see its README), and the iOS app in `client/`, a SwiftUI app. Both show the session list, conversation log, settings and approval UI. The diagram shows the original Claude Code path.
 
 ```
 ┌───────── macOS · iOS ──────────┐            ┌────────────── macOS / Linux ───────────────┐
-│ Binary (SwiftUI, macOS + iOS)  │  REST      │ binaryd (TypeScript / Node.js)             │
+│ Binary (Electron · SwiftUI)    │  REST      │ binaryd (TypeScript / Node.js)             │
 │  · multiple servers            │ ─────────▶ │  ├─ HTTP API /api/v1 (Bearer token)        │
 │  · session list, groups        │            │  ├─ SSE streams (global + per session)     │
 │  · conversation (streaming)    │ ◀───────── │  ├─ Manager: list, external state, summary │
@@ -28,7 +28,7 @@ Binary manages Claude Code, Codex and Antigravity CLI sessions on one or more ma
 | Where sessions come from | `listSessions()` lists every session on the machine (opened from the terminal, desktop app, IDE or SDK) | An official interface; no scanning of directories ourselves |
 | Process lifecycle | session ≠ process: `query({ resume })` on demand when a message is sent, automatic `close()` on idle timeout | Hundreds of past sessions can't all keep a resident process |
 | Live push | SSE (one `data: {json}` line per event) | One-way push is enough, actions go through REST; easy to debug with curl |
-| Client | Native SwiftUI for macOS 14+ (built with SwiftPM) and iOS 17+ (an XcodeGen project compiling the same models, stores and conversation views), no dependencies | Native experience; talks to the server only through the HTTP API, and features degrade when the server lacks newer endpoints |
+| Clients | Mac: Electron (`client-electron/`). iOS 17+: native SwiftUI, an XcodeGen project with no dependencies | Both talk to the server only through the HTTP API, and features degrade when the server lacks newer endpoints |
 
 ### Native session protocols
 
@@ -195,28 +195,33 @@ The following table describes Claude Code.
 
 ## 4. Client
 
+The Mac client is `client-electron/`; its README describes how it is built. This section describes the iOS app.
+
 ```
-client/Sources/Binary/
-  App/        BinaryApp (windows, menus, settings window), notifications, development debug hooks
-  Models/     Codable types for the wire protocol, JSONValue
-  Network/    APIClient (REST), SSE (auto-reconnect, resumes by since/gen)
-  Stores/     ServerStore (server list), ServerConnection, SessionController
-  Views/      sidebar, conversation, tool cards, Markdown, composer, permission and question cards, new session, directory picker, settings
+client/
+  Sources/Binary/   code the iOS app compiles from here
+    App/            DebugHooks (development environment variables the shared code reads)
+    Models/         Codable types for the wire protocol, JSONValue, title statuses, GitHub references
+    Network/        APIClient (REST), SSE (auto-reconnect, resumes by since/gen), GitHub issue lookups
+    Stores/         ServerStore (server list), ServerConnection, SessionController, organizer, projects, sidebar model, local cache, drafts
+    Views/          conversation, tool cards, Markdown, composer, permission and question cards, new session, info panel, file preview, theme
+  iOS/              the app: project.yml (XcodeGen) and its own Sources/ (below)
+  Resources/        agent icons, the Chinese translations and the Mac icon (shared with client-electron/)
+  Package.swift     BinaryShared: the part of Sources/Binary that also builds on a Mac, for `swift test`
+  Tests/            tests of BinaryShared
 ```
 
-- The grouped layout merges pins and named groups across servers. Remaining sessions appear under collapsible server headers, optionally organized by project. Pinned, archived and the group order live on the servers (`/layout`): a client takes a server's copy when it is newer and sends its own when that is; what it kept before it ever synced is merged into the server's rather than dropped. The group order spans servers, so the newest copy is written to all of them. Status dots distinguish running / awaiting approval / idle / busy elsewhere / held elsewhere but idle / error / view-only.
+- The grouped layout merges pins and named groups across servers. Remaining sessions appear under collapsible server headers, optionally organized by project. Pinned, archived and the group order live on the servers (`/layout`): a client takes a server's copy when it is newer and sends its own when that is; what it kept before it ever synced is merged into the server's rather than dropped. The group order spans servers, so the newest copy is written to all of them.
 - When the same session appears on several servers (the desktop app's SSH mirrors), only the copy on the server where it actually runs is shown.
-- Both clients use **SidebarBuilder** to apply mirror visibility, search, agent and status filters. Each filter count includes the other selections. A status selection flattens matching sessions within each server, including archived sessions. Clearing it preserves the saved layout.
-- **Activity View** persists locally in sidebar.json. The client merges flat rows from all servers and sorts by descending update time, then session ID and server UUID. The Mac uses the same order for keyboard navigation. ActivityPeriod uses local day boundaries and skips empty ranges. Ordinary browsing excludes archived rows. Search and status filters can bring them back.
-- **SessionActivity** checks pending requests and handoff state before the displayed turn state. Active subagents and workflows count as running. An idle session with a background shell or monitor shows a solid green dot. A live idle process without background work shows a green ring. An idle session with no process or work leaves the indicator space to the title. Whether another program has it open shows only in the tooltip and the info panel. Messages to a session held elsewhere but idle are sent directly (a hint above the message box says to close and reopen it there before continuing over there); while the other side is running a turn, messages are queued until that turn ends; fork is in the send menu.
+- **SidebarBuilder** applies mirror visibility, search, agent and status filters. Each filter count includes the other selections. A status selection flattens matching sessions within each server, including archived sessions. Clearing it preserves the saved layout.
+- **Activity View** persists locally in sidebar.json. The client merges flat rows from all servers and sorts by descending update time, then session ID and server UUID. ActivityPeriod uses local day boundaries and skips empty ranges. Ordinary browsing excludes archived rows. Search and status filters can bring them back.
+- **SessionActivity** checks pending requests and handoff state before the displayed turn state. Active subagents and workflows count as running. An idle session with a background shell or monitor shows as background work; a live idle process without background work, as open; an idle session with no process or work, as idle. Whether another program has it open shows in the info sheet. Messages to a session held elsewhere but idle are sent directly (a hint above the message box says to close and reopen it there before continuing over there); while the other side is running a turn, messages are queued until that turn ends; fork is in the send menu.
 - Follow-ups come from the title alone (`TitleStatus`): a leading `[…]` or `【…】` of up to 80 characters is a status, done when its first word is in a fixed set: `done`, `stopped` (what CLAUDE.md and innie write), plus `已完成` / `已停止` for older titles (`[done?]`, `[not done]` and `[merged]` stay open). An open status keeps a session in Recent past the 3-day window and keeps it in Show → Follow-up, which builds like Recent minus done-titled sessions. What Recent still leaves out is counted at the end of each server ("N older hidden · Show more", per server, not saved). No server change: titles already reach every client.
-- New sessions are project-centric (starred, recent directories, branch, worktree, environment variables; kept on the server they belong to through `/layout` like pins, with the newest list winning and a client's first sync merging its own in, and copied to `projects.json`); the message box supports pasting and dropping images.
-- The conversation view merges each `tool_use` with its `tool_result` into an expandable tool card; text and thinking being generated show live.
-- The Mac conversation (`Views/NativeTranscript*.swift`) is a document view that places reused row views from a running total of row heights. Each row's layout (text laid out by TextKit at the column width) is made off the main thread before the row can be seen, and rows are drawn into tiles off the main thread, so scrolling a long session costs the main thread little. Rows rare on screen (task notifications, desktop app events, restarts, compaction summaries, opened Task / Agent / plan / question cards, messages being sent with images) are their SwiftUI views, measured on the main thread ahead of the view. A streaming message is read by the transcript itself under observation, so a chunk doesn't rebuild the SwiftUI view above it. The previous transcript, an `NSTableView` of SwiftUI rows (`Views/TableTranscript.swift`), stays behind `BINARY_TRANSCRIPT=table` or `defaults write dev.binary.client transcript table`; iOS has its own SwiftUI stack.
+- New sessions are project-centric (starred, recent directories, branch, worktree, environment variables; kept on the server they belong to through `/layout` like pins, with the newest list winning and a client's first sync merging its own in, and copied to `projects.json`); the message box takes images and documents from the Photos picker, Files and the clipboard.
+- The conversation view merges each `tool_use` with its `tool_result` into an expandable tool card; text and thinking being generated show live. It is a SwiftUI scroll view that renders the latest rows (`TranscriptWindow`) and adds earlier ones as the reader nears the top; Markdown text runs are a `UITextView`, selectable across paragraphs.
 - Permission requests appear as cards pinned above the message box; `AskUserQuestion` renders as options, `ExitPlanMode` renders the plan.
-- On first launch the client reads `~/.binary/server.json` automatically and adds a "This Mac" server.
 
-### 4.1 iOS
+### 4.1 iOS app
 
 ```
 client/iOS/
@@ -225,10 +230,10 @@ client/iOS/
                 Projects (project picker, folder browser, project editor), Settings
 ```
 
-- The iOS target compiles `Models/`, `Network/`, `Stores/` and the platform-neutral views (conversation, Markdown, tool cards, permission and question cards, message box, new session, info panel, file preview) straight from `client/Sources/Binary`. The few AppKit / UIKit types they touch go through `Views/Platform.swift` (`PlatformImage`, `PlatformColor`, `PlatformFont`, `copy`, `openExternal`) or `#if os(macOS)`; the Markdown text runs are an `NSTextView` on the Mac and a `UITextView` on iOS, both selectable across paragraphs.
-- What is iOS-only follows the platform: a navigation stack (list → session → subagent) worked out from the shared `Navigation` selection, so Task cards, the info panel and notifications open screens the same way they select rows on the Mac; the info panel is a sheet; swipe actions and long-press menus replace drag and drop, multiple selection and keyboard shortcuts; the Photos picker and a paste item replace the file panel and ⌘V for images.
-- The iOS session list gives every session two lines of fixed height, so rows don't move as sessions start and stop: the title, then the server, the project (a worktree shows its repository) and what it is doing, with the time and counts. State is a stripe on the screen's edge instead of a dot; nested sessions and subagents take one line. Pulses run as Core Animation layer animations, as on the Mac.
-- `ProjectPicker`, `ProjectEditor` and `DirectoryBrowser` have an iOS implementation with the same initializers, so the shared new-session view uses either.
+- The app compiles `client/Sources/Binary` (App, Models, Network, Stores, Views) and its own `Sources/`. The few UIKit types the shared code touches go through `Views/Platform.swift` (`PlatformImage`, `PlatformColor`, `PlatformFont`, `copy`, `openExternal`, dynamic colors, font families). That file also has an AppKit side, the only one left in the shared code, so that the models, stores and helpers listed in `client/Package.swift` build on a Mac and `swift test` covers them; the views build only for iOS.
+- Navigation is a stack (list → session → subagent) worked out from the shared `Navigation` selection, so Task cards, the info sheet and notifications open screens the same way; swipe actions and long-press menus act on sessions; the Photos picker and a paste item bring in images.
+- The session list gives every session two lines of fixed height, so rows don't move as sessions start and stop: the title, then the server, the project (a worktree shows its repository) and what it is doing, with the time and counts. State is a stripe on the screen's edge instead of a dot; nested sessions and subagents take one line. Pulses run as Core Animation layer animations.
+- `ProjectPicker`, `ProjectEditor` and `DirectoryBrowser` live in `iOS/Sources/Projects`; the new-session view in `Sources/Binary/Views` uses them.
 - iOS cuts network connections soon after an app leaves the screen. The app keeps them for the short background time iOS grants (notifications for approvals, finished turns and errors still fire then), and on returning to the foreground reopens the server and session streams, which resume from `since`/`gen` or the local cache.
 - The transcript stays pinned to its end while the keyboard or an approval card resizes it; on iOS 18 and later only the reader's own scrolling (the scroll phase) leaves the end.
 - A tap outside the text being edited puts the keyboard away (`Views/KeyboardDismiss.swift`): a tap recognizer on each app window that never takes the tap, active only while the on-screen keyboard is up. The message box, its controls and the slash command list mark themselves with `.keepsKeyboard(while:)`, so sending or picking a command leaves the keyboard up. Dragging the transcript down also dismisses it.
