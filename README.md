@@ -58,7 +58,7 @@ The Claude-specific features below include transcript indexing for full-text sea
 
 ## Quick start (local)
 
-Requirements: Node.js 22+ (20+ on a machine that only runs the server), and Claude Code signed in (`claude` works in your terminal). Building the app downloads Electron (about 100MB, once) through `npm install` in `client-electron/`.
+Requirements: Node.js 22+ (20+ on a machine that only runs the server), and Claude Code signed in (`claude` works in your terminal). Building the app downloads Electron (about 100MB, once) through `npm install` in `client-electron/`. Xcode is needed only for the iOS app and `make test`'s Swift package.
 
 ```bash
 make all
@@ -191,7 +191,7 @@ The app keeps its settings, projects and cache in its own container, in the same
 ## Using the client
 
 ### Layout
-- The sidebar and the info panel on the right are ordinary split panes (not the system's floating panels); drag the dividers to resize them, and the widths are remembered. ⌘B shows / hides the sidebar.
+- The sidebar and the info panel on the right are split panes; drag the dividers to resize them, and the widths are remembered. ⌘B shows / hides the sidebar.
 - On the left is the session list (in sections by server), in the middle the conversation, on the right the session info panel (toggle with ⌥⌘I or the button at the right of the toolbar).
 - The session title is in the toolbar; click it for an actions menu: rename, copy Session ID / resume command / working directory, stop process.
 - Permission mode, model and effort are below the message box, collapsing into icons when the window is narrow.
@@ -280,7 +280,7 @@ The following behavior applies to **Claude Code**.
 
 ### Conversation
 - Consecutive paragraphs, headings and lists within a message can be selected together by dragging; code blocks, quotes and tables are selected on their own.
-- Links in messages that point to files (images, HTML, PDF, SVG, text; paths may be relative to the session directory) open in Binary's preview window, including files on remote servers; CSS, images and so on that an HTML file references from the same directory load too. Local files can also be opened with "Open in Default App" or "Show in Finder". Web links open in the browser as usual.
+- Links in messages that point to files (images, HTML, PDF, SVG, text; paths may be relative to the session directory) open in Binary's file preview, including files on remote servers; CSS, images and so on that an HTML file references from the same directory load too. Local files can also be opened with "Open in Default App" or "Show in Finder". Web links open in the browser as usual.
 - Collapsed tool calls and thinking are a single line of faint small text, consecutive ones packed tightly together, so the main text is easier to read; click to expand into the full card.
 - Press **⌘F** to find text in the current conversation (including subagents). Search loads earlier history, lists matching messages newest first, and highlights keywords (orange in the selected message, yellow in other matches). Tool and thinking content are excluded by default and can be enabled separately in Search Options. Search expands and marks the selected message, and wraps with **⌘G** / **⇧⌘G** (next / previous); Escape in the search field closes it. **⌘K** searches sessions in the sidebar. If history cannot be loaded, the search bar indicates that results cover loaded messages only.
 - While a session runs, the view follows new content when you're at the bottom; scrolling up won't pull you back down, and "Latest" appears at the bottom right.
@@ -393,8 +393,9 @@ curl -N -H "Authorization: Bearer $TOKEN" http://127.0.0.1:7350/api/v1/sessions/
 server/       binaryd (TypeScript): src/ modules are described in docs/DESIGN.md "3.1 Modules"
               bench/ measurement scripts: SDK read time (session-read), event loop stalls (loop-lag, probe-stalls)
 client-electron/  Binary.app, the macOS client (Electron, TypeScript): src/{main,net,preload,renderer,shared}; see client-electron/README.md
-client/       Swift sources and resources the iOS app uses (zh-Hans.json, the agents' icons, shared models and views)
-client/iOS/   the iOS app (XcodeGen project.yml): iOS-only Sources/, plus the shared files listed in project.yml
+client/       the iOS app and the code it shares: the BinaryShared Swift package (models, networking, stores, conversation views)
+              and Resources/ (zh-Hans.json, which the Mac app's translations also start from, and the agents' icons)
+client/iOS/   the iOS app (XcodeGen project.yml): iOS-only Sources/, plus the shared folders project.yml takes
 docs/         design docs
 ```
 
@@ -404,7 +405,7 @@ make test
 
 Server tests (`node:test`) plug a fake Claude Code (`server/test/fake-claude.mjs`, which speaks the same protocol and writes transcripts in the same format) into the SDK's `pathToClaudeCodeExecutable`. They cover startup, streaming output, permission approval, merging live messages with the transcript, resuming after stop, the `max` effort restart, interrupts, live tracking of external sessions, renaming and groups, worktrees and environment variables, images, fork, session tools, as well as message format conversion, desktop session records, process holder detection and the "recent directories" rules, without calling the real API.
 
-`make test` runs the server tests, the client's type check, unit tests and wire check against the server's types (`client-electron/`: `npm run typecheck && npm test && npm run check:wire`), and the Swift package's build and tests while `client/Package.swift` exists. The client's end-to-end runs drive the app against a sandbox binaryd (`cd client-electron && npm run e2e`; see `client-electron/README.md`).
+`make test` runs the server tests, the client's type check, unit tests and wire check against the server's types (`client-electron/`: `npm run typecheck && npm test && npm run check:wire`), and the shared Swift package's build and tests (`cd client && swift build && swift test`). The client's end-to-end runs drive the app against a sandbox binaryd (`cd client-electron && npm run e2e`; see `client-electron/README.md`).
 
 Environment variables for the client (development and tests; never your real settings):
 
@@ -419,7 +420,7 @@ Environment variables for the client (development and tests; never your real set
 
 To try a pull request or branch without touching this checkout or the installed app, `scripts/try-branch.sh <PR number | branch>` fetches it into its own worktree under `~/Library/Caches/Binary-try`, runs the client's type check and unit tests, builds it as `Binary <name>.app` (bundle id `dev.binary.client.try.<name>`, so the Dock and notifications keep it apart) and runs it beside the installed one with its own settings folder (`replace` runs it with your normal settings instead, `back` returns, `clean` deletes it all; run it without arguments for the rest). It asks before copying `servers.json`, which holds the server tokens.
 
-The iOS app reads its own set (see `client/iOS/Sources/App/PhoneDebugHooks.swift`), passed with `SIMCTL_CHILD_<name>=… xcrun simctl launch <device> <bundle id>`: `BINARY_SELECT`, `BINARY_SELECT_SERVER`, `BINARY_SELECT_AGENT`, `BINARY_NEW_SESSION`, `BINARY_INFO=1` (info sheet), `BINARY_SETTINGS=1`, `BINARY_SET_LANGUAGE`, `BINARY_NO_NOTIFICATIONS=1`, `BINARY_SERVER` + `BINARY_TOKEN` (add a server), and `BINARY_SEND_TEXT` (type a message and send it), `BINARY_EXPAND_TOOLS` (tool cards open by default) and `BINARY_SCROLL_TOP` (start conversations at the top).
+The iOS app reads its own set for checking the UI in the simulator (see `client/iOS/Sources/App/PhoneDebugHooks.swift` and the shared `DebugHooks.swift`), passed with `SIMCTL_CHILD_<name>=… xcrun simctl launch <device> <bundle id>`: `BINARY_SELECT=<session id>`, `BINARY_SELECT_SERVER=<n>` and `BINARY_SELECT_AGENT=<agent id>` (select a session, on the nth server, or one of its subagents), `BINARY_NEW_SESSION=1` / `child` (the new-session screen), `BINARY_PROJECT_PICKER=1`, `BINARY_PROJECT_SERVER=<n>` and `BINARY_EDIT_PROJECT=new|current` (with `BINARY_NEW_SESSION`: the project list, on the nth server, or the project editor), `BINARY_INFO=1` (info sheet), `BINARY_SETTINGS=1`, `BINARY_SET_LANGUAGE=en|zh`, `BINARY_NO_NOTIFICATIONS=1`, `BINARY_SERVER` + `BINARY_TOKEN` (+ `BINARY_SERVER_NAME`) to add a server, `BINARY_SEND_TEXT=<text>` (type a message and send it), `BINARY_ATTACH=<a.png,b.jpg>` (images in the message box), `BINARY_EFFORT_PANEL=1` (the effort panel), `BINARY_EXPAND_TOOLS=1` (tool cards open by default) and `BINARY_SCROLL_TOP=1` (start conversations at the top).
 
 ## Known limitations
 
@@ -431,7 +432,7 @@ The iOS app reads its own set (see `client/iOS/Sources/App/PhoneDebugHooks.swift
 - Claude Code doesn't record parent/child relations between sessions. They come from two places: "New Child Session" in Binary, and the Claude desktop app's own session records (only five fields are read; this isn't a public interface, so if the desktop app changes its format, sessions simply stop being nested; turn it off with `desktopLinks: false`). Sessions started manually in a terminal have no parent/child relations.
 - Claude in Chrome reaches the browser through the Claude in Chrome extension signed in to the same Claude account, not through the server's own screen: a session on one server can reach a browser on another machine signed in to the same account, and when several browsers are connected it uses the one picked last (Claude can list them and switch). Turn it off per server with `chrome: false`.
 - Sessions the Claude desktop app runs on other machines over SSH appear in the local list as mirrored transcripts and are view-only; so are sessions whose working directory no longer exists locally. To work with remote sessions, deploy binaryd on that machine and add it as a server; the local copies are then hidden automatically.
-- The client is not signed (ad-hoc signature); if macOS blocks it on first launch, right-click it in Finder and choose "Open".
+- Binary.app has only an ad-hoc signature (no Developer ID, not notarized); if macOS blocks it on first launch, right-click it in Finder and choose "Open".
 - The iOS app gets no push notifications: once iOS suspends it in the background, it catches up when it comes back. Signed with a free Apple ID, it has to be installed again every 7 days.
 
 ## License

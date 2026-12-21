@@ -26,11 +26,11 @@ update:
 	scripts/update.sh
 
 # Server tests, the macOS client's type check, unit tests and wire check against
-# the server's types, and the Swift package the iOS app shares, while there is one.
+# the server's types, and the Swift package the iOS app shares.
 test:
 	cd server && npm test
 	cd client-electron && npm install --no-audit --no-fund && npm run typecheck && npm test && npm run check:wire
-	if [ -f client/Package.swift ]; then cd client && swift build && swift test; fi
+	cd client && swift build && swift test
 
 clean:
 	rm -rf $(DIST) client/.build server/dist client/iOS/build client/iOS/Binary.xcodeproj client-electron/dist
