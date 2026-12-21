@@ -1,7 +1,7 @@
 # Transcript rendering benchmark
 
 A benchmark for how a client renders long agent transcripts. It is defined
-without reference to a UI stack, so the shipping macOS client and prototypes in
+without reference to a UI stack, so the shipping client and prototypes in
 other stacks can be measured the same way and compared.
 
 Spec version: 1.
@@ -163,8 +163,8 @@ same refresh rate.
 ```json
 {
   "spec": 1,
-  "stack": "binary-macos",
-  "variant": "table+swiftui rows",
+  "stack": "electron-app",
+  "variant": "own virtualizer",
   "rev": "<git sha>",
   "valid": true,
   "input": "offset",
@@ -311,9 +311,9 @@ built-in panel and a 144 Hz display, with `glass-test` (below):
   accumulated GPU time (the test window scrolling, with and without the tool,
   three runs each).
 - **Watching changes the app's CPU numbers.** In interleaved runs with and
-  without the tool (Electron `fling`, 14 runs without, 17 with; Binary native
-  `stream` and `fling`, 3 pairs) `appCpuMs` and `mainBusyMs` were 15–25%
-  higher while the window was captured, in almost every pair. It is the
+  without the tool (Electron `fling`, 14 runs without, 17 with; the former
+  native macOS client's `stream` and `fling`, 3 pairs) `appCpuMs` and
+  `mainBusyMs` were 15–25% higher while the window was captured, in almost every pair. It is the
   capture, not the tool's work: it stays with the scanning turned off, with a
   60 pt strip instead of the column and with a shorter queue, and a process
   burning as much CPU as the tool does not cause it. Frame intervals and the
@@ -345,7 +345,7 @@ Each implementation provides `stacks/<stack>.json`:
 
 ```json
 {
-  "stack": "binary-macos",
+  "stack": "electron-app",
   "build": "…shell command, run from the repository root…",
   "run": "…shell command with {scenario} {fixture} {out} placeholders…"
 }
@@ -357,7 +357,7 @@ need the app to be frontmost.
 
 ```
 node bench/fixtures/generate.mjs
-node bench/run.mjs --stack binary-macos [--scenario history-scroll] [--runs 3] [--no-glass]
+node bench/run.mjs --stack electron-app [--scenario history-scroll] [--runs 3] [--no-glass]
 node bench/compare.mjs bench/results/a.json bench/results/b.json
 ```
 
