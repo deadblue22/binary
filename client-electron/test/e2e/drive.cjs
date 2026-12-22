@@ -199,8 +199,18 @@ exports.run = async ({ win, evaluate, openSettings }) => {
   await until('card open at its height', `const e = document.querySelector('.row.tool.open'); if (!e) return false; const t = B.transcript(); return Math.abs(e.getBoundingClientRect().height - e._row.h) < 0.5 && !!e.querySelector('.dresult')`);
   await click(`document.querySelector('.row.tool.open .hdr')`);
   await until('card closed', `return !document.querySelector('.row.tool.open')`);
+  // Check the rendered mask too: the composer's dropdown used to override the right arrow.
+  const thinkingArrow = (open) => until(open ? 'thinking arrow down' : 'thinking arrow right', `
+    const el = document.querySelector('.row.thinking .hdr .i-chevron-right');
+    if (!el) return false;
+    const style = getComputedStyle(el);
+    if (style.maskImage !== style.getPropertyValue('--icon').trim()) return false;
+    return style.transform === '${open ? 'matrix(0, 1, -1, 0, 0, 0)' : 'none'}';
+  `, 2000);
+  await thinkingArrow(false);
   await click(`document.querySelector('.row.thinking .hdr')`);
   await until('thinking open', `return /Considering/.test(document.querySelector('.row.thinking.open .think-text')?.textContent ?? '')`);
+  await thinkingArrow(true);
   await shot('6b-rows');
   // The image viewer: thumbnail, viewer with the size, Done.
   await js(`document.querySelector('.thumb').scrollIntoView({ block: 'center' }); return 1`);

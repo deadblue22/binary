@@ -103,7 +103,7 @@
 .ctl-text { display: inline-flex; gap: 4px; min-width: 0; overflow: hidden; }
 .ctl-note { color: var(--text-faint); }
 .ctl-value { overflow: hidden; text-overflow: ellipsis; }
-.chev { flex: none; width: 8px; height: 8px; opacity: 0.7; background: currentColor;
+.ctl-label > .chev, .effort-model > .chev { flex: none; width: 8px; height: 8px; opacity: 0.7; background: currentColor;
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 3l2.5 2.5L6.5 3'/%3E%3C/svg%3E") center / 8px no-repeat; }
 .ctl-status { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px 0 0; border: 0; background: none; font: var(--caption) / 1.2 var(--font); cursor: default; }
 .ctl-cost { color: var(--text-faint); font-variant-numeric: tabular-nums; padding-right: 4px; }
