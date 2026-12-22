@@ -1,5 +1,5 @@
 // The Settings window's page (Views/SettingsView.swift): a toolbar of tabs
-// (Appearance, Servers, Agents, Shortcuts) over the selected tab, fixed at
+// (Appearance, Sidebar, Servers, Agents, Shortcuts) over the selected tab, fixed at
 // 700×600 by the main process. Rebuilt when the language changes. Other
 // packages fill the Agents and Shortcuts tabs with registerSettingsTab(),
 // from a module imported in settings/slots.ts.
@@ -14,6 +14,7 @@ import { bridge, hasBridge } from '../ui/bridge.ts';
 import { Icon } from '../ui/icon.tsx';
 import { cx } from '../ui/controls.tsx';
 import { AppearanceSettings } from './appearance-tab.tsx';
+import { SidebarSettings } from './sidebar-tab.tsx';
 import { ServersSettings, adding } from './servers-tab.tsx';
 
 export interface SettingsTabDef {
@@ -22,7 +23,7 @@ export interface SettingsTabDef {
   title: () => string;
   /** SF Symbol name. */
   icon: string;
-  /** Position: appearance 10, servers 20, agents 30, shortcuts 40. */
+  /** Position: appearance 10, sidebar 15, servers 20, agents 30, shortcuts 40. */
   order: number;
   render: () => ComponentChildren;
 }
@@ -40,6 +41,7 @@ function Pending({ what }: { what: string }) {
 
 // Built in, and the two mount points other packages replace.
 registerSettingsTab({ id: 'appearance', title: () => tr('Appearance'), icon: 'paintpalette', order: 10, render: () => <AppearanceSettings /> });
+registerSettingsTab({ id: 'sidebar', title: () => tr('Sidebar'), icon: 'sidebar.left', order: 15, render: () => <SidebarSettings /> });
 registerSettingsTab({ id: 'servers', title: () => tr('Servers'), icon: 'server.rack', order: 20, render: () => <ServersSettings /> });
 registerSettingsTab({ id: 'agents', title: () => tr('Agents'), icon: 'cpu', order: 30, render: () => <Pending what={tr('Agents')} /> });
 registerSettingsTab({ id: 'shortcuts', title: () => tr('Shortcuts'), icon: 'keyboard', order: 40, render: () => <Pending what={tr('Shortcuts')} /> });

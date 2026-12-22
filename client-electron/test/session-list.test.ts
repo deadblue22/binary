@@ -157,10 +157,31 @@ test('children are not filtered by the Recent window; pinned, other-group and ot
   assert.deepEqual(all(m), ['# Pinned', 'pin', '# G', 'grp', '# A', 'p (2)', '  far', '  old', 'older 1']);
   // By project, a child in another folder is on its own (in its project's section).
   org.set('grouping', 'project');
-  const rows = all(m);
-  assert.ok(rows.includes('# Other Projects (folded)'));
-  org.setOtherProjectsCollapsed('A', false);
-  assert.deepEqual(all(m).slice(4), ['# A', '# Other Projects', '# r', 'p (1)', '  old', '# elsewhere', 'far', 'older 1']);
+  // With no starred folders all projects live directly under the server.
+  assert.deepEqual(all(m).slice(4), ['# A', '# r', 'p (1)', '  old', '# elsewhere', 'far', 'older 1']);
+});
+
+test('server scope filters all areas, counts, search and activity without unloading other servers', () => {
+  const { m, org } = model();
+  for (const server of ['A', 'B']) {
+    m.setSessions(server, [sum(server+'1'), sum(server+'2', { tag: 'G' }), sum(server+'3')]);
+    org.receive(server, layout({ pinned: [server+'1'] }));
+  }
+  org.setServerCollapsed('B', true);
+  m.setServerScope('B');
+  assert.deepEqual(all(m), ['# Pinned', 'B1', '# G', 'B2', '# Ungrouped', 'B3']);
+  assert.equal(m.activityCounts.get('idle'), 3);
+  assert.equal(m.server('A')?.nodes.size, 3);
+  m.setQuery('1');
+  assert.deepEqual(all(m), ['B1']);
+  m.setQuery('');
+  org.set('activityView', true);
+  assert.deepEqual(all(m).filter(x => !x.startsWith('#')), ['B1','B2','B3']);
+  m.upsert('A', sum('A4'));
+  assert.equal(m.activityCounts.get('idle'), 3);
+  m.setServers([{ id: 'A', name: 'This Mac' }]);
+  assert.equal(m.serverScope, null);
+  assert.equal(m.activityCounts.get('idle'), 4);
 });
 
 test('nesting stops at four levels, and ancestor cycles do not hang', () => {
@@ -211,6 +232,11 @@ test('grouping by project: starred projects first (even empty), then Other Proje
   m.setProjects('A', { starred: ['/w/y', '/w/empty'], names: { '/w/y': 'Why' } });
   org.setOtherProjectsCollapsed('A', false);
   assert.deepEqual(all(m), ['# A', '# Why', 'y2', 'y', '# empty', 'empty project', '# Other Projects', '# x', 'x', '# Scratch', 't']);
+  const levels = () => m.rows(0, m.count()).flatMap(r => r.t === 'header' ? [r.indent] : []);
+  assert.deepEqual(levels(), [0, 1, 1, 1, 2, 2]);
+  m.setServerScope('A');
+  assert.deepEqual(levels(), [0, 0, 0, 1, 1]);
+  m.setServerScope(null);
   // The Other Projects header counts and busy come from its projects.
   m.upsert('A', sum('t', { cwd: '/tmp/a', updatedAt: ago(0), state: 'running' }));
   assert.deepEqual(all(m).slice(-4), ['# Scratch', 't', '# x', 'x']);

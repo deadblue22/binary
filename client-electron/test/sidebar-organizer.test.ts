@@ -114,7 +114,7 @@ test('the group order spans servers: a change here is sent to every server holdi
 
 test('sidebar.json: every key read and written; legacy per-server group orders unioned', () => {
   const { o, saved } = org();
-  o.load({ servers: { A: { groups: ['g1', 'g2'], collapsed: ['g2'] }, B: { groups: ['g2', 'g3'] } }, sort: 'title', filter: 'followUp', hiddenServers: ['B'] });
+  o.load({ servers: { A: { groups: ['g1', 'g2'], collapsed: ['g2'] }, B: { groups: ['g2', 'g3'] } }, sort: 'title', filter: 'followUp', hiddenServers: ['B'], statusOnAgentIcon: false });
   assert.deepEqual(o.groupOrder, ['g1', 'g2', 'g3']);
   assert.ok(o.isCollapsed('g2'));
   assert.equal(o.sort, 'title');
@@ -122,7 +122,7 @@ test('sidebar.json: every key read and written; legacy per-server group orders u
   o.set('showMirrors', true);
   const out = saved.at(-1)!;
   assert.deepEqual(Object.keys(out).sort(), ['activityView', 'collapsedGroups', 'collapsedProjects', 'filter', 'groupOrder', 'groupOrderAt', 'grouping', 'hideExternalHistory',
-    'keepUnseenInFollowUp', 'openOtherProjects', 'pinnedCollapsed', 'servers', 'showAgentIcons', 'showMirrors', 'showStatusTags', 'sort', 'statusOnAgentIcon']);
+    'keepUnseenInFollowUp', 'openOtherProjects', 'pinnedCollapsed', 'servers', 'showAgentIcons', 'showMirrors', 'showStatusTags', 'sort']);
   // hiddenServers belongs to state/server-visibility.ts: never written here.
   assert.ok(!('hiddenServers' in out));
   assert.deepEqual(Object.keys((out.servers as Record<string, object>).A).sort(), ['archived', 'archivedAt', 'collapsed', 'expanded', 'groups', 'pinned', 'pinnedAt', 'sectionCollapsed']);

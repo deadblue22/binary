@@ -162,6 +162,12 @@ exports.run = async ({ win, evaluate, openSettings }) => {
   // message in the agent's input and be forgotten when the turn begins (the step used to be flaky).
   await until('the slow turn started', `return [...document.querySelectorAll('.transcript .row.user:not(.outgoing)')].some((e) => e.textContent.includes('be slow'))`, 15000);
   await until('stop button', `return !!document.querySelector('.composer .round.stop')`, 10000);
+  await until('status on the agent icon', `const row = ${rowEl(chat)};
+    return row?.querySelector('.agent')?.style.color === 'var(--running)' && !row.querySelector('.slot')`);
+  await js(`B.sidebar.organizer.set('showAgentIcons', false); return true`);
+  await until('status dot without icons', `const row = ${rowEl(chat)};
+    return row && !row.querySelector('.agent') && !!row.querySelector('.slot')`);
+  await js(`B.sidebar.organizer.set('showAgentIcons', true); return true`);
   await click(`document.querySelector('.composer .round.stop')`);
   await until('interrupted', `return [...document.querySelectorAll('.transcript .row')].some((e) => /interrupted/i.test(e.textContent))`, 15000);
   log('interrupted a running turn');
@@ -345,8 +351,17 @@ exports.run = async ({ win, evaluate, openSettings }) => {
   if (readJson('appearance.json')?.language !== 'en') throw new Error('language not saved');
   log('language: switched to Chinese and back; the window rebuilt, the server reconnected');
 
+  const tab = (name) => `[...document.querySelectorAll('.settings-tab')].find(t => t.textContent === '${name}')`;
+  await sclick(tab('Sidebar'));
+  await suntil('sidebar preferences', `return document.querySelectorAll('.sidebar-settings input').length === 6`);
+  const icons = `document.querySelector('.sidebar-settings input[aria-label="Show Agent Icons"]')`;
+  await S(`${icons}.click(); return true`);
+  await until('settings hide agent icons', `return !B.sidebar.organizer.showAgentIcons && !document.querySelector('.lrow.session .agent')`);
+  await S(`${icons}.click(); return true`);
+  await until('settings restore agent icons', `return B.sidebar.organizer.showAgentIcons && !!document.querySelector('.lrow.session .agent')`);
+  await sshot('12-sidebar-settings');
   // 11. Servers tab: the list, the editor, Test Connection, Save.
-  await sclick(`[...document.querySelectorAll('.settings-tab')][1]`);
+  await sclick(tab('Servers'));
   await suntil('servers tab', `return document.querySelectorAll('.sv-row').length === 1 && !!document.querySelector('.sv-row .sdot.online')`);
   await sshot('13-settings-servers-empty');
   await sclick(`document.querySelector('.sv-row .sv-name')`);
@@ -395,8 +410,7 @@ exports.run = async ({ win, evaluate, openSettings }) => {
   await until('hidden from the sidebar', `return !B.list.server(${JSON.stringify(ids[0])})`);
   for (let i = 0; i < 40 && !readJson('sidebar.json')?.hiddenServers; i++) await sleep(50);
   if (JSON.stringify(readJson('sidebar.json')?.hiddenServers) !== JSON.stringify([ids[0]])) throw new Error('sidebar.json ' + JSON.stringify(readJson('sidebar.json')));
-  const lastLocked = await S(`return document.querySelectorAll('.sv-row input[type=checkbox]')[0].disabled && document.querySelectorAll('.sv-row')[1].classList.contains('dim')`);
-  if (!lastLocked) throw new Error('the last visible server could be hidden');
+  await suntil('last visible server locked', `return document.querySelectorAll('.sv-row input[type=checkbox]')[0].disabled && document.querySelectorAll('.sv-row')[1].classList.contains('dim')`);
   await sshot('16-settings-hidden');
   await toggle(1);
   await until('shown again with its sessions', `const s = B.list.server(${JSON.stringify(ids[0])}); return s && s.nodes.size > 1000`);

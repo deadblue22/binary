@@ -1,4 +1,4 @@
-// The sidebar column (Views/SidebarView.swift): top bar (search, Show menu),
+// The sidebar column (Views/SidebarView.swift): top bar (server scope, search),
 // the filter bar, the virtualized session list (a plain class, not a
 // component: see list-view.ts), the usage footer's mount point and the
 // notice bar.
@@ -7,24 +7,19 @@ import { useEffect, useRef } from 'preact/hooks';
 import { effect } from '@preact/signals';
 import { tr } from '../../shared/i18n.ts';
 import type { MenuItemSpec } from '../../shared/menu.ts';
-import { list, listVersion, organizer, scheduleList, servers } from '../state/servers.ts';
+import { list, listVersion, net, organizer, scheduleList, servers } from '../state/servers.ts';
 import { pick, searchRequest, selection } from '../state/navigation.ts';
-import { hiddenServers, setServerHidden } from '../state/server-visibility.ts';
 import { sidebarProjects } from '../state/sidebar-projects.ts';
-import { FILTERS, SORTS, type SessionFilter, type SessionSort } from '../state/sidebar-organizer.ts';
 import type { ListRow } from '../state/session-list.ts';
 import { SessionListView } from './list-view.ts';
 import { FilterBar } from './filter-bar.tsx';
 import { menuFor } from './menus.ts';
 import * as c from './controller.ts';
 import { usageFooter } from './slots.ts';
-import { Icon, NoticeBar, SearchField, Spinner, cx, showMenu } from '../ui/kit.ts';
+import { Icon, NoticeBar, SearchField, Spinner, IconButton, showMenu } from '../ui/kit.ts';
 import { bridge, hasBridge } from '../ui/bridge.ts';
 
 export let listView: SessionListView | null = null;
-
-const filterLabel = (f: SessionFilter) => (f === 'recent' ? tr('Recent') : f === 'followUp' ? tr('Follow-up') : f === 'all' ? tr('All') : tr('Archived'));
-const sortLabel = (s: SessionSort) => (s === 'updated' ? tr('Recent Activity') : s === 'created' ? tr('Created') : s === 'title' ? tr('Title') : tr('Project Folder'));
 
 /** Moves the selection `d` rows in the list and scrolls it into view (↑ / ↓ in the list; ⌥⌘↑ / ⌥⌘↓ through the app's actions). */
 export function stepSelection(d: number): void {
@@ -34,54 +29,42 @@ export function stepSelection(d: number): void {
   listView?.scrollTo(next);
 }
 
-async function openShowMenu(el: HTMLElement): Promise<void> {
-  const o = organizer;
-  const ss = servers.peek();
-  const all = ss.map((s) => s.view.id);
-  const hidden = hiddenServers.peek();
-  const items: MenuItemSpec[] = [{ type: 'header', label: tr('Show') }];
-  for (const f of FILTERS) items.push({ id: 'filter:' + f, label: filterLabel(f), checked: o.filter === f });
-  items.push({ type: 'separator' }, { id: 'mirrors', label: tr('Show Copies from Other Servers'), checked: o.showMirrors });
-  if (ss.length > 1) {
-    items.push({ type: 'header', label: tr('Servers in Sidebar') });
-    // Not disabled for the last one shown (a disabled item looks unchecked); hiding it is ignored.
-    for (const s of ss) items.push({ id: 'server:' + s.view.id, label: s.view.name || s.info?.name || s.view.url, checked: !hidden.has(s.view.id) });
+/** Switching scope never disconnects a server or replaces the open conversation. */
+function ServerSwitcher() {
+  void listVersion.value;
+  const scope = list.serverScope;
+  const current = scope && list.server(scope);
+  const state = servers.value.find(s => s.view.id === scope)?.status;
+  const label = current ? current.name : tr('All servers');
+  const open = async (el: HTMLElement) => {
+    const items: MenuItemSpec[] = [{ id: 'all', label: tr('All servers'), checked: !scope }];
+    for (const e of list.servers) {
+      const stats = list.serverStats(e.id);
+      const status = servers.peek().find(s => s.view.id === e.id)?.status.kind;
+      const note = status === 'offline' ? tr('Offline') : status === 'connecting' ? tr('Connecting…')
+        : stats.busy ? tr('{0} running', stats.busy) : tr('{0} sessions', stats.total);
+      items.push({ id: 'server:' + e.id, label: e.name + '  ·  ' + note, checked: scope === e.id });
+    }
     items.push({ type: 'separator' });
-  }
-  items.push(
-    { id: 'hideExternalHistory', label: tr('Hide External History'), checked: o.hideExternalHistory },
-    { id: 'showStatusTags', label: tr('Show Status Tags'), checked: o.showStatusTags },
-    { id: 'showAgentIcons', label: tr('Show Agent Icons'), checked: o.showAgentIcons },
-    { id: 'statusOnAgentIcon', label: tr('Show Status on Agent Icons'), checked: o.statusOnAgentIcon, enabled: o.showAgentIcons },
-    { id: 'keepUnseenInFollowUp', label: tr('Keep Unseen Done Sessions in Follow-up'), checked: o.keepUnseenInFollowUp },
-    { id: 'grouping', label: tr('Ungrouped Sessions by Project'), checked: o.grouping === 'project' },
-    { type: 'header', label: tr('Sort') },
+    if (scope) items.push({ id: 'reconnect', label: tr('Reconnect') });
+    items.push({ id: 'manage', label: tr('Manage Servers…') });
+    const id = await showMenu(items, el);
+    if (id === 'manage') void bridge().openSettings('servers');
+    else if (id === 'reconnect' && scope) void net.call.reconnect(scope);
+    else if (id === 'all' || id?.startsWith('server:')) c.switchServer(id === 'all' ? null : id.slice(7));
+  };
+  return (
+    <div class="sb-scope">
+      <button type="button" class="sb-server" aria-haspopup="menu" title={label} onClick={e => void open(e.currentTarget)}>
+        {state ? <span class={'sdot ' + state.kind} /> : <Icon name="server.rack" size={15} />}
+        <span class="sb-server-name">{label}</span>
+        <Icon name="chevron.down" size={10} />
+      </button>
+      <span class="fill" />
+      <IconButton icon="folder.badge.plus" help={tr('New Group…')} onClick={() => void c.newGroup()} />
+      <IconButton icon="gearshape.2" help={tr('Sidebar Settings…')} onClick={() => hasBridge() && void bridge().openSettings('sidebar')} />
+    </div>
   );
-  for (const s of SORTS) items.push({ id: 'sort:' + s, label: sortLabel(s), checked: o.sort === s });
-  items.push({ type: 'separator' });
-  if (ss.length) items.push({ id: 'newGroup', label: tr('New Group…') });
-  if (ss.some((s) => s.info?.agents)) items.push({ id: 'agents', label: tr('Agent settings…') });
-  const id = await showMenu(items, el);
-  if (!id) return;
-  // Choosing Show, Sort or grouping turns Activity View off.
-  if (id.startsWith('filter:')) {
-    o.set('activityView', false);
-    c.activityFilter.value = new Set();
-    o.set('filter', id.slice(7) as SessionFilter);
-  } else if (id.startsWith('sort:')) {
-    o.set('activityView', false);
-    o.set('sort', id.slice(5) as SessionSort);
-  } else if (id === 'grouping') {
-    o.set('activityView', false);
-    o.set('grouping', o.grouping === 'project' ? 'groups' : 'project');
-  } else if (id.startsWith('server:')) {
-    const sid = id.slice(7);
-    setServerHidden(sid, !hidden.has(sid), all);
-  } else if (id === 'mirrors') o.set('showMirrors', !o.showMirrors);
-  else if (id === 'newGroup') void c.newGroup();
-  else if (id === 'agents') {
-    if (hasBridge()) void bridge().openSettings('agents');
-  } else if (id === 'hideExternalHistory' || id === 'showStatusTags' || id === 'showAgentIcons' || id === 'statusOnAgentIcon' || id === 'keepUnseenInFollowUp') o.set(id, !o[id]);
 }
 
 function onRow(row: ListRow, act: string, e: MouseEvent | KeyboardEvent): void {
@@ -145,7 +128,7 @@ export function Sidebar() {
       serverStatus: (id) => servers.peek().find((x) => x.view.id === id)?.status ?? { kind: 'connecting' },
       serverInfo: (id) => servers.peek().find((x) => x.view.id === id)?.info,
       serverUrl: (id) => servers.peek().find((x) => x.view.id === id)?.view.url ?? '',
-      multiServer: () => list.servers.length > 1,
+      multiServer: () => !list.serverScope && list.servers.length > 1,
       viewOnly: (server, n) => c.rowViewOnly(server, n),
       canStar: () => !!sidebarProjects(),
       dragTargets: (ref) => c.targets(ref),
@@ -186,15 +169,11 @@ export function Sidebar() {
     };
   }, []);
   void listVersion.value;
-  const o = organizer;
-  const plain = o.plain;
   const Usage = usageFooter.value;
-  const help = o.grouping === 'project'
-    ? tr('Showing {0} · by project · sorted by {1}', filterLabel(o.filter), sortLabel(o.sort))
-    : tr('Showing {0} · sorted by {1}', filterLabel(o.filter), sortLabel(o.sort));
   return (
     <aside class="sidebar">
       <div class="titlebar drag" />
+      <ServerSwitcher />
       <div class="sb-top">
         <SearchField
           ref={search}
@@ -204,9 +183,6 @@ export function Sidebar() {
           onEscape={(e) => (e.currentTarget as HTMLElement | null)?.blur?.()}
         />
         {c.searchRunning.value && <Spinner mini class="sb-spin" />}
-        <button class={cx('sb-show', !plain && 'on')} title={help} aria-label={help} aria-haspopup="menu" onClick={(e) => void openShowMenu(e.currentTarget as HTMLElement)}>
-          <Icon name={plain ? 'line.3.horizontal.decrease.circle' : 'line.3.horizontal.decrease.circle.fill'} size={17} />
-        </button>
       </div>
       <FilterBar />
       <div class="list" ref={host} />

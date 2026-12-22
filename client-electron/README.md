@@ -337,11 +337,15 @@ BENCH_PERFORMANCE_HUD=1 node ../bench/run.mjs --stack electron-app              
   - Several servers can connect at once, each showing a status dot, an
     offline message and Reconnect.
 - Session list (PARITY WP-D):
-  - Recent, Follow-up, All, Archived; the four sorts; "Ungrouped Sessions
-    by Project" (starred projects, Other Projects); Pinned and groups merged
-    across servers; nested children with tree lines; mirrors hidden behind
-    the copy that runs; Activity View by day; the filter bar (quick status
-    chips, agent and status menu) with facet counts.
+  - The server picker scopes the list, search, status counts and new sessions to
+    one server or all visible servers. Switching keeps the current chat open.
+  - Filter and Sort combines Recent, Follow-up, All, Archived, agent and
+    status filters, and four sorts. The quick status buttons and Activity
+    View by day are available alongside it.
+  - Settings → Sidebar controls project grouping, row icons, status tags,
+    Follow-up and history visibility. Settings → Servers controls which
+    servers appear in the picker. Projects sit under their server. When a
+    server has starred projects, the rest fold into Other Projects.
   - Search: local matches at once, content matches (`GET /search`) after
     250 ms with snippets that open the session at the message.
   - ⌘/⇧-click batches, double-click rename, ↑/↓ in the list, reveal on a

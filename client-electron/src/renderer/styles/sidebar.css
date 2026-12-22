@@ -7,15 +7,16 @@
 .app > .divider::after { inset: 0 -4px; }
 
 /* ---- top bar ---- */
+.sb-scope { display: flex; align-items: center; gap: 3px; padding: 0 10px; min-height: 30px; }
+.sb-server { min-width: 0; max-width: 100%; display: flex; align-items: center; gap: 7px; padding: 5px 7px; border: none; border-radius: 7px; background: transparent; color: var(--text); font: 600 var(--callout)/1.25 var(--font); }
+.sb-server:hover { background: var(--hover); }
+.sb-server-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sb-server .icon-box { flex: none; color: var(--text-muted); }
 .sb-top { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 10px 8px; }
 .sb-top .k-search { flex: 1 1 auto; min-width: 0; }
 .sb-top .sb-spin { flex: none; }
-.sb-show { flex: none; border: 0; background: none; padding: 2px; color: var(--text-muted); display: flex; cursor: default; border-radius: 6px; }
-.sb-show:hover { color: var(--text); }
-.sb-show.on { color: var(--focus); }
-
 /* ---- filter bar ---- */
-.filter-bar { flex: none; display: flex; flex-direction: column; gap: 5px; padding: 0 9px 6px; }
+.filter-bar { container-type: inline-size; flex: none; display: flex; flex-direction: column; gap: 5px; padding: 0 9px 7px; border-bottom: 1px solid var(--border); }
 .fb-row { display: flex; align-items: center; gap: 2px; }
 .fb-btn { flex: none; height: 26px; min-width: 28px; display: inline-flex; align-items: center; justify-content: center; gap: 3px; padding: 0 6px; box-sizing: border-box;
   border: 1px solid transparent; border-radius: 7px; background: none; color: var(--text-muted); font-size: var(--caption); cursor: default; }
@@ -24,6 +25,13 @@
 .fb-chip { color: var(--tint); }
 .fb-chip.on { color: var(--tint); background: color-mix(in srgb, var(--tint) 14%, transparent); border-color: color-mix(in srgb, var(--tint) 50%, transparent); }
 .fb-chip.dim { opacity: 0.4; }
+.fb-menu { flex: 0 1 auto; min-width: 26px; gap: 6px; }
+.fb-menu .icon-box { flex: none; }
+.fb-view { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@container (max-width: 279px) {
+  .fb-chip { padding: 0 3px; }
+  .fb-view { display: none; }
+}
 .fb-menu.on { border-color: transparent; background: color-mix(in srgb, var(--focus) 12%, transparent); }
 .fb-count { font-variant-numeric: tabular-nums; }
 .fb-divider { width: 1px; height: 14px; margin: 0 3px; background: var(--border); }
@@ -93,7 +101,8 @@
 .lrow.line a { color: var(--focus); cursor: default; }
 .lrow.line a:hover { color: var(--text); }
 .lrow.empty { font-size: var(--caption); }
-.lrow.empty.placeholder { padding-left: 32px; border-radius: var(--row-corner); }
+.lrow.empty.sb-placeholder { padding-left: 32px; border-radius: var(--row-corner); justify-content: flex-start; }
+.lrow.empty.sb-placeholder span { flex: 1 1 0; text-align: left; }
 .lrow.line span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 
 /* ---- headers ---- */
@@ -107,19 +116,21 @@
 .lrow.header .busy { flex: none; display: inline-flex; align-items: center; gap: 3px; font-size: var(--caption); color: var(--running); font-variant-numeric: tabular-nums; }
 .lrow.header .busy .ind.dot { margin: 0; }
 
-/* Server: 7 pt status dot, caption semibold, count and running while folded, "N pending", … on hover. */
-.lrow.header.server .hbox { padding: 4px 8px; gap: 7px; font-size: var(--caption); font-weight: 600; color: var(--text-muted); }
+/* Server sections sit above their projects and session rows. */
+.lrow.header.server .hbox { padding: 4px 8px; gap: 7px; font-size: var(--callout); font-weight: 600; color: var(--text); background: color-mix(in srgb, var(--text) 6%, transparent); }
 .lrow.header.server:hover .hbox { background: color-mix(in srgb, var(--text) 12%, transparent); }
 .lrow.header.server .k-chevron { width: 10px; }
 .lrow.header.server .off { font-weight: 400; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .lrow.header.server .count { font-weight: 400; color: var(--text-faint); font-variant-numeric: tabular-nums; }
-.lrow.header .sdot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--warning); }
-.lrow.header .sdot.online { background: var(--success); }
-.lrow.header .sdot.offline { background: var(--danger); }
+.sidebar .sdot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--warning); }
+.sidebar .sdot.online { background: var(--success); }
+.sidebar .sdot.offline { background: var(--danger); }
 .lrow.header .k-chip.pending { flex: none; border: 0; cursor: default; font: inherit; font-weight: 500; }
 
 /* Groups and projects: folder icon, callout semibold, count, + on hover, chevron. */
 .lrow.header.group .hbox, .lrow.header.pinned .hbox, .lrow.header.project .hbox, .lrow.header.other .hbox { padding: 5px 6px; font-size: var(--callout); font-weight: 600; color: var(--text); border: 1.5px solid transparent; margin: 0 -1.5px; }
+.lrow.header.project .hbox { font-weight: 500; }
+.lrow.header.other .hbox { color: var(--text-muted); font-size: var(--caption); }
 .lrow.header .hicon { flex: none; width: 18px; display: flex; justify-content: center; color: var(--text-muted); }
 .lrow.header.group:hover .hbox, .lrow.header.pinned:hover .hbox, .lrow.header.project:hover .hbox, .lrow.header.other:hover .hbox { background: var(--hover); }
 .lrow.header .hchev { flex: none; width: 14px; display: flex; justify-content: center; color: var(--text-faint); }

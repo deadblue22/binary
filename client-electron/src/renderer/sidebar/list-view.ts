@@ -180,7 +180,7 @@ export class SessionListView {
   private signature(r: ListRow, c: { sel: SessionRef | null; batch: ReadonlySet<string>; multi: boolean; now: number; dv: number }): string {
     switch (r.t) {
       case 'header': {
-        const base = `h${r.key}|${r.title}|${r.collapsed}|${r.list?.roots.length ?? 0}|${r.list?.busy ?? 0}|${c.dv}|${this.zone === r.zone}|${this.line?.key === r.key ? this.line.edge : ''}`;
+        const base = `h${r.key}|${r.indent}|${r.title}|${r.collapsed}|${r.list?.roots.length ?? 0}|${r.list?.busy ?? 0}|${c.dv}|${this.zone === r.zone}|${this.line?.key === r.key ? this.line.edge : ''}`;
         if (r.h === 'server') {
           const st = this.hooks.serverStatus(r.server!);
           const stats = this.model.serverStats(r.server!);
@@ -266,7 +266,7 @@ export class SessionListView {
       case 'empty': {
         const text = r.text === 'drop' ? tr('Drag sessions here, or use Move to Group in the context menu') : r.text === 'project' ? tr('No sessions yet. + starts one.')
           : r.text === 'matches' ? tr('No matches') : r.text === 'archived' ? tr('No archived sessions') : r.text === 'recent' ? tr('No activity in the last 3 days') : tr('No sessions');
-        el.className = 'lrow line empty' + (r.text === 'drop' || r.text === 'project' ? ' placeholder' : '') + (r.zone && r.zone === this.zone ? ' zone-on' : '');
+        el.className = 'lrow line empty' + (r.text === 'drop' || r.text === 'project' ? ' sb-placeholder' : '') + (r.zone && r.zone === this.zone ? ' zone-on' : '');
         if (r.indent) el.style.paddingLeft = 14 * r.indent + 'px';
         // One line here (rows have fixed heights); the tooltip has all of it.
         el.title = text;
@@ -279,9 +279,9 @@ export class SessionListView {
   private bindHeader(el: RowEl, r: Extract<ListRow, { t: 'header' }>): void {
     const chev = (open: boolean) => `<span class="k-chevron${open ? ' k-open' : ''}">${icon('chevron.right', { size: 10 })}</span>`;
     const ind = r.indent ? ` style="margin-left:${14 * r.indent}px"` : '';
-    if (r.h === 'period') {
+    if (r.h === 'period' || r.h === 'section') {
       el.className = 'lrow header period';
-      el.innerHTML = `<span class="name">${esc(periodLabel(r.title))}</span>`;
+      el.innerHTML = `<span class="name">${esc(r.h === 'period' ? periodLabel(r.title) : r.title)}</span>`;
       return;
     }
     if (r.h === 'server') {
@@ -312,7 +312,8 @@ export class SessionListView {
     const L = r.list;
     const count = r.h === 'other' ? r.others!.reduce((a, x) => a + x.roots.length, 0) : L?.roots.length ?? 0;
     const busy = r.h === 'other' ? r.others!.reduce((a, x) => a + x.busy, 0) : L?.busy ?? 0;
-    let html = (r.h === 'other' ? '' : icon('folder', { size: 14, class: 'hicon' })) + `<span class="name">${esc(r.title)}</span><span class="k-badge">${count}</span><span class="fill"></span>`;
+    const symbol = r.h === 'other' ? 'rectangle.stack' : r.h === 'pinned' ? 'pin.fill' : r.h === 'group' ? 'folder.fill' : 'folder';
+    let html = icon(symbol, { size: 14, class: 'hicon' }) + `<span class="name">${esc(r.title)}</span><span class="k-badge">${count}</span><span class="fill"></span>`;
     if (r.h === 'project' && r.folder && r.folder !== '<scratch>' && this.hooks.canStar()) {
       const starred = this.model.server(r.server!)?.projects.starred.includes(r.folder) ?? false;
       html += `<button class="hbtn star" data-act="star" title="${esc(starred ? tr('Unstar') : tr('Star'))}">${icon(starred ? 'star.fill' : 'star', { size: 11 })}</button>`;
@@ -341,7 +342,7 @@ export class SessionListView {
     const nested = r.depth > 0;
     const ts = org.showStatusTags ? titleStatus(s.title) : undefined;
     const unseen = org.keepUnseenInFollowUp && isUnseen(s) && isDoneTitle(s);
-    const statusOnIcon = !nested && org.showAgentIcons && org.statusOnAgentIcon;
+    const showIcon = !nested && org.showAgentIcons;
     const viewOnly = this.hooks.viewOnly(n.server, n);
     const pending = s.pending + (r.expanded ? 0 : r.childPending);
     const st = shownState(s);
@@ -349,10 +350,10 @@ export class SessionListView {
     let html = nested ? this.lines(r.depth, r.pos) + `<span class="indent" style="width:${contentX(r.depth) - 6}px"></span>` : '';
     if (r.expandable) html += `<button class="disc" data-act="expand" title="${esc(r.expanded ? tr('Collapse') : tr('Show subtasks'))}"><span class="k-chevron${r.expanded ? ' k-open' : ''}">${icon('chevron.right', { size: 10 })}</span></button>`;
     else if (!nested) html += '<span class="disc-space"></span>';
-    if (!nested && org.showAgentIcons) {
-      const tint = statusOnIcon ? stateTint(st, s.live, background) : undefined;
+    if (showIcon) {
+      const tint = stateTint(st, s.live, background);
       const name = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' }[s.agent ?? 'claude'] ?? s.agent ?? 'Claude Code';
-      html += `<span class="agent" title="${esc(statusOnIcon ? name + ' · ' + statusText(s) : name)}"${tint ? ` style="color:${tint}"` : ''}>${agentIcon(s.agent ?? 'claude', { size: 16 })}</span>`;
+      html += `<span class="agent" title="${esc(name + ' · ' + statusText(s))}"${tint ? ` style="color:${tint}"` : ''}>${agentIcon(s.agent ?? 'claude', { size: 16 })}</span>`;
     }
     if (ts) html += statusChipHtml(ts.status, isDone(ts), lit);
     html += `<span class="title">${esc(ts ? ts.subject || s.title : s.title)}</span><span class="fill"></span>`;
@@ -365,7 +366,7 @@ export class SessionListView {
     if (pending > 0) slot = `<span class="ind badge">${pending}</span>`;
     else if (unseen) slot = `<span class="ind unseen${lit ? ' lit' : ''}"></span>`;
     else if (s.requiresHandoff && !viewOnly) slot = `<span class="ind ${s.agentSource === 'Binary' ? 'paused' : 'history'}"></span>`;
-    else if (!statusOnIcon && (st !== 'idle' || s.live || background)) slot = statusDotHtml(st, s.live, background).replace(/ title="[^"]*"/, '');
+    else if (!showIcon && (st !== 'idle' || s.live || background)) slot = statusDotHtml(st, s.live, background).replace(/ title="[^"]*"/, '');
     if (slot) html += `<span class="slot" title="${esc(statusText(s))}">${slot}</span>`;
     html += `<span class="time">${esc(relative(s.updatedAt, c.now))}</span>`;
     el.className = 'lrow session' + (nested ? ' nested' : '') + (selected ? ' selected' : batched ? ' batched' : '') + (unseen ? ' unseen' : '') + (r.zone && r.zone === this.zone ? ' zone-on' : '');

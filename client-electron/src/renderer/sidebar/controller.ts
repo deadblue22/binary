@@ -4,7 +4,7 @@
 // and every action the menus, drag and drop and prompts run. Views call in
 // here; nothing here draws.
 
-import { effect, signal } from '@preact/signals';
+import { computed, effect, signal } from '@preact/signals';
 import { tr } from '../../shared/i18n.ts';
 import type { SubagentInfo, Summary } from '../../shared/wire.ts';
 import { isLocalUrl } from '../../shared/protocol.ts';
@@ -12,6 +12,7 @@ import { NetError } from '../state/net-client.ts';
 import { open as openAt, newSession, pick, sameRef, select, selection, takePicked, searchRequest, type SessionRef } from '../state/navigation.ts';
 import { list, listVersion, net, organizer, scheduleList, servers, summaryOf, isViewOnly } from '../state/servers.ts';
 import { hiddenServers, setServerHidden } from '../state/server-visibility.ts';
+import { sidebarPreferences } from '../state/sidebar-organizer.ts';
 import { onSidebarProjects, sidebarProjects } from '../state/sidebar-projects.ts';
 import { AGENT_PREVIEW, nativeId, providerOf, rowMetrics, SCRATCH, shownAgents, type Activity, type ContentHit, type ListRow, type Node } from '../state/session-list.ts';
 import { registerAction } from '../state/actions.ts';
@@ -39,6 +40,14 @@ const refOf = (n: Node): SessionRef => ({ server: n.server, session: n.s.id });
 
 export function attachView(v: SessionListView | null): void {
   view = v;
+}
+
+export function switchServer(id: string | null): void {
+  if (id === list.serverScope) return;
+  list.setServerScope(id);
+  batch.value = new Set();
+  if (view) view.el.scrollTop = 0;
+  scheduleList();
 }
 
 export function showNotice(text: string): void {
@@ -75,14 +84,22 @@ export async function initSidebarState(): Promise<void> {
     servers: () => servers.peek().map((s) => s.view.id),
   });
   onFlush(flushSave);
-  if (hasBridge()) organizer.load(await bridge().readFile('sidebar.json'));
+  if (hasBridge()) {
+    organizer.load(await bridge().readFile('sidebar.json'));
+    bridge().onFileChanged((name, file) => {
+      if (name !== 'sidebar.json') return;
+      const prefs = sidebarPreferences(file);
+      if (pendingSave) Object.assign(pendingSave, prefs);
+      organizer.applyPreferences(prefs);
+    });
+  }
 }
 
 /** Starts what follows the list: projects, labels, metrics, search, selection. Main window only. */
 export function startSidebar(): () => void {
   const offs: (() => void)[] = [];
   organizer.listen(() => scheduleList());
-  list.setLabels({ pinned: tr('Pinned'), other: tr('Other Projects'), noFolder: tr('No Folder'), scratch: tr('Scratch') });
+  list.setLabels({ pinned: tr('Pinned'), other: tr('Other Projects'), noFolder: tr('No Folder'), scratch: tr('Scratch'), ungrouped: tr('Ungrouped'), projects: tr('Projects') });
   // Projects (saved, starred) for grouping by project.
   const syncProjects = () => {
     const p = sidebarProjects();
@@ -108,13 +125,15 @@ export function startSidebar(): () => void {
     batch.value = new Set();
     scheduleList();
   }));
+  const scope = computed(() => { void listVersion.value; return list.serverScope; });
   offs.push(effect(() => {
-    void runSearch(query.value);
+    void runSearch(query.value, scope.value);
   }));
   // Selection: a hidden mirror goes to the copy shown; leaving the batch clears it; one made elsewhere is revealed.
   offs.push(effect(() => {
     const s = selection.value;
     const picked = takePicked();
+    if (s && list.serverScope && list.serverScope !== s.server && list.server(s.server)) switchServer(s.server);
     if (s && redirectIfMirror(s)) return;
     if (s && !batch.peek().has(keyOf(s))) batch.value = new Set();
     if (s && !sameRef(s, picked)) reveal(s);
@@ -139,8 +158,8 @@ export function searchReady(q: string): boolean {
   return [...q].length >= 2 || /[^\x00-\x7f]/.test(q);
 }
 
-/** Local matches at once; content matches 250 ms after typing stops, from every online server; stale answers dropped. */
-async function runSearch(raw: string): Promise<void> {
+/** Search only online servers in scope. Drop answers from a previous query or server. */
+async function runSearch(raw: string, scope: string | null): Promise<void> {
   const gen = ++searchGen;
   const q = raw.trim();
   list.setQuery(raw);
@@ -153,7 +172,7 @@ async function runSearch(raw: string): Promise<void> {
   await new Promise((r) => setTimeout(r, 250));
   if (gen !== searchGen) return;
   searchRunning.value = true;
-  const online = list.servers.filter((e) => e.online).map((e) => e.id);
+  const online = list.servers.filter((e) => e.online && (!scope || e.id === scope)).map((e) => e.id);
   const found = await Promise.all(online.map((id) => net.call.search(id, q, 200).then((r) => [id, r] as const, () => [id, []] as const)));
   if (gen !== searchGen) return;
   searchRunning.value = false;
@@ -239,7 +258,7 @@ export function reveal(ref: SessionRef): void {
     organizer.toggleCollapsed(area.name);
     opened = true;
   } else if (area?.t === 'project') {
-    if (organizer.isServerCollapsed(ref.server)) {
+    if (!list.serverScope && organizer.isServerCollapsed(ref.server)) {
       organizer.setServerCollapsed(ref.server, false);
       opened = true;
     }
@@ -251,7 +270,7 @@ export function reveal(ref: SessionRef): void {
       organizer.setProjectCollapsed(area.id, false);
       opened = true;
     }
-  } else if (area?.t === 'server' && area.foldable && organizer.isServerCollapsed(ref.server)) {
+  } else if (area?.t === 'server' && !list.serverScope && area.foldable && organizer.isServerCollapsed(ref.server)) {
     organizer.setServerCollapsed(ref.server, false);
     opened = true;
   }
@@ -451,9 +470,12 @@ export function resumeCommand(s: Summary): string {
 /** + on a group: a new session in it, from the folder of its latest session. */
 export function newSessionInGroup(name: string): void {
   let latest: Node | undefined;
-  for (const e of list.servers) for (const id of list.sessionsInGroup(e.id, name)) {
-    const n = e.nodes.get(id)!;
-    if (!latest || n.s.updatedAt > latest.s.updatedAt) latest = n;
+  for (const e of list.servers) {
+    if (list.serverScope && e.id !== list.serverScope) continue;
+    for (const id of list.sessionsInGroup(e.id, name)) {
+      const n = e.nodes.get(id)!;
+      if (!latest || n.s.updatedAt > latest.s.updatedAt) latest = n;
+    }
   }
   newSession({ group: name, template: latest ? refOf(latest) : undefined });
 }

@@ -139,7 +139,8 @@ export class NewSessionModel {
 
   /** NewSessionView.setUp: where the screen starts. */
   setUp(draft: NewSessionDraft): void {
-    const ids = servers.peek().map((s) => s.view.id);
+    const scope = list.serverScope;
+    const ids = scope ? [scope] : servers.peek().map((s) => s.view.id);
     const place = startingPlace(draft, {
       servers: ids,
       session: (server, id) => summaryOf(server, id),
@@ -153,6 +154,7 @@ export class NewSessionModel {
     this.parent.value = place.parent;
     this.group.value = place.group;
     if (place.target) this.setTarget(place.target, place.config);
+    else if (scope) this.setTarget({ server: scope, folder: '' }, emptyConfig());
     else this.readGroups();
   }
 

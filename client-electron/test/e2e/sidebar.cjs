@@ -133,6 +133,9 @@ exports.run = async ({ win, evaluate }) => {
   pickLabel(await js(`const n = B.list.activityCounts.get('idle'); return 'Idle  ' + n`));
   await click(`document.querySelector('.fb-menu')`);
   await until('idle filter', `return B.list.activity.has('idle') && !!document.querySelector('.fb-summary')`);
+  const filterMenu = menus.at(-1);
+  if (!find(filterMenu, 'Follow-up') || !find(filterMenu, 'Recent Activity') || find(filterMenu, 'Show Agent Icons'))
+    throw new Error('filter menu missing list/sort actions or still showing preferences');
   const onlyIdle = await js(`return B.list.rows(0, B.list.count()).filter((r) => r.t === 'session').every((r) => !r.node.s.live && r.node.s.state === 'idle')`);
   if (!onlyIdle) throw new Error('status filter let other states through');
   await shot('2-status');
@@ -257,6 +260,31 @@ exports.run = async ({ win, evaluate }) => {
   await until('server tags in merged areas', `return !!document.querySelector('.lrow.session .stag')`);
   log('two servers: E2E Alpha holds rows of both, server tags shown,', headers.join(' '));
   await shot('6-merged');
+  const selectedBefore = await js('return JSON.stringify(B.selection.value)');
+  answer = () => 'server:' + serverB;
+  await click(`document.querySelector('.sb-server')`);
+  await until('focus Second', `return B.list.serverScope === ${JSON.stringify(serverB)} &&
+    document.querySelector('.sb-server-name')?.textContent === 'Second' &&
+    B.list.rows(0, B.list.count()).filter(r => r.t === 'session').every(r => r.node.server === B.list.serverScope)`);
+  if (await js('return JSON.stringify(B.selection.value)') !== selectedBefore) throw new Error('server switch replaced the open session');
+  await shot('6b-scope');
+  await js(`document.querySelector('.app').style.setProperty('--sidebar-w', '240px'); return true`);
+  await until('narrow sidebar fits', `const s = document.querySelector('.sidebar'); return s.clientWidth === 240 &&
+    [...s.querySelectorAll('.sb-scope, .fb-row, .sb-top')].every(el => el.scrollWidth <= el.clientWidth)`);
+  await shot('6b-narrow');
+  await js(`document.querySelector('.app').style.setProperty('--sidebar-w', '320px'); return true`);
+  await js(`B.startNewSession(); return true`);
+  await until('new session starts on Second', `return B.newSession()?.target.value?.server === ${JSON.stringify(serverB)}`);
+  await js(`B.select(${selectedBefore}); return true`);
+  await until('selection follows its server', `return B.list.serverScope === ${JSON.stringify(serverA)}`);
+  pickLabel('All servers');
+  await click(`document.querySelector('.sb-server')`);
+  await until('back to both servers', `return !B.list.serverScope && ${rowsDesc}.filter(x => x.startsWith('#server')).length === 2`);
+  await js(`B.sidebar.organizer.set('grouping','project'); return true`);
+  await until('projects under servers', `return !!document.querySelector('.lrow.header.project')`);
+  await shot('6c-projects');
+  await js(`B.sidebar.organizer.set('grouping','groups'); return true`);
+  await until('grouping restored', `return !document.querySelector('.lrow.header.project')`);
 
   // 11. Folds and options persist: fold E2E Beta and Pinned, sort by title (checked after the restart).
   await click(headerEl('group', 'E2E Beta'));

@@ -4,6 +4,8 @@
 
 import type { CSSProperties } from 'preact';
 import { tr } from '../../shared/i18n.ts';
+import type { MenuItemSpec } from '../../shared/menu.ts';
+import { FILTERS, SORTS, type SessionFilter, type SessionSort } from '../state/sidebar-organizer.ts';
 import { list, listVersion, organizer, servers } from '../state/servers.ts';
 import { ACTIVITIES, QUICK_ACTIVITIES, providerName, type Activity } from '../state/session-list.ts';
 import { AgentIcon, Icon, cx, showMenu } from '../ui/kit.ts';
@@ -11,6 +13,8 @@ import { activityFilter, agentFilter } from './controller.ts';
 import { ACTIVITY_SYMBOL, activityLabel } from './row-text.ts';
 
 const AGENTS = ['claude', 'codex', 'agy'] as const;
+const filterLabel = (f: SessionFilter) => (f === 'recent' ? tr('Recent') : f === 'followUp' ? tr('Follow-up') : f === 'all' ? tr('All') : tr('Archived'));
+const sortLabel = (s: SessionSort) => (s === 'updated' ? tr('Recent Activity') : s === 'created' ? tr('Created') : s === 'title' ? tr('Title') : tr('Project Folder'));
 
 function toggle(a: Activity): void {
   const next = new Set(activityFilter.peek());
@@ -32,21 +36,33 @@ export function FilterBar() {
   const on = organizer.activityView;
   const others = ACTIVITIES.filter((a) => activity.has(a) && !QUICK_ACTIVITIES.includes(a));
   const multi = ss.some((s) => s.info?.agents);
-  const active = !!agent || others.length > 0;
+  const active = !!agent || activity.size > 0 || organizer.filter !== 'recent' || organizer.sort !== 'updated';
+  const label = on ? tr('Activity View') : filterLabel(organizer.filter);
   const openMenu = async (el: HTMLElement) => {
     const total = [...counts.values()].reduce((a, b) => a + b, 0);
-    const items = [];
+    const items: MenuItemSpec[] = [{ type: 'header', label: tr('Show') }];
+    for (const f of FILTERS) items.push({ id: 'filter:' + f, label: filterLabel(f), checked: !on && organizer.filter === f });
+    items.push({ type: 'separator' });
     if (multi || agent) {
-      items.push({ type: 'header' as const, label: tr('Agent') });
-      items.push({ id: 'agent:', label: `${tr('All')}  ${total}`, checked: !agent });
-      for (const k of AGENTS) items.push({ id: 'agent:' + k, label: `${providerName(k)}  ${counts.get(k) ?? 0}`, checked: agent === k });
+      items.push({ type: 'submenu', label: tr('Agent'), items: [
+        { id: 'agent:', label: `${tr('All')}  ${total}`, checked: !agent },
+        ...AGENTS.map(k => ({ id: 'agent:' + k, label: `${providerName(k)}  ${counts.get(k) ?? 0}`, checked: agent === k })),
+      ] });
     }
-    items.push({ type: 'header' as const, label: tr('Filter by status') });
-    items.push({ id: 'all', label: tr('All statuses'), enabled: activity.size > 0 });
-    for (const a of ACTIVITIES) items.push({ id: 'st:' + a, label: `${activityLabel(a)}  ${states.get(a) ?? 0}`, checked: activity.has(a) });
+    items.push({ type: 'submenu', label: tr('Filter by status'), items: [
+      { id: 'all', label: tr('All statuses'), enabled: activity.size > 0 },
+      ...ACTIVITIES.map(a => ({ id: 'st:' + a, label: `${activityLabel(a)}  ${states.get(a) ?? 0}`, checked: activity.has(a) })),
+    ] });
+    items.push({ type: 'submenu', label: tr('Sort'), items: SORTS.map(s => ({ id: 'sort:' + s, label: sortLabel(s), checked: organizer.sort === s })) });
     const id = await showMenu(items, el);
     if (!id) return;
-    if (id.startsWith('agent:')) agentFilter.value = id.slice(6) || null;
+    if (id.startsWith('filter:')) {
+      organizer.set('activityView', false);
+      organizer.set('filter', id.slice(7) as SessionFilter);
+    } else if (id.startsWith('sort:')) {
+      organizer.set('activityView', false);
+      organizer.set('sort', id.slice(5) as SessionSort);
+    } else if (id.startsWith('agent:')) agentFilter.value = id.slice(6) || null;
     else if (id === 'all') activityFilter.value = new Set();
     else if (id.startsWith('st:')) toggle(id.slice(3) as Activity);
   };
@@ -70,9 +86,11 @@ export function FilterBar() {
           );
         })}
         <span class="fill" />
-        <button class={cx('fb-btn fb-menu', active && 'on')} title={tr('Filter by agent or status')} aria-label={tr('Filter by agent or status')} aria-haspopup="menu"
+        <button class={cx('fb-btn fb-menu', active && 'on')} title={tr('Filter and Sort')} aria-label={tr('Filter and Sort')} aria-haspopup="menu"
           onClick={(e) => void openMenu(e.currentTarget as HTMLElement)}>
-          {agent ? <AgentIcon kind={agent} size={15} /> : <Icon name="line.3.horizontal.decrease" size={13} />}
+          {agent && <AgentIcon kind={agent} size={14} />}
+          <span class="fb-view">{label}</span>
+          <Icon name="line.3.horizontal.decrease" size={13} />
         </button>
       </div>
       {others.length > 0 && (

@@ -31,7 +31,7 @@ export interface ImportCandidate {
 
 export type ImportPreview = { ok: true; file: string; servers: ImportCandidate[] } | { ok: false; error: string };
 
-export type SettingsTab = 'appearance' | 'servers' | 'agents' | 'shortcuts';
+export type SettingsTab = 'appearance' | 'sidebar' | 'servers' | 'agents' | 'shortcuts';
 
 export interface Bridge {
   platform: string;

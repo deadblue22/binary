@@ -19,6 +19,20 @@ export type SessionGrouping = 'groups' | 'project';
 export const SORTS: SessionSort[] = ['updated', 'created', 'title', 'project'];
 export const FILTERS: SessionFilter[] = ['recent', 'followUp', 'all', 'archived'];
 
+/** Keys edited in Settings. Never reload layouts or folds on a preference change. */
+export function sidebarPreferences(file: unknown) {
+  const s = (file ?? {}) as Record<string, unknown>;
+  return {
+    grouping: (s.grouping === 'project' ? 'project' : 'groups') as SessionGrouping,
+    showMirrors: s.showMirrors === true,
+    hideExternalHistory: s.hideExternalHistory === true,
+    showStatusTags: s.showStatusTags !== false,
+    showAgentIcons: s.showAgentIcons !== false,
+    keepUnseenInFollowUp: s.keepUnseenInFollowUp === true,
+  };
+}
+export type SidebarPreferences = ReturnType<typeof sidebarPreferences>;
+
 export interface ServerLayout {
   pinned: Set<string>;
   archived: Set<string>;
@@ -86,7 +100,6 @@ export class Organizer {
   hideExternalHistory = false;
   showStatusTags = true;
   showAgentIcons = true;
-  statusOnAgentIcon = false;
   keepUnseenInFollowUp = false;
   groupOrder: string[] = [];
   groupOrderAt = 0;
@@ -142,13 +155,7 @@ export class Organizer {
       this.sort = pick(s.sort, SORTS, 'updated');
       this.filter = pick(s.filter, FILTERS, 'recent');
       this.activityView = bool(s.activityView, false);
-      this.grouping = pick(s.grouping, ['groups', 'project'] as const, 'groups');
-      this.showMirrors = bool(s.showMirrors, false);
-      this.hideExternalHistory = bool(s.hideExternalHistory, false);
-      this.showStatusTags = bool(s.showStatusTags, true);
-      this.showAgentIcons = bool(s.showAgentIcons, true);
-      this.statusOnAgentIcon = bool(s.statusOnAgentIcon, false);
-      this.keepUnseenInFollowUp = bool(s.keepUnseenInFollowUp, false);
+      Object.assign(this, sidebarPreferences(s));
       this.collapsedProjects = new Set(strings(s.collapsedProjects));
       this.openOtherProjects = new Set(strings(s.openOtherProjects));
       this.pinnedCollapsed = bool(s.pinnedCollapsed, false);
@@ -201,7 +208,7 @@ export class Organizer {
       filter: this.filter, groupOrder: this.groupOrder, groupOrderAt: this.groupOrderAt, grouping: this.grouping,
       hideExternalHistory: this.hideExternalHistory, keepUnseenInFollowUp: this.keepUnseenInFollowUp, openOtherProjects: [...this.openOtherProjects],
       pinnedCollapsed: this.pinnedCollapsed, servers, showAgentIcons: this.showAgentIcons, showMirrors: this.showMirrors,
-      showStatusTags: this.showStatusTags, sort: this.sort, statusOnAgentIcon: this.statusOnAgentIcon,
+      showStatusTags: this.showStatusTags, sort: this.sort,
     };
   }
 
@@ -211,17 +218,21 @@ export class Organizer {
 
   // ---- options -----------------------------------------------------------------------
 
-  /** Sets an option; Show, Sort and grouping turn Activity View off (as the Show menu does). */
-  set<K extends 'sort' | 'filter' | 'activityView' | 'grouping' | 'showMirrors' | 'hideExternalHistory' | 'showStatusTags' | 'showAgentIcons' | 'statusOnAgentIcon' | 'keepUnseenInFollowUp'>(key: K, value: this[K]): void {
+  /** Settings already saved these fields. Leave unrelated in-memory layout changes intact. */
+  applyPreferences(prefs: SidebarPreferences): void {
+    const config = this.grouping !== prefs.grouping || this.showMirrors !== prefs.showMirrors ||
+      this.hideExternalHistory !== prefs.hideExternalHistory || this.keepUnseenInFollowUp !== prefs.keepUnseenInFollowUp;
+    if (!config && this.showAgentIcons === prefs.showAgentIcons && this.showStatusTags === prefs.showStatusTags) return;
+    Object.assign(this, prefs);
+    if (config) this.emit({ t: 'config' });
+    else this.emit({ t: 'display' });
+  }
+
+  set<K extends 'sort' | 'filter' | 'activityView' | keyof SidebarPreferences>(key: K, value: this[K]): void {
     if (this[key] === value) return;
     (this as Record<string, unknown>)[key] = value;
     this.save();
-    this.emit(key === 'showStatusTags' || key === 'showAgentIcons' || key === 'statusOnAgentIcon' ? { t: 'display' } : { t: 'config' });
-  }
-
-  /** The Show menu's icon is filled when this is false. */
-  get plain(): boolean {
-    return this.filter === 'recent' && this.sort === 'updated' && this.grouping === 'groups' && !this.hideExternalHistory;
+    this.emit(key === 'showStatusTags' || key === 'showAgentIcons' ? { t: 'display' } : { t: 'config' });
   }
 
   // ---- per server ----------------------------------------------------------------------

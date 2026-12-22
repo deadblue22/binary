@@ -91,8 +91,6 @@ final class SessionOrganizer {
     var showStatusTags = true { didSet { save() } }
     /// Show each session row's agent icon; off leaves the width to the title.
     var showAgentIcons = true { didSet { save() } }
-    /// Color the agent icon by the session's state instead of a dot after the title.
-    var statusOnAgentIcon = false { didSet { save() } }
     /// Follow-up keeps done sessions changed since the user last looked, and
     /// rows mark them with a dot. Off: done sessions leave Follow-up at once.
     var keepUnseenInFollowUp = false { didSet { save() } }
@@ -165,7 +163,6 @@ final class SessionOrganizer {
         var hideExternalHistory: Bool?
         var showStatusTags: Bool?
         var showAgentIcons: Bool?
-        var statusOnAgentIcon: Bool?
         var keepUnseenInFollowUp: Bool?
         var hiddenServers: [UUID]?
         var groupOrder: [String]?
@@ -192,7 +189,6 @@ final class SessionOrganizer {
         hideExternalHistory = s.hideExternalHistory ?? false
         showStatusTags = s.showStatusTags ?? true
         showAgentIcons = s.showAgentIcons ?? true
-        statusOnAgentIcon = s.statusOnAgentIcon ?? false
         keepUnseenInFollowUp = s.keepUnseenInFollowUp ?? false
         hiddenServers = Set(s.hiddenServers ?? [])
         for (k, v) in s.servers ?? [:] {
@@ -475,7 +471,7 @@ final class SessionOrganizer {
 
     private func save() {
         guard !loading else { return }
-        let stored = Stored(sort: sort, filter: filter, activityView: activityView, grouping: grouping, showMirrors: showMirrors, hideExternalHistory: hideExternalHistory, showStatusTags: showStatusTags, showAgentIcons: showAgentIcons, statusOnAgentIcon: statusOnAgentIcon,
+        let stored = Stored(sort: sort, filter: filter, activityView: activityView, grouping: grouping, showMirrors: showMirrors, hideExternalHistory: hideExternalHistory, showStatusTags: showStatusTags, showAgentIcons: showAgentIcons,
                             keepUnseenInFollowUp: keepUnseenInFollowUp, hiddenServers: hiddenServers.isEmpty ? nil : hiddenServers.sorted { $0.uuidString < $1.uuidString },
                             groupOrder: groupOrder, groupOrderAt: groupOrderAt, collapsedGroups: collapsedGroups, pinnedCollapsed: pinnedCollapsed,
                             collapsedProjects: collapsedProjects, openOtherProjects: openOtherProjects,

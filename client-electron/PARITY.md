@@ -165,7 +165,7 @@ Conventions:
   - `done` An ellipsis menu shown on hover.
   - `done` Tooltip: URL, `hostname · os/arch · claude ver · binaryd ver`.
   - `done` ⌥-click folds every other server.
-- `done` Project sections and an "Other Projects" fold (closed by default).
+- `done` Project sections are indented below their server. With starred folders, the remaining projects appear in a collapsed "Other Projects" section.
 - `done` Ungrouped rows.
 - `done` `OlderSessionsLine` ("N older hidden · Show more"), per server, not saved.
 - `done` `HiddenMirrorsLine`.
@@ -175,13 +175,13 @@ Conventions:
 - `done` Contents, left to right:
   - `done` indent;
   - `done` disclosure chevron;
-  - `diff` `AgentIcon` (18 pt), tinted by state when `statusOnAgentIcon` is on;
-    - *Port:* Glyph drawn at 16px in an 18px box (Swift AgentIcon default 17 in an 18 frame); state tint when statusOnAgentIcon matches
+  - `diff` `AgentIcon` (18 pt), tinted by session state;
+    - *Port:* Glyph drawn at 16px in an 18px box (Swift AgentIcon default 17 in an 18 frame).
   - `done` `StatusChip` for a `[status]` / `【status】` title prefix (TitleStatus, 1–80 chars, cut to 17 + "…" when longer than 18);
   - `done` the title subject;
   - `done` pin, archive and view-only (`network` / `eye`) icons;
   - `done` server tag;
-  - `done` status slot, first match: pending `CountBadge` (with children's pending added when collapsed); unseen-done dot; handoff icon (`pause.circle` or `clock.arrow.circlepath`); `StatusDot`;
+  - `done` status slot, first match: pending `CountBadge` (with children's pending added when collapsed); unseen-done dot; handoff icon (`pause.circle` or `clock.arrow.circlepath`); `StatusDot` when there is no agent icon;
   - `done` `Format.relative(short:)` in monospaced digits.
 - `done` Weights: semibold when unseen and done; medium when selected.
 - `done` Heights: minimum 30 (nested 26).
@@ -201,31 +201,20 @@ Conventions:
 - `done` Local match: substring on title, cwd, provider, preview and group; prefix on id or nativeID.
 - `done` Content search (`Stores/ContentSearch.swift`):
   - `done` Needs at least 2 characters, or any one non-ASCII character.
-  - `done` 250 ms debounce, then `GET /search?q=&limit=200` to every online server in parallel. A 404 or any error gives `[]`.
+  - `done` 250 ms debounce, then `GET /search?q=&limit=200` to the selected server or all online servers in parallel. A 404 or any error gives `[]`.
   - `done` Stale results are dropped.
   - `done` Effectively Claude only.
 
-**Show menu** (`SidebarView.swift:190-228`)
-- `done` Show: Recent / Follow-up / All / Archived.
-- `done` Show Copies from Other Servers.
-- `done` Servers in Sidebar: one toggle per server; the last visible server can't be hidden.
-- `done` Hide External History.
-- `done` Show Status Tags.
-- `done` Show Agent Icons.
-- `done` Show Status on Agent Icons.
-- `done` Keep Unseen Done Sessions in Follow-up.
-- `done` Ungrouped Sessions by Project.
-- `done` Sort: Recent Activity / Created / Title / Project Folder.
-- `done` New Group….
-- `diff` Agent settings….
-  - *Port:* Opens the Settings window on the Agents tab instead of a sheet
-- `done` The icon fills when the filter, sort, grouping or hide-external setting is not the default.
-- `done` Choosing Show, Sort or grouping turns Activity View off.
+**Server switcher and sidebar settings**
+- `done` Choose All servers or one server. The selection scopes the list, search, counts and new sessions. Existing connections and the open conversation stay intact.
+- `done` Sidebar toolbar actions open New Group and Settings → Sidebar.
+- `done` Settings → Sidebar controls project grouping, external history, mirrored copies, status tags, agent icons and unseen sessions in Follow-up.
+- `done` Settings → Servers controls persistent server visibility. At least one server stays visible.
 
 **Filter bar** (`Agents.swift:70-200`)
 - `done` Activity View toggle.
 - `done` Quick status chips: running, liveIdle, background, waiting. They toggle independently.
-- `diff` Menu: an Agent picker with counts, and "Filter by status" toggles for 9 states.
+- `diff` The Filter and Sort menu combines Recent / Follow-up / All / Archived, agent, status and sort. Choosing a list or sort exits Activity View.
   - *Port:* Agent picker with counts and 9 status toggles with counts; menu items carry no status symbols (Swift Label systemImage)
 - `done` A summary row for non-quick statuses.
 - `done` The agent and status filters are not persisted. Changing either clears the batch.
@@ -295,7 +284,7 @@ Conventions:
 - `done` Hover feedback: every row in the target zone tints `selection` at 0.45; the header shows a fill and a 1.5 pt focus border; a group reorder shows a 2.5 pt insertion line.
 
 **Persistence**
-- `done` `sidebar.json` keys: `sort`, `filter`, `activityView`, `grouping`, `showMirrors`, `hideExternalHistory`, `showStatusTags`, `showAgentIcons`, `statusOnAgentIcon`, `keepUnseenInFollowUp`, `hiddenServers`, `groupOrder`, `groupOrderAt`, `collapsedGroups`, `pinnedCollapsed`, `collapsedProjects` (`"<uuid>|<folder>"`), `openOtherProjects`, and `servers{uuid:{pinned, archived, pinnedAt, archivedAt, groups, collapsed, expanded, sectionCollapsed}}`. Legacy migration: when `groupOrder` is missing, the per-server lists are unioned.
+- `done` `sidebar.json` keys: `sort`, `filter`, `activityView`, `grouping`, `showMirrors`, `hideExternalHistory`, `showStatusTags`, `showAgentIcons`, `keepUnseenInFollowUp`, `hiddenServers`, `groupOrder`, `groupOrderAt`, `collapsedGroups`, `pinnedCollapsed`, `collapsedProjects` (`"<uuid>|<folder>"`), `openOtherProjects`, and `servers{uuid:{pinned, archived, pinnedAt, archivedAt, groups, collapsed, expanded, sectionCollapsed}}`. Legacy migration: when `groupOrder` is missing, the per-server lists are unioned.
 - `done` Layout sync (`SessionOrganizer.swift:217-238, 391-472`):
   - `done` `pinned`, `archived` and `groupOrder` sync through `PUT /layout {field…, at:{field: ms}}` and the `layout` event.
   - `done` A local stamp is `max(now, known + 1)`. A newer value wins. The first sync unions local and remote. `groupOrder` is pushed to every server that holds an older copy.

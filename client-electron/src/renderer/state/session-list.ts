@@ -289,7 +289,7 @@ export interface TreePos {
   continues: boolean[];
 }
 
-export type HeaderKind = 'pinned' | 'group' | 'server' | 'project' | 'other' | 'period';
+export type HeaderKind = 'pinned' | 'group' | 'server' | 'project' | 'other' | 'period' | 'section';
 export type Period = 'today' | 'yesterday' | 'week' | 'month' | 'older';
 
 export type ListRow =
@@ -474,6 +474,8 @@ export class SessionListModel {
   private q = '';
   private hits: Map<string, Map<string, ContentHit>> | null = null;
   agent: string | null = null;
+  /** A temporary view restriction. Every server stays connected and indexed. */
+  serverScope: string | null = null;
   activity = new Set<Activity>();
   /** Sessions whose whole subagent list is open (node keys). */
   showAllAgents = new Set<string>();
@@ -496,7 +498,7 @@ export class SessionListModel {
   /** Folders that two project sections would both be called by (recomputed with the order). */
   private names = new Map<string, string>();
   /** Labels (translated by the view). */
-  labels = { pinned: 'Pinned', other: 'Other Projects', noFolder: 'No Folder', scratch: 'Scratch' };
+  labels = { pinned: 'Pinned', other: 'Other Projects', noFolder: 'No Folder', scratch: 'Scratch', ungrouped: 'Ungrouped', projects: 'Projects' };
   /** For Activity View: when the day ranges were last computed. */
   day = 0;
 
@@ -543,6 +545,7 @@ export class SessionListModel {
       return;
     }
     this.servers = next;
+    if (this.serverScope && !this.byId.has(this.serverScope)) this.serverScope = null;
     if (removed) this.rebuild();
     else {
       this.orderDirty = true;
@@ -729,6 +732,12 @@ export class SessionListModel {
     if (hits === this.hits) return;
     this.hits = hits;
     if (this.q) this.rebuild();
+  }
+
+  setServerScope(server: string | null): void {
+    if (server === this.serverScope || (server && !this.byId.has(server))) return;
+    this.serverScope = server;
+    this.rebuild();
   }
 
   setAgent(agent: string | null): void {
@@ -939,7 +948,7 @@ export class SessionListModel {
     n.hit = hit;
     const act = sessionActivity(s);
     const agent = providerOf(s);
-    const base = !n.hidden && (!this.q || !!hit || matchesQuery(s, this.q)) && !(org.hideExternalHistory && isExternalHistory(s)) &&
+    const base = (!this.serverScope || e.id === this.serverScope) && !n.hidden && (!this.q || !!hit || matchesQuery(s, this.q)) && !(org.hideExternalHistory && isExternalHistory(s)) &&
       !(org.activityView && !this.q && !this.activity.size && n.archived);
     const agentOk = !this.agent || agent === this.agent;
     const stateOk = !this.activity.size || this.activity.has(act);
@@ -1296,7 +1305,7 @@ export class SessionListModel {
       head: null, list: null, from: 0, to: -1, foot: () => [], indent: 0, tag: false, pin: true,
       footRows: [], segs: [], body: 0, bodyH: 0, n: 0, h: 0, i: 0, y: 0, ...b,
     });
-    const multi = this.servers.length > 1;
+    const multi = !this.serverScope && this.servers.length > 1;
     if (this.mode === 'timeline') {
       this.blocks = out;
       this.orderDirty = false;
@@ -1326,7 +1335,8 @@ export class SessionListModel {
     this.names.clear();
     for (const e of this.servers) {
       const id = e.id;
-      out.push(blank({ key: 's:' + id, head: { t: 'header', h: 'server', key: 's:' + id, title: e.name, collapsed: org.isServerCollapsed(id), server: id, indent: 0, count: 0 } }));
+      if (this.serverScope && this.serverScope !== id) continue;
+      if (!this.serverScope) out.push(blank({ key: 's:' + id, head: { t: 'header', h: 'server', key: 's:' + id, title: e.name, collapsed: org.isServerCollapsed(id), server: id, indent: 0, count: 0 } }));
       const mirrorsLine = (): ListRow[] => {
         const hidden = this.hiddenMirrors(id);
         if (!hidden.length) return [];
@@ -1341,7 +1351,11 @@ export class SessionListModel {
         }));
         continue;
       }
-      if (org.isServerCollapsed(id)) continue;
+      if (!this.serverScope && org.isServerCollapsed(id)) continue;
+      if (this.serverScope && out.length) {
+        const title = org.grouping === 'project' ? this.labels.projects : this.labels.ungrouped;
+        out.push(blank({ key: 'section', head: { t: 'header', h: 'section', key: 'section', title, collapsed: false, indent: 0, count: 0 } }));
+      }
       let projectsShown = 0;
       let othersShown = 0;
       if (org.grouping === 'project') {
@@ -1366,13 +1380,16 @@ export class SessionListModel {
             foot: () => (!collapsed && !L.roots.length ? [{ t: 'empty', text: 'project', indent, server: id }] : []),
           }));
         };
-        for (const f of starredFolders) project(f, names1.get(f)!, 0);
+        const level = this.serverScope ? 0 : 1;
+        for (const f of starredFolders) project(f, names1.get(f)!, level);
         projectsShown = starredFolders.length;
         othersShown = others.length;
-        if (others.length) {
+        if (!starredFolders.length) {
+          for (const L of others) project(L.folder!, names2.get(L.folder!)!, level);
+        } else if (others.length) {
           const collapsed = org.isOtherProjectsCollapsed(id);
-          out.push(blank({ key: 'o:' + id, head: { t: 'header', h: 'other', key: 'o:' + id, title: this.labels.other, collapsed, server: id, others, indent: 0, count: 0 } }));
-          if (!collapsed) for (const L of others) project(L.folder!, names2.get(L.folder!)!, 1);
+          out.push(blank({ key: 'o:' + id, head: { t: 'header', h: 'other', key: 'o:' + id, title: this.labels.other, collapsed, server: id, others, indent: level, count: 0 } }));
+          if (!collapsed) for (const L of others) project(L.folder!, names2.get(L.folder!)!, level + 1);
         }
       }
       const U = this.list('u:' + id, 'ungrouped', { server: id });
@@ -1400,7 +1417,7 @@ export class SessionListModel {
     const bounds: [Period, number][] = [['today', dayStart(now, 0)], ['yesterday', dayStart(now, -1)], ['week', dayStart(now, -6)], ['month', dayStart(now, -29)], ['older', -Infinity]];
     const roots = L.roots;
     const upd = (n: Node) => Date.parse(n.s.updatedAt) || 0;
-    const multi = this.servers.length > 1;
+    const multi = !this.serverScope && this.servers.length > 1;
     const out: Block[] = [];
     if (!roots.length) {
       out.push({ key: 'empty', head: null, list: null, from: 0, to: 0, foot: () => [{ t: 'empty', text: 'matches', indent: 0 }], indent: 0, tag: false, pin: true, footRows: [], segs: [], body: 0, bodyH: 0, n: 0, h: 0, i: 0, y: 0 });
@@ -1428,7 +1445,7 @@ export class SessionListModel {
     const m = this.metrics;
     switch (r.t) {
       case 'header':
-        return r.h === 'server' ? m.server : r.h === 'period' ? m.period : m.group;
+        return r.h === 'server' ? m.server : r.h === 'period' || r.h === 'section' ? m.period : m.group;
       case 'session':
         return r.depth ? m.nested : m.root;
       case 'subagent':
@@ -1739,7 +1756,7 @@ export class SessionListModel {
     const area: RowPlace['area'] =
       L.kind === 'pinned' ? { t: 'pinned' } :
       L.kind === 'group' ? { t: 'group', name: L.name! } :
-      L.kind === 'project' ? { t: 'project', id: `${L.server}|${L.folder}`, other: !h.root.e.projects.starred.includes(L.folder!) } :
+      L.kind === 'project' ? { t: 'project', id: `${L.server}|${L.folder}`, other: !!h.root.e.projects.starred.length && !h.root.e.projects.starred.includes(L.folder!) } :
       L.kind === 'timeline' ? { t: 'timeline' } :
       { t: 'server', foldable: L.kind === 'ungrouped' };
     return { area, ancestors: h.path };
