@@ -1,6 +1,10 @@
 // CLI upgrade management for Claude Code, Codex, and Antigravity CLI.
 
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { accessSync, constants, realpathSync } from 'node:fs';
+import { mkdtemp, rename, rm } from 'node:fs/promises';
+import { delimiter, join } from 'node:path';
+import { promisify } from 'node:util';
 import type { Agent, AgentInfo } from './agents.js';
 import { bundledClaude, cleanEnv } from './claude.js';
 import type { Config } from './config.js';
@@ -74,6 +78,44 @@ const CHECK_TTL_MS = 60 * 60_000;
 const DEFAULT_TIMEOUT_MS = 5 * 60_000;
 const KILL_GRACE_MS = 3_000;
 
+// `codex update` also installs/restarts a managed background server. Binary
+// launches the CLI over stdio. Only target npm when we can pin its exact prefix.
+function codexNpm(bin: string, path: string) {
+  const suffix = '/lib/node_modules/@openai/codex/bin/codex.js';
+  const paths = bin.includes('/') ? [bin] : path.split(delimiter).filter(Boolean).map(dir => join(dir, bin));
+  for (const file of paths) {
+    try { accessSync(file, constants.X_OK); } catch { continue; }
+    try {
+      const target = realpathSync(file);
+      if (!target.endsWith(suffix)) return;
+      const prefix = target.slice(0, -suffix.length);
+      const npm = join(prefix, 'bin/npm');
+      if (!prefix || realpathSync(npm) !== join(prefix, 'lib/node_modules/npm/bin/npm-cli.js')) return;
+      accessSync(npm, constants.X_OK);
+      if (realpathSync(join(prefix, 'bin/codex')) !== target) return;
+      return { bin: npm, prefix };
+    } catch {
+      return; // Never update a different installation further down PATH.
+    }
+  }
+}
+
+// npm retires the current executable before downloading its replacement.
+// Install alongside it so a timeout or cancellation leaves the CLI usable.
+const CODEX_PACKAGE = 'lib/node_modules/@openai/codex';
+async function replaceCodex(prefix: string, stage: string, log: (msg: string) => void) {
+  const current = join(prefix, CODEX_PACKAGE);
+  const previous = stage + '-previous';
+  await rename(current, previous);
+  try {
+    await rename(join(stage, CODEX_PACKAGE), current);
+  } catch (err) {
+    await rename(previous, current);
+    throw err;
+  }
+  await rm(previous, { recursive: true, force: true }).catch(err => log(String(err)));
+}
+
 /** Strips ANSI escape codes and normalizes carriage returns for readable log tails. */
 export function stripAnsi(text: string): string {
   return text
@@ -133,7 +175,7 @@ interface RuntimeState {
 }
 
 interface ActiveUpgrade {
-  child: ChildProcess;
+  child?: ChildProcess;
   cancelled: boolean;
   timedOut: boolean;
   timeout: NodeJS.Timeout;
@@ -246,7 +288,7 @@ export class AgentUpgrader {
     }
   }
 
-  startUpgrade(a: Agent): void {
+  async startUpgrade(a: Agent): Promise<void> {
     const resolved = this.resolve(a);
     const spec = UPGRADE_SPECS[a];
     const s = this.runtime(a);
@@ -265,16 +307,8 @@ export class AgentUpgrader {
     delete env.CODEX_THREAD_ID;
     delete env.CLAUDE_AGENT_SDK_CLIENT_APP;
 
-    this.hooks.log(`upgrading ${a} (${resolved.bin} ${spec.upgradeArgs.join(' ')})`);
-    const child = spawn(resolved.bin, spec.upgradeArgs, {
-      shell: false,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env,
-    });
-
     const timeoutMs = this.hooks.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const entry: ActiveUpgrade = {
-      child,
       cancelled: false,
       timedOut: false,
       timeout: setTimeout(() => {
@@ -284,7 +318,11 @@ export class AgentUpgrader {
     };
     this.active.set(a, entry);
 
+    const npm = a === 'codex' ? codexNpm(resolved.bin, env.PATH ?? '') : undefined;
+    let stage: string | undefined;
+    let settled = false;
     const onData = (chunk: Buffer) => {
+      if (settled) return;
       s.output = appendTail(s.output ?? '', chunk.toString('utf8'));
       if (!entry.throttleTimer) {
         entry.throttleTimer = setTimeout(() => {
@@ -293,16 +331,29 @@ export class AgentUpgrader {
         }, BROADCAST_THROTTLE_MS).unref();
       }
     };
-    child.stdout?.on('data', onData);
-    child.stderr?.on('data', onData);
-
-    let settled = false;
     const finish = async (code: number | null, signal: NodeJS.Signals | null, spawnErr?: Error) => {
       if (settled) return;
       settled = true;
+      entry.child = undefined;
       clearTimeout(entry.timeout);
       if (entry.killTimer) clearTimeout(entry.killTimer);
       if (entry.throttleTimer) clearTimeout(entry.throttleTimer);
+      if (stage && npm) {
+        try {
+          if (!entry.cancelled && !entry.timedOut && code === 0) {
+            const { stdout } = await promisify(execFile)(join(stage, 'bin/codex'), ['--version'], { env, timeout: 8000 });
+            const version = stdout.match(/\b\d+\.\d+\.\d+\b/)?.[0];
+            if (!version || (fromVersion && compareSemver(version, fromVersion) < 0)) {
+              throw new Error('Unexpected Codex version: ' + stdout.trim());
+            }
+            if (!entry.cancelled && !this.closed) await replaceCodex(npm.prefix, stage, this.hooks.log);
+          }
+        } catch (err) {
+          spawnErr = err as Error;
+        } finally {
+          await rm(stage, { recursive: true, force: true }).catch(err => this.hooks.log(String(err)));
+        }
+      }
       this.active.delete(a);
 
       if (this.closed) {
@@ -343,8 +394,43 @@ export class AgentUpgrader {
       if (!this.closed) this.hooks.onChange();
     };
 
-    child.once('error', err => void finish(null, null, err));
-    child.once('close', (code, signal) => void finish(code, signal));
+    if (npm && fromVersion) {
+      const latest = this.env.BINARY_FAKE_LATEST_VERSION ||
+        (this.env.BINARY_DISABLE_REGISTRY_CHECK !== '1' && await fetchNpmLatest('@openai/codex'));
+      if (entry.cancelled || entry.timedOut) return finish(null, null);
+      if (latest) {
+        s.latestVersion = latest;
+        s.checkedAtMs = Date.now();
+        s.checkedAt = new Date(s.checkedAtMs).toISOString();
+        if (compareSemver(fromVersion, latest) >= 0) return finish(0, null);
+      }
+    }
+    try {
+      if (npm) stage = await mkdtemp(join(npm.prefix, 'lib/node_modules/@openai/.binary-codex-'));
+      if (entry.cancelled || entry.timedOut) return finish(null, null);
+      const bin = npm?.bin ?? resolved.bin;
+      const args = stage ? ['install', '--global', '--prefix', stage, '--no-audit', '--no-fund', '@openai/codex@latest'] : spec.upgradeArgs;
+      this.hooks.log(`upgrading ${a} (${bin} ${args.join(' ')})`);
+      const child = spawn(bin, args, {
+        shell: false, detached: process.platform !== 'win32',
+        stdio: ['ignore', 'pipe', 'pipe'], env,
+      });
+      entry.child = child;
+      child.stdout.on('data', onData);
+      child.stderr.on('data', onData);
+      child.once('error', err => void finish(null, null, err));
+      child.once('close', (code, signal) => void finish(code, signal));
+      // A helper can inherit the pipes and keep "close" pending after the updater exits.
+      child.once('exit', () => {
+        const drain = setTimeout(() => {
+          child.stdout.destroy();
+          child.stderr.destroy();
+        }, 500).unref();
+        child.once('close', () => clearTimeout(drain));
+      });
+    } catch (err) {
+      await finish(null, null, err as Error);
+    }
   }
 
   cancel(a: Agent): void {
@@ -366,19 +452,17 @@ export class AgentUpgrader {
   }
 
   private terminate(entry: ActiveUpgrade, graceMs = KILL_GRACE_MS): void {
-    try {
-      entry.child.kill('SIGTERM');
-    } catch {
-      return;
-    }
+    const child = entry.child;
+    if (!child?.pid) return;
+    const signal = (name: NodeJS.Signals) => {
+      try {
+        if (process.platform === 'win32') child.kill(name);
+        else process.kill(-child.pid!, name);
+      } catch { /* already exited */ }
+    };
+    signal('SIGTERM');
     if (!entry.killTimer) {
-      entry.killTimer = setTimeout(() => {
-        try {
-          entry.child.kill('SIGKILL');
-        } catch {
-          // already exited
-        }
-      }, graceMs).unref();
+      entry.killTimer = setTimeout(() => signal('SIGKILL'), graceMs).unref();
     }
   }
 }

@@ -288,6 +288,22 @@ exports.run = async ({ win, openSettings }) => {
   await S(`document.querySelector('.as-log-btn').click(); return true`);
   const tail = await suntil('log', `return document.querySelector('.as-log-text')?.textContent`);
   if (tail !== 'l2\nl3\nl4\nl5\nl6') throw new Error('log tail ' + JSON.stringify(tail));
+  // A single JSON record from the Codex installer can be much wider than Settings.
+  await S(`const s = B.servers.value[0]; const agents = s.info.agents.map(a => a.id === 'codex' ?
+    { ...a, status: 'ready', version: '0.179.0', upgrade: { supported: true, status: 'upgrading',
+      startedAt: new Date(Date.now() - 65000).toISOString(), output: JSON.stringify({ stage: 'installer_fetch', details: 'x'.repeat(2000) }) } } : a);
+    B.servers.value = [{ ...s, info: { ...s.info, agents } }, ...B.servers.value.slice(1)]; return true`);
+  await suntil('Codex log button', `const row = document.querySelector('.as-row[data-agent="codex"]');
+    return row.querySelector('.as-updating button[aria-label="Cancel"]') && row.querySelector('.as-updating').textContent.includes('1m') && !!row.querySelector('.as-log-btn')`);
+  await S(`document.querySelector('.as-row[data-agent="codex"] .as-log-btn').click(); return true`);
+  await suntil('Codex log wraps, scrolls to the tail and stays inside the row', `
+    const el = document.querySelector('.as-row[data-agent="codex"] .as-log-text');
+    return el && el.scrollWidth <= el.clientWidth && el.scrollTop > 0 &&
+      el.scrollHeight - el.clientHeight - el.scrollTop <= 1 &&
+      el.getBoundingClientRect().right <= el.closest('.as-row').getBoundingClientRect().right;`);
+  if (process.env.E2E_SHOTS) fs.writeFileSync(path.join(process.env.E2E_SHOTS, 'codex-log.png'), (await sw.webContents.capturePage()).toPNG());
+  await S(`document.querySelector('.as-row[data-agent="codex"] .as-updating button').click(); return true`);
+  await suntil('cancel returned actual agent state', `return !document.querySelector('.as-row[data-agent="codex"] .as-updating')`);
   await S(`const s = B.servers.value[0]; const agents = s.info.agents.map((a) => a.id === 'claude' ? { ...a, upgrade: { supported: true, status: 'done', fromVersion: '1', toVersion: '2' } } : a);
     B.servers.value = [{ ...s, info: { ...s.info, agents } }, ...B.servers.value.slice(1)]; return true`);
   if (process.env.E2E_SHOTS) fs.writeFileSync(path.join(process.env.E2E_SHOTS, 'new-session-agents.png'), (await sw.webContents.capturePage()).toPNG());

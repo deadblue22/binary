@@ -182,6 +182,8 @@ export interface NetCalls {
   checkAgentUpdates(server: string): AgentInfo[];
   /** POST /agents/{a}/upgrade (202): installs the agent's update on the server; progress follows as `agents` events. */
   upgradeAgent(server: string, agent: AgentId): AgentInfo[];
+  /** POST /agents/{a}/upgrade/cancel. */
+  cancelAgentUpgrade(server: string, agent: AgentId): AgentInfo[];
 }
 
 export type NetMethod = keyof NetCalls;

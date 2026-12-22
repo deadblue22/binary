@@ -510,7 +510,7 @@ export class Manager implements SessionHost, SessionToolHost {
     const sessions = this.agentSessions(a);
     await Promise.all(sessions.filter(s => s.live || s instanceof AgentSession).map(s => s.stop()));
     if (a !== 'claude') this.registry.closeCatalog(a);
-    this.upgrader.startUpgrade(a);
+    void this.upgrader.startUpgrade(a);
     return this.agentInfo();
   }
 

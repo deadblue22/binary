@@ -477,6 +477,7 @@ export class NetCore {
       },
       checkAgentUpdates: async (server) => this.agentsChanged(server, (await this.api(server).post<{ agents: AgentInfo[] }>('/agents/check-updates')).agents),
       upgradeAgent: async (server, agent) => this.agentsChanged(server, (await this.api(server).post<{ agents: AgentInfo[] }>(`/agents/${sid(agent)}/upgrade`)).agents),
+      cancelAgentUpgrade: async (server, agent) => this.agentsChanged(server, (await this.api(server).post<{ agents: AgentInfo[] }>(`/agents/${sid(agent)}/upgrade/cancel`)).agents),
     };
   }
 

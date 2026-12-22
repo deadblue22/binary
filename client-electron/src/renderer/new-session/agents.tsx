@@ -5,7 +5,7 @@
 // and the per-project defaults (AgentDefaults), also used by the project
 // editor. Update progress arrives through the server's `agents` event.
 
-import { useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { tr } from '../../shared/i18n.ts';
 import type { AgentId, AgentInfo, ServerInfo } from '../../shared/wire.ts';
 import { net, servers, type ServerState } from '../state/servers.ts';
@@ -15,6 +15,7 @@ import { AGENTS, providerOf, selectAgent, startConfigOf, withStartConfig, type P
 import { agentHint, agentRow, anyChecking, logTail } from './agent-status.ts';
 import { projects } from './store.ts';
 import { displayName } from './names.ts';
+import { duration } from '../ui/format.ts';
 
 // ---- the cards ----------------------------------------------------------------------
 
@@ -152,6 +153,7 @@ export function AgentSettings({ initial }: { initial?: string }) {
           {AGENTS.map((kind) => {
             const a = agentOf(conn.info, kind);
             return a ? <AgentRowView key={kind} kind={kind} a={a} working={working} logOpen={logs.has(kind)} onToggleLog={() => toggleLog(kind)}
+              onCancel={() => void run(() => net.call.cancelAgentUpgrade(server, kind))}
               onUpdate={() => upgrade(kind)} onRefresh={() => configure(kind, null)} onEnable={(on) => configure(kind, on)} /> : null;
           })}
         </FormSection>
@@ -172,8 +174,32 @@ export function AgentSettings({ initial }: { initial?: string }) {
   );
 }
 
-function AgentRowView({ kind, a, working, logOpen, onToggleLog, onUpdate, onRefresh, onEnable }: {
-  kind: AgentId; a: AgentInfo; working: boolean; logOpen: boolean; onToggleLog: () => void; onUpdate: () => void; onRefresh: () => void; onEnable: (on: boolean) => void;
+function UpdateProgress({ startedAt, onCancel }: { startedAt?: string; onCancel: () => void }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <span class="as-updating">
+      <Spinner mini />{tr('Updating…')} {startedAt && duration(now - Date.parse(startedAt))}
+      <IconButton icon="stop.circle" help={tr('Cancel')} onClick={onCancel} />
+    </span>
+  );
+}
+
+function UpdateLog({ output }: { output?: string }) {
+  const ref = useRef<HTMLPreElement>(null);
+  const tail = logTail(output);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [tail]);
+  return <pre ref={ref} class="as-log-text">{tail}</pre>;
+}
+
+function AgentRowView({ kind, a, working, logOpen, onToggleLog, onUpdate, onCancel, onRefresh, onEnable }: {
+  kind: AgentId; a: AgentInfo; working: boolean; logOpen: boolean; onToggleLog: () => void; onUpdate: () => void; onCancel: () => void; onRefresh: () => void; onEnable: (on: boolean) => void;
 }) {
   const r = agentRow(kind, a);
   return (
@@ -188,7 +214,7 @@ function AgentRowView({ kind, a, working, logOpen, onToggleLog, onUpdate, onRefr
           </div>
         </div>
         <span class="as-gap" />
-        {r.upgrading && <span class="as-updating"><Spinner mini />{tr('Updating…')}</span>}
+        {r.upgrading && <UpdateProgress startedAt={a.upgrade?.startedAt} onCancel={onCancel} />}
         {r.update && <Button compact kind={r.update.prominent ? 'primary' : 'secondary'} disabled={working} onClick={onUpdate}>{tr('Update')}</Button>}
         {r.refresh && <IconButton icon="arrow.clockwise" help={tr('Refresh')} disabled={working} onClick={onRefresh} />}
         <Switch checked={r.enabled} help={agentName(kind)} disabled={working || r.toggleLocked} onChange={onEnable} />
@@ -200,7 +226,7 @@ function AgentRowView({ kind, a, working, logOpen, onToggleLog, onUpdate, onRefr
       {r.log && (
         <div class="as-log">
           <button type="button" class="as-log-btn" onClick={onToggleLog}>{logOpen ? tr('Hide log') : tr('Show log')}</button>
-          {logOpen && <pre class="as-log-text">{logTail(a.upgrade?.output)}</pre>}
+          {logOpen && <UpdateLog output={a.upgrade?.output} />}
         </div>
       )}
     </div>

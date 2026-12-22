@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { createServer } from 'node:http';
-import { chmodSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { appendTail, compareSemver, stripAnsi } from '../src/agent-upgrade.js';
+import { AgentUpgrader, appendTail, compareSemver, stripAnsi } from '../src/agent-upgrade.js';
 import type { AgentInfo } from '../src/agents.js';
 import { createHandler } from '../src/api.js';
 import { loadConfig } from '../src/config.js';
@@ -186,6 +186,82 @@ test('upgrade failure records error + output tail and agent recovers on refresh'
   const retry = await api('POST', 'agents/codex/upgrade');
   assert.equal(retry.status, 202);
   await waitFor('codex retry done', () => m.agentInfo().find(a => a.id === 'codex')?.upgrade?.status === 'done');
+});
+
+test('npm Codex skips a current CLI and updates only its own prefix without running the daemon installer', async t => {
+  const h = await harness();
+  t.after(() => h.close());
+  const prefix = join(realpathSync(h.root), 'node prefix');
+  const bin = join(prefix, 'bin');
+  mkdirSync(bin, { recursive: true });
+  for (const [name, file, body] of [
+    ['codex', '@openai/codex/bin/codex.js', 'echo unwanted-daemon; exit 1'],
+    ['npm', 'npm/bin/npm-cli.js', `set -e
+echo "$@"
+mkdir -p "$4/bin" "$4/lib/node_modules/@openai/codex/bin"
+cli="$4/lib/node_modules/@openai/codex/bin/codex.js"
+echo '#!/bin/sh' > "$cli"
+echo "echo $STAGED_VERSION" >> "$cli"
+chmod +x "$cli"
+ln -s "$cli" "$4/bin/codex"`],
+  ]) {
+    const target = join(prefix, 'lib/node_modules', file);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, '#!/bin/sh\n' + body + '\n', { mode: 0o755 });
+    symlinkSync(target, join(bin, name));
+  }
+  const env = { PATH: bin + ':/usr/bin:/bin', BINARY_FAKE_LATEST_VERSION: '0.179.0', STAGED_VERSION: 'invalid' };
+  const up = new AgentUpgrader(env, {
+    resolveContext: () => ({ cfg: h.manager.cfg, claudeBin: FAKE }),
+    currentVersion: () => '0.179.0', probeVersion: async () => env.BINARY_FAKE_LATEST_VERSION,
+    onChange() {}, log() {},
+  });
+  t.after(() => up.shutdown());
+  await up.startUpgrade('codex');
+  assert.equal(up.stateFor('codex').status, 'done');
+  assert.equal(up.stateFor('codex').output, undefined);
+  env.BINARY_FAKE_LATEST_VERSION = '0.180.0';
+  await up.startUpgrade('codex');
+  await waitFor('invalid update rejected', () => !up.isUpgrading('codex'));
+  assert.equal(up.stateFor('codex').status, 'error');
+  assert.match(readFileSync(join(bin, 'codex'), 'utf8'), /unwanted-daemon/);
+  env.STAGED_VERSION = '0.180.0';
+  await up.startUpgrade('codex');
+  await waitFor('npm completed', () => !up.isUpgrading('codex'));
+  assert.equal(up.stateFor('codex').toVersion, '0.180.0');
+  assert.ok(up.stateFor('codex').output?.startsWith(`install --global --prefix ${prefix}/lib/node_modules/@openai/.binary-codex-`));
+  assert.match(readFileSync(join(bin, 'codex'), 'utf8'), /0\.180\.0/);
+});
+
+test('a background helper holding the update pipes open does not block completion', async t => {
+  const h = await harness();
+  t.after(() => h.close());
+  const cli = join(h.root, 'codex');
+  writeFileSync(cli, '#!/bin/sh\necho finished\nsleep 5 &\n', { mode: 0o755 });
+  h.manager.cfg.data.agentPaths = { codex: cli };
+  const up = new AgentUpgrader({ PATH: '/bin:/usr/bin' }, {
+    resolveContext: () => ({ cfg: h.manager.cfg, claudeBin: FAKE }),
+    currentVersion: () => '1', probeVersion: async () => '2',
+    onChange() {}, log() {},
+  });
+  t.after(() => up.shutdown());
+  await up.startUpgrade('codex');
+  await waitFor('CLI exit without waiting for helper', () => !up.isUpgrading('codex'), 3000);
+  assert.equal(up.stateFor('codex').status, 'done');
+  assert.equal(up.stateFor('codex').output, 'finished\n');
+});
+
+test('Codex update cancellation releases the agent for another attempt', async t => {
+  const { h, m, api } = await setupServer(t);
+  writeFileSync(join(h.configDir, 'fake-upgrade-delay'), '10000');
+  assert.equal((await api('POST', 'agents/codex/upgrade')).status, 202);
+  await waitFor('updater started', () => !!m.upgrader.stateFor('codex').output);
+  assert.equal((await api('POST', 'agents/codex/upgrade/cancel')).status, 200);
+  await waitFor('updater stopped', () => !m.upgrader.isUpgrading('codex'), 5000);
+  assert.match(String(m.upgrader.stateFor('codex').error), /cancel/i);
+  rmSync(join(h.configDir, 'fake-upgrade-delay'));
+  assert.equal((await api('POST', 'agents/codex/upgrade')).status, 202);
+  await waitFor('retry completed', () => m.upgrader.stateFor('codex').status === 'done');
 });
 
 test('bundled Claude reports supported: false and rejects upgrade with 400', async t => {
