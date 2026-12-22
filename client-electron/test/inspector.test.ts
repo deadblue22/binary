@@ -139,6 +139,24 @@ test('Subtasks: children by recency ("just now" first, by when it became so)', (
 
 const agents = (n: number): SubagentInfo[] => Array.from({ length: n }, (_, i) => ({ id: 'a' + i, title: 'A' + i, entries: i }));
 
+test('Swarm keeps parked workers visible without counting them as running', () => {
+  const swarm = { running: 0, waiting: 10, idle: 0, stopped: 28, boardSeq: 227, waitSince: 2026, lastReadSeq: 220 };
+  assert.equal(M.swarmText(sum({ swarm })), '0 running · 10 waiting · 28 stopped');
+  assert.match(M.swarmWarning(sum({ swarm }))!, /#2026.*#227.*#220/);
+  assert.equal(M.swarmWarning(sum({ swarm: { ...swarm, waitSince: 227 } })), undefined);
+  const list = agents(38);
+  list.forEach((a, i) => a.swarmState = i < 10 ? 'waiting' : 'stopped');
+  const base = { children: 0, showAll: false, supported: true, agents: list };
+  assert.equal(M.subtasks(base).shown.length, 10);
+  assert.equal(M.subtasks({ ...base, showAll: true }).shown.length, 38);
+  assert.equal(M.agentDetail(list[0]), 'Waiting for messages');
+  assert.equal(M.agentDetail(list[10]), 'Stopped');
+  const legacy = { id: 'w1', title: 'Swarm Worker (ops)', entries: 10, running: true };
+  assert.equal(M.swarmText(sum({ agent: 'agy' }), [legacy]), '1 running · ops');
+  assert.equal(M.swarmText(sum({ agent: 'agy' }), [{ ...legacy, running: false }]), '0 running');
+  assert.equal(M.swarmName(legacy), 'ops');
+});
+
 test('Subtasks: the latest 5 unless there are no more than 6, the list is opened, or the open one is older', () => {
   const base = { children: 0, showAll: false, supported: true };
   assert.equal(M.subtasks({ ...base, agents: agents(6) }).shown.length, 6);

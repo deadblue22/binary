@@ -112,6 +112,10 @@ export interface Summary {
   tag?: string;
   parentId?: string;
   subagentCount?: number;
+  swarm?: {
+    running: number; waiting: number; idle: number; stopped: number;
+    boardSeq?: number; waitSince?: number; lastReadSeq?: number; updatedAt?: number;
+  };
   worktree?: string;
   sshHost?: string;
   external?: { busy: boolean; background?: boolean; holder: Holder };
@@ -224,6 +228,7 @@ export interface SearchResult {
 
 /** GET /sessions/{id}/subagents (server/src/manager.ts SubagentInfo). */
 export interface SubagentInfo {
+  swarmState?: 'running' | 'waiting' | 'idle' | 'stopped';
   id: string;
   title: string;
   prompt?: string;

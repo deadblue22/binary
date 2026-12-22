@@ -197,7 +197,10 @@ export function wantSubagents(n: Node): void {
 export function sortAgents(list: SubagentInfo[]): SubagentInfo[] {
   return list.map((a, i) => ({ a, i })).sort((x, y) => {
     if (!!x.a.running !== !!y.a.running) return x.a.running ? -1 : 1;
-    if (x.a.startedAt && y.a.startedAt && x.a.startedAt !== y.a.startedAt) return x.a.startedAt > y.a.startedAt ? -1 : 1;
+    if ((x.a.swarmState === 'stopped') !== (y.a.swarmState === 'stopped')) return x.a.swarmState === 'stopped' ? 1 : -1;
+    const xt = (x.a.swarmState || x.a.title.startsWith('Swarm Worker (')) && x.a.updatedAt || x.a.startedAt;
+    const yt = (y.a.swarmState || y.a.title.startsWith('Swarm Worker (')) && y.a.updatedAt || y.a.startedAt;
+    if (xt && yt && xt !== yt) return xt > yt ? -1 : 1;
     return y.i - x.i;
   }).map((x) => x.a);
 }

@@ -2,7 +2,7 @@
 // protocol, so the parent links come from the indexes each keeps on disk. Both
 // are private formats: every reader here returns nothing rather than failing
 // when a file is missing or its shape changed.
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -38,6 +38,7 @@ export interface NativeSubagent {
   steps?: number;
   /** Known from the index (Antigravity); undefined when it can't tell. */
   running?: boolean;
+  swarmState?: 'running' | 'waiting' | 'idle' | 'stopped';
 }
 
 const safe = (id: string) => /^[a-z0-9_-]{1,180}$/i.test(id);
@@ -115,7 +116,39 @@ function agyTask(env: Record<string, string | undefined>, id: string, parent: st
   return first;
 }
 
-export function agySubagents(env: Record<string, string | undefined>, parent: string): NativeSubagent[] {
+// Swarm's RUNNING phase includes parked workers. Only the conversation
+// index tells us whether a worker is actually executing a turn.
+export function agySwarm(env: Record<string, string | undefined>, parent: string) {
+  if (!safe(parent)) return;
+  const dir = join(agySystem(env, parent), 'swarm');
+  const members = readJSON(join(dir, 'members.json'))?.members;
+  if (!members || typeof members !== 'object') return;
+  const workers = new Map<string, Row>();
+  let coordinator: Row | undefined;
+  for (const m of Object.values(members) as Row[]) {
+    const id = str(m?.conversation_id);
+    if (id === parent && m.role === 'coordinator') coordinator = m;
+    else if (m?.role === 'worker' && safe(id)) workers.set(id, m);
+  }
+  if (!coordinator) return;
+  return { workers, coordinator, dir };
+}
+
+/** The board may be large. Read just the last complete sequence, never message text into the API. */
+export function boardSequence(dir: string): number | undefined {
+  try {
+    const fd = openSync(join(dir, 'board.jsonl'), 'r');
+    try {
+      const size = fstatSync(fd).size;
+      const buf = Buffer.alloc(Math.min(size, 65536));
+      const n = readSync(fd, buf, 0, buf.length, size - buf.length);
+      const last = buf.toString('utf8', 0, n).trimEnd().split('\n').at(-1);
+      if (last) return num(JSON.parse(last).seq);
+    } finally { closeSync(fd); }
+  } catch { /* missing board or a partial write */ }
+}
+
+export function agySubagents(env: Record<string, string | undefined>, parent: string, swarm = agySwarm(env, parent), tasksOnly = false): NativeSubagent[] {
   if (!safe(parent)) return [];
   let rows: Row[] = [];
   try {
@@ -138,7 +171,11 @@ export function agySubagents(env: Record<string, string | undefined>, parent: st
     if (!safe(id)) continue;
     const r = known.get(id);
     const desc = (descriptors.get(id)?.subagentDescriptor ?? {}) as Row;
-    const task = agyTask(env, id, parent);
+    // Membership is metadata, never authority to open an unrelated conversation.
+    const member = swarm?.workers.get(id);
+    const stopped = !!r?.killed || !!member?.killed || member?.phase === 'KILLED' || member?.desired_state === 'KILLED';
+    const running = !!r?.busy && !stopped;
+    const task = !tasksOnly || running ? agyTask(env, id, parent) : undefined;
     const updated = r ? Date.parse(str(r.updatedAt).replace(' ', 'T').replace(/(\.\d{3})\d+/, '$1')) : NaN;
     const type = str(desc.typeName) || str(r?.type);
     out.push({
@@ -149,7 +186,8 @@ export function agySubagents(env: Record<string, string | undefined>, parent: st
       ...(Number.isFinite(updated) && { updatedAt: updated }),
       ...(num(r?.steps) !== undefined && { steps: num(r?.steps) }),
       // not_fully_idle stays set while the subagent waits on its own background work.
-      ...(r && { running: !!r.busy && !r.killed }),
+      ...(r && { running }),
+      ...(member && { swarmState: stopped ? 'stopped' : running ? 'running' : num(member.wait_since) ? 'waiting' : 'idle' }),
     });
   }
   return out;
@@ -253,11 +291,11 @@ function agyTaskMeta(call?: { name: string; args: Row }): { type: string; descri
  * Background tasks and running subagents of an Antigravity session, read from
  * its transcript and subagent index.
  */
-export function agyRunningTasks(env: Record<string, string | undefined>, nativeId: string, since = 0): BackgroundTask[] {
+export function agyRunningTasks(env: Record<string, string | undefined>, nativeId: string, since = 0, children?: NativeSubagent[], workersOnly = false): BackgroundTask[] {
   if (!safe(nativeId)) return [];
   const running = new Map<string, BackgroundTask>();
   const file = join(agySystem(env, nativeId), 'logs', 'transcript.jsonl');
-  if (existsSync(file)) {
+  if (!workersOnly && existsSync(file)) {
     let raw = '';
     try { raw = readFileSync(file, 'utf8'); } catch { /* unreadable */ }
     const open: { name: string; args: Row }[] = [];
@@ -302,7 +340,7 @@ export function agyRunningTasks(env: Record<string, string | undefined>, nativeI
       });
     }
   }
-  for (const sub of agySubagents(env, nativeId)) {
+  for (const sub of children ?? agySubagents(env, nativeId)) {
     if (!sub.running || running.has(sub.id)) continue;
     running.set(sub.id, {
       id: sub.id,

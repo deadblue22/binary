@@ -451,6 +451,44 @@ test('Antigravity keeps a manual title after restart, history load and a late AC
   assert.equal(h.manager.summary(id)?.title, 'Manual name');
 });
 
+test('Swarm workers can park, wake and stop while the Antigravity parent stays idle', async t => {
+  const { h, m } = await setup(t);
+  const home = join(h.root, 'swarm-home');
+  writeIndexes(home);
+  Object.assign(m.registry.environment, { HOME: home });
+  const agy = join(home, '.gemini', 'antigravity-cli');
+  const dir = join(agy, 'brain', 'shared', '.system_generated', 'swarm');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'members.json'), JSON.stringify({ members: {
+    coordinator: { conversation_id: 'shared', role: 'coordinator', wait_since: 2026, last_read_seq: 220 },
+    ops: { conversation_id: 'child1', role: 'worker', phase: 'RUNNING', wait_since: 220 },
+    unrelated: { conversation_id: 'other', role: 'worker', phase: 'RUNNING' },
+  } }));
+  writeFileSync(join(dir, 'board.jsonl'), '{"seq":222,"text":"done"}\n{"seq":227}\n');
+  const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
+  const db = new DatabaseSync(join(agy, 'conversation_summaries.db'));
+  t.after(() => db.close());
+  db.exec('update conversation_summaries set not_fully_idle = 0');
+  const id = 'agy-shared';
+  m.takeover(id);
+  const s = m.session(id)!;
+  await s.send('spawn');
+  await waitFor('parked', () => s.state === 'idle' && m.summary(id)?.swarm?.waiting === 1);
+  assert.deepEqual(m.summary(id)?.swarm, { running: 0, idle: 0, waiting: 1, stopped: 0,
+    boardSeq: 227, waitSince: 2026, lastReadSeq: 220, updatedAt: Date.parse('2026-12-14T07:18:52.131Z') });
+  assert.equal(m.summary(id)?.tasks, undefined);
+  assert.deepEqual((await m.subagents(id)).map(a => a.swarmState), ['waiting']);
+  await assert.rejects(m.subagentEntries(id, 'other'), (e: Error & { status?: number }) => e.status === 404);
+  db.exec("update conversation_summaries set not_fully_idle = 1 where conversation_id = 'child1'");
+  await waitFor('worker wakes', () => m.summary(id)?.tasks?.[0]?.id === 'child1');
+  assert.equal(s.state, 'idle');
+  assert.equal((await m.subagents(id))[0].swarmState, 'running');
+  db.exec("update conversation_summaries set killed = 1 where conversation_id = 'child1'");
+  await waitFor('worker stopped', () => m.summary(id)?.swarm?.stopped === 1);
+  assert.equal(m.summary(id)?.tasks, undefined);
+  assert.equal((await m.subagents(id))[0].swarmState, 'stopped');
+});
+
 test('Antigravity background tasks, running subagents, and task output log tailing', async t => {
   const { h, m } = await setup(t);
   const home = join(h.root, 'agy-home');

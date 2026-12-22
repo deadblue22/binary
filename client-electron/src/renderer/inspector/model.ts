@@ -175,6 +175,29 @@ export function runningText(s: Summary): string | undefined {
   return n > 0 ? tr('{0} running', n) : undefined;
 }
 
+/** Older servers supply only the native worker title, activity flag and timestamps. */
+export function swarmName(a: SubagentInfo): string | undefined {
+  return /^Swarm Worker \((.+)\)$/.exec(a.title)?.[1];
+}
+
+export function swarmText(s: Summary, agents?: SubagentInfo[]): string | undefined {
+  const w = s.swarm;
+  if (!w) {
+    if (s.agent !== 'agy' || !agents?.some(swarmName)) return;
+    const active = agents.filter(a => a.running && swarmName(a)).map(swarmName);
+    return [tr('{0} running', active.length), ...active].join(' · ');
+  }
+  return [tr('{0} running', w.running), w.waiting && tr('{0} waiting', w.waiting),
+    w.idle && tr('{0} idle', w.idle), w.stopped && tr('{0} stopped', w.stopped)].filter(Boolean).join(' · ');
+}
+
+export function swarmWarning(s: Summary): string | undefined {
+  const w = s.swarm;
+  if (!w || w.waitSince == null || w.boardSeq == null || w.waitSince <= w.boardSeq) return;
+  return tr('Coordinator waiting after #{0}, but the latest board message is #{1}.', w.waitSince, w.boardSeq) +
+    (w.lastReadSeq != null ? ' ' + tr('Read through #{0}.', w.lastReadSeq) : '');
+}
+
 /** The Turn row: while a turn runs (any state but idle). */
 export function turnText(s: Summary): string | undefined {
   return status(s) !== 'idle' ? statusText(s) : undefined;
@@ -255,12 +278,17 @@ export interface SubtaskView {
  */
 export function subtasks(o: { children: number; agents: SubagentInfo[]; subagentCount?: number; showAll: boolean; current?: string; supported: boolean }): SubtaskView {
   const { agents } = o;
-  const olderOpen = !!o.current && !agents.slice(0, AGENT_PREVIEW).some((a) => a.id === o.current);
-  const shown = shownAgents(agents, o.showAll || olderOpen);
+  // Keep the whole current roster visible even when older than the five newest spawns.
+  const roster = agents.filter(a => a.swarmState !== 'stopped');
+  const hasRoster = roster.some(a => a.swarmState);
+  const preview = hasRoster ? roster : shownAgents(agents, false);
+  const olderOpen = !!o.current && !preview.some(a => a.id === o.current);
+  const shown = o.showAll || olderOpen ? agents : preview;
   const count = o.children + Math.max(agents.length, o.subagentCount ?? 0);
   const view: SubtaskView = { count, shown, total: agents.length };
-  if (agents.length > AGENT_PREVIEW + 1) {
-    view.toggle = shown.length < agents.length ? tr('Show all {0} subagents', agents.length) : tr('Show only the latest {0}', AGENT_PREVIEW);
+  if (agents.length > preview.length) {
+    view.toggle = shown.length < agents.length ? tr('Show all {0} subagents', agents.length)
+      : hasRoster ? tr('Hide stopped workers') : tr('Show only the latest {0}', AGENT_PREVIEW);
   }
   if (!agents.length && (o.subagentCount ?? 0) > 0) view.placeholder = o.supported ? tr('Loading subagents…') : tr("This server can't list subagents");
   return view;
@@ -272,7 +300,14 @@ export function agentTitle(a: Pick<SubagentInfo, 'title'>): string {
 }
 
 export function agentDetail(a: SubagentInfo, now = Date.now()): string {
+  switch (a.swarmState) {
+    case 'running': return tr('Running');
+    case 'waiting': return tr('Waiting for messages');
+    case 'stopped': return tr('Stopped');
+    case 'idle': return tr('Idle');
+  }
   const at = a.updatedAt ?? a.startedAt;
+  if (swarmName(a)) return a.running ? tr('Running') : at ? relative(at, now, true) : '';
   return [at ? relative(at, now, true) : undefined, a.entries != null ? tr('{0} entries', a.entries) : undefined].filter((x) => !!x).join(' · ');
 }
 

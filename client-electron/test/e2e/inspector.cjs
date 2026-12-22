@@ -308,4 +308,19 @@ exports.run = async ({ win, evaluate }) => {
   log('usage: footer from fake events (Week, 5 hours; then Week per agent), popover headers', headers.join(' | '), ', Refresh');
   await shot('5-usage');
   key('Escape');
+
+  // Simulate an idle coordinator with parked workers, including one older than the preview.
+  await js(`const s = B.inspector.inspected.value;
+    B.list.upsert(${S(server)}, { ...s, live: true, state: 'idle', subagentCount: 38,
+      swarm: { running: 0, waiting: 10, stopped: 28, idle: 0, waitSince: 2026, boardSeq: 227, lastReadSeq: 220 } });
+    B.scheduleList(); return true`);
+  await until('Swarm process notice', `return document.querySelector('.iswarm')?.textContent.includes('10 waiting') &&
+    document.querySelector('.inspector .ierror')?.textContent.includes('#2026')`);
+  await js(`const s = B.inspector.inspected.value;
+    B.list.setSubagents(${S(server)}, s.id, Array.from({ length: 38 }, (_, i) => ({
+      id: 'worker-' + i, title: 'Swarm Worker (worker-' + i + ')', entries: 4, swarmState: i < 10 ? 'waiting' : 'stopped'
+    })), s.updatedAt); B.scheduleList(); return true`);
+  await until('10 parked workers', `return [...document.querySelectorAll('.itask-detail')].filter(e => e.textContent === 'Waiting for messages').length === 10`);
+  await js(`document.querySelector('.iswarm').scrollIntoView(); return true`);
+  await shot('6-swarm');
 };

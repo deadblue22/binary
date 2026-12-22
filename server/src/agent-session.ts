@@ -9,7 +9,7 @@ import { Log } from './log.js';
 import { LocalizedError, T, errorText } from './i18n.js';
 import { preview, type Block, type Entry } from './normalize.js';
 import type { Store } from './store.js';
-import { agentPathName, agyChild, agyRunningTasks, agySubagents, agyTranscript, codexSubagents, type NativeSubagent } from './native-subagents.js';
+import { agentPathName, agyChild, agyRunningTasks, agySubagents, agySwarm, agyTranscript, boardSequence, codexSubagents, type NativeSubagent } from './native-subagents.js';
 
 /** What clients get per subagent, as for Claude Code sessions. */
 export interface SubagentSummary {
@@ -20,6 +20,18 @@ export interface SubagentSummary {
   startedAt?: string;
   updatedAt?: string;
   running?: boolean;
+  swarmState?: NativeSubagent['swarmState'];
+}
+
+export interface SwarmSummary {
+  running: number;
+  waiting: number;
+  idle: number;
+  stopped: number;
+  boardSeq?: number;
+  waitSince?: number;
+  lastReadSeq?: number;
+  updatedAt?: number;
 }
 
 /** A Codex subagent not heard from in this long has stopped, whatever its last activity said. */
@@ -77,6 +89,7 @@ export class AgentSession extends Session {
   private toolStarted = new Map<string, string>();
   private rpcStartedAt = 0;
   private taskTimer?: NodeJS.Timeout;
+  swarm?: SwarmSummary;
   private acpCommands: Command[] = [];
   /** Codex subagents seen in this thread's items: their path and latest activity. */
   private spawned = new Map<string, { path: string; kind: string; at: number }>();
@@ -455,36 +468,56 @@ export class AgentSession extends Session {
     if (this.taskTimer) { clearInterval(this.taskTimer); this.taskTimer = undefined; }
     this.tools.clear();
     this.toolStarted.clear();
-    if (this.tasks.size) {
+    if (this.tasks.size || this.swarm) {
+      this.swarm = undefined;
       this.tasks.clear();
       this.host.markDirty(this.id);
     }
   }
 
-  private reconcileAgyTasks() {
+  private reconcileAgyTasks(poll = false) {
     if (this.agent !== 'agy') return;
     if (!this.live || !this.rpc) { this.clearAgyTasks(); return; }
     const next = new Map<string, BackgroundTask>();
     const since = this.rpcStartedAt ? this.rpcStartedAt - 1000 : 0;
+    const env = this.registry.environment;
+    const swarm = agySwarm(env, this.native);
+    let summary: SwarmSummary | undefined;
     try {
-      for (const t of agyRunningTasks(this.registry.environment, this.native, since)) next.set(t.id, t);
+      const children = agySubagents(env, this.native, swarm, true);
+      if (swarm) {
+        const c = swarm.coordinator;
+        summary = { running: 0, waiting: 0, idle: 0, stopped: 0, boardSeq: boardSequence(swarm.dir),
+          waitSince: typeof c.wait_since === 'number' ? c.wait_since : undefined,
+          lastReadSeq: typeof c.last_read_seq === 'number' ? c.last_read_seq : undefined };
+        for (const child of children) {
+          if (!child.swarmState) continue;
+          summary[child.swarmState]++;
+          if (child.updatedAt) summary.updatedAt = Math.max(summary.updatedAt ?? 0, child.updatedAt);
+        }
+      }
+      // Parked workers can wake independently. Avoid rescanning the entire
+      // parent transcript on each idle poll just to detect that transition.
+      const workersOnly = poll && !this.busy && !this.tasks.size;
+      for (const t of agyRunningTasks(env, this.native, since, children, workersOnly)) next.set(t.id, t);
     } catch { /* disk read failed */ }
     for (const [id, t] of this.tools) {
       const task = this.acpTask(id, t);
       if (task && !next.has(task.id)) next.set(task.id, task);
     }
-    const changed = next.size !== this.tasks.size ||
+    const changed = JSON.stringify(this.swarm) !== JSON.stringify(summary) || next.size !== this.tasks.size ||
       [...next.entries()].some(([k, v]) => {
         const prev = this.tasks.get(k);
         return !prev || prev.type !== v.type || prev.description !== v.description || prev.agentType !== v.agentType;
       });
     if (changed) {
+      this.swarm = summary;
       this.tasks = next;
       this.host.markDirty(this.id);
     }
-    if (this.busy || this.tasks.size > 0) {
+    if (this.busy || this.tasks.size > 0 || this.swarm) {
       if (!this.taskTimer) {
-        this.taskTimer = setInterval(() => this.reconcileAgyTasks(), 2000);
+        this.taskTimer = setInterval(() => this.reconcileAgyTasks(true), 2000);
         this.taskTimer.unref();
       }
     } else if (this.taskTimer) {
@@ -661,6 +694,7 @@ export class AgentSession extends Session {
       title: a.title,
       ...(a.prompt && { prompt: a.prompt.slice(0, 4000) }),
       entries: a.steps ?? this.childCache.get(a.id)?.entries.length ?? 0,
+      ...(a.swarmState && { swarmState: a.swarmState }),
       ...(iso(a.startedAt) && { startedAt: iso(a.startedAt) }),
       ...(iso(a.updatedAt ?? a.startedAt) && { updatedAt: iso(a.updatedAt ?? a.startedAt) }),
       ...((this.agent === 'codex' ? this.codexRunning(a) : a.running) && { running: true }),

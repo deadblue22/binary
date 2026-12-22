@@ -30,7 +30,7 @@ import { copyText } from '../session/header.tsx';
 import {
   activityText, agentDetail, agentMessages, agentTitle, branchText, canStopTask, createdText, errorText, hasOutput, heldByText, heldFooter, idleLine,
   inspectorShown, inspectorWidth, INSPECTOR_MAX, INSPECTOR_MIN, locationText, messagesText, orderChildren, orderHeldTasks, orderTasks, pidText, processMode,
-  runningText, serverHelp, shortId, showsIdleLine, sourceText, stopProcessHelp, subtasks, taskDetail, taskIcon, taskKind, turnText, worktreeText,
+  runningText, serverHelp, shortId, showsIdleLine, sourceText, stopProcessHelp, subtasks, swarmName, swarmText, swarmWarning, taskDetail, taskIcon, taskKind, turnText, worktreeText,
 } from './model.ts';
 import { ActionRow, BackgroundTaskRow, ContextRow, CopyButton, InfoRow, InspectorCard, TaskRow, ToggleRow } from './pieces.tsx';
 import { githubReferences } from './slots.ts';
@@ -53,10 +53,11 @@ const sessionKey = computed(() => {
   return r ? r.server + '\n' + r.session : '';
 });
 
-/** The open session and its subagent count while it has subagents ("" otherwise): their list loads again when it changes. */
+/** Workers can wake or park without changing the count or the parent's turn. */
 const subagentKey = computed(() => {
-  const n = inspected.value?.subagentCount ?? 0;
-  return n > 0 ? sessionKey.value + '\n' + n : '';
+  const s = inspected.value;
+  if (!s?.subagentCount && !s?.swarm) return '';
+  return JSON.stringify([sessionKey.value, s.subagentCount, s.swarm, s.agent === 'agy' && s.live]);
 });
 
 const serverOf = computed(() => {
@@ -158,11 +159,18 @@ function Column() {
 
 function SessionInspector() {
   const exists = useComputed(() => !!inspected.value);
-  // Subagents of the open session (the Subtasks card), loaded again when their count changes.
+  // Refresh the open list when membership or worker activity changes.
   useSignalEffect(() => {
     if (!subagentKey.value) return;
     const r = ref();
-    if (r) void loadSubagents(r.server, r.session);
+    if (!r) return;
+    const refresh = () => void loadSubagents(r.server, r.session);
+    refresh();
+    const s = inspected.peek();
+    if (s?.agent === 'agy' && s.live && !s.swarm) {
+      const timer = setInterval(refresh, 5000);
+      return () => clearInterval(timer);
+    }
   });
   if (!exists.value) return <div class="inspector-gone">{tr('This session is no longer on the server.')}</div>;
   return (
@@ -284,11 +292,18 @@ function LiveProcessCard() {
   const trailing = useField(runningText);
   const tasks = useStable(() => orderTasks(inspected.value?.tasks ?? []));
   const help = useField(stopProcessHelp);
+  const swarm = useField(s => {
+    const r = selection.value;
+    return swarmText(s, r && s.agent === 'agy' && !s.swarm ? subagentsOf(r.server, r.session) : undefined);
+  });
+  const warning = useField(swarmWarning);
   return (
     <InspectorCard title={tr('Process')} trailing={trailing}>
       <InfoRow icon="bolt.horizontal.circle" label={tr('Turn')} value={useField(turnText)} />
+      {swarm.value && <div class="inote iswarm" style={{ overflowWrap: 'anywhere' }}><strong>Swarm</strong> · {swarm.value}</div>}
+      {warning.value && <div class="ierror">{warning.value}</div>}
       <TaskList tasks={tasks} held={false} />
-      <IdleLine />
+      {!swarm.value && <IdleLine />}
       <NoticeLine />
       <Button kind="secondary" compact icon="stop.circle" class="istop" help={help.value} onClick={() => {
         const r = ref();
@@ -469,7 +484,7 @@ function SubtasksCard() {
           onClick={() => select({ server: r.server, session: c.id })} />
       ))}
       {v.shown.map((a) => (
-        <TaskRow key={a.id} icon={a.running ? undefined : 'person.2.fill'} state="running" live title={agentTitle(a)} detail={agentDetail(a)} selected={r.agent === a.id}
+        <TaskRow key={a.id} icon={a.running ? undefined : 'person.2.fill'} state="running" live title={swarmName(a) ?? agentTitle(a)} detail={agentDetail(a)} selected={r.agent === a.id}
           onClick={() => select({ server: r.server, session: r.session, agent: a.id })} />
       ))}
       {v.toggle && (

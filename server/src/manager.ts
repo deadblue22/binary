@@ -135,6 +135,7 @@ export interface Summary {
   tag?: string;
   parentId?: string;
   subagentCount?: number;
+  swarm?: AgentSession['swarm'];
   /** Worktree Binary created for this session. */
   worktree?: string;
   /** SSH host the desktop app runs this session on; it can only be viewed here. */
@@ -156,6 +157,7 @@ export interface Summary {
 }
 
 export interface SubagentInfo {
+  swarmState?: 'running' | 'waiting' | 'idle' | 'stopped';
   id: string;
   title: string;
   prompt?: string;
@@ -1503,6 +1505,7 @@ export class Manager implements SessionHost, SessionToolHost {
       if (s.costUsd) sum.costUsd = s.costUsd;
       if (s.errMsg) sum.error = s.errMsg;
       if (s.live && s.tasks.size) sum.tasks = [...s.tasks.values()];
+      if (s.live && s instanceof AgentSession && s.swarm) sum.swarm = s.swarm;
       const minutes = this.cfg.data.idleTimeoutMinutes;
       if (s.live && s.state === 'idle' && s.busyTasks === 0 && minutes > 0 && s.lastActive) {
         sum.closesAt = new Date(s.lastActive + minutes * 60_000).toISOString();
