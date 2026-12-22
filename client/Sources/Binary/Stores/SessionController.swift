@@ -26,7 +26,7 @@ struct OutgoingMessage: Identifiable {
     /// The server took it; it shows up once Claude Code writes it down.
     var sent = false
     /// User rows already shown when it was sent: its copy is a row not among these.
-    let before: Set<String>
+    var before: Set<String>
 
     init(text: String, images: [PlatformImage], fileNames: [String], before: Set<String> = []) {
         // Documents appear above the text, as in the server's copy.
@@ -179,7 +179,7 @@ final class SessionController {
         cachedSeqsMatch = t.seqsMatchGen == true
         olderBySeq = false
         refreshing = true
-        rebuild()
+        rebuild(stored: true)
         loaded = true
     }
 
@@ -295,7 +295,7 @@ final class SessionController {
         conn.upsert(s)
     }
 
-    private func rebuild(appending fresh: [Entry]? = nil) {
+    private func rebuild(appending fresh: [Entry]? = nil, stored: Bool = false) {
         if let fresh {
             references.append(fresh)
         } else {
@@ -303,20 +303,24 @@ final class SessionController {
             references.append(entries)
         }
         items = TranscriptBuilder.items(from: entries)
-        settleOutgoing()
+        settleOutgoing(stored: stored, live: fresh != nil)
     }
 
-    /// Drops outgoing messages whose copy has arrived: a new user row with the
-    /// same text, or else (the server may reword it) the oldest one sent.
-    private func settleOutgoing() {
+    /// Only live rows may be reworded echoes. History can be replayed with new IDs.
+    private func settleOutgoing(stored: Bool = false, live: Bool = true) {
         guard !outgoing.isEmpty else { return }
         for item in items {
             guard case .user(let text, _) = item.kind else { continue }
             let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
             let fresh = outgoing.indices.filter { !outgoing[$0].before.contains(item.id) }
             guard !fresh.isEmpty else { continue }
-            if let i = fresh.first(where: { outgoing[$0].text == t }) ?? fresh.first(where: { outgoing[$0].sent }) {
+            if !live {
+                for i in fresh { outgoing[i].before.insert(item.id) }
+            }
+            if stored { continue }
+            if let i = fresh.first(where: { outgoing[$0].text == t }) ?? fresh.first(where: { live && outgoing[$0].sent }) {
                 outgoing.remove(at: i)
+                for i in outgoing.indices { outgoing[i].before.insert(item.id) }
                 if outgoing.isEmpty { return }
             }
         }
@@ -359,7 +363,7 @@ final class SessionController {
             // An unknown uuid gives nothing: the server no longer has those.
             hasMore = page.entries.isEmpty ? false : (page.hasMore ?? false)
             olderBySeq = true
-            rebuild()
+            rebuild(stored: true)
             save()
         } catch {
             notice = error.localizedDescription

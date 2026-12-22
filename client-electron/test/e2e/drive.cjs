@@ -166,6 +166,19 @@ exports.run = async ({ win, evaluate, openSettings }) => {
   await until('interrupted', `return [...document.querySelectorAll('.transcript .row')].some((e) => /interrupted/i.test(e.textContent))`, 15000);
   log('interrupted a running turn');
 
+  // Simulate a slow history sync arriving between send acknowledgement and live echo.
+  await js(`B.session().showOutgoing({ text: 'sent during refresh', sent: true }); return true`);
+  await until('sent row visible', `return !!document.querySelector('.row.user.outgoing')`);
+  const userEntry = (uuid, text) => JSON.stringify(JSON.stringify([{ seq: 1, uuid, kind: 'user', blocks: [{ type: 'text', text }] }]));
+  await js(`const c = B.session(); c.handle({ type: 'snapshot', gen: 'refresh-test', hasMore: false,
+    session: c.summary.value, permissions: [], partial: null, entriesJson: ${userEntry('old', 'older prompt')} }); return true`);
+  await until('history refreshed', `return document.querySelector('.row.user:not(.outgoing) .utext')?.textContent === 'older prompt'`);
+  if (!await js(`return document.querySelector('.row.user.outgoing .utext')?.textContent === 'sent during refresh'`))
+    throw new Error('refresh dropped the sent row before its echo');
+  await js(`B.session().handle({ type: 'entries', gen: 'refresh-test', entriesJson: ${userEntry('new', 'sent during refresh')} }); return true`);
+  await until('one copy after refresh', `return !document.querySelector('.row.user.outgoing') &&
+    [...document.querySelectorAll('.row.user .utext')].filter(e => e.textContent === 'sent during refresh').length === 1`);
+
   // 6b. Every row kind: user images and the viewer, a long message, cards, notifications, find in one session.
   const rowsId = process.env.E2E_ROWS;
   await click(rowEl(rowsId));

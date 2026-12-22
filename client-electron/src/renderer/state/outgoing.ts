@@ -3,7 +3,8 @@
 // sent until the server's copy of it arrives. The copy is a new user row
 // (not among those shown when it was sent) with the same trimmed text, or,
 // since the server may reword it, the oldest message already marked sent
-// goes when any new user row arrives.
+// goes when a new live user row arrives. History can replay old rows with
+// new IDs, so it cannot be used for that fallback.
 //
 // It runs in the transcript worker, which has the rows: settling never
 // costs the page's main thread a pass over the transcript.
@@ -14,7 +15,7 @@ export interface OutgoingMessage {
   /** The server took it; it shows up once the agent writes it down. */
   sent: boolean;
   /** User rows already shown when it was sent: its copy is a row not among these. */
-  before: ReadonlySet<string>;
+  before: Set<string>;
 }
 
 export class OutgoingSettler {
@@ -40,7 +41,7 @@ export class OutgoingSettler {
   }
 
   /** Drops the messages whose copy is among these user rows (in transcript order). Returns their ids. */
-  settle(rows: Iterable<{ id: string; text: string }>): string[] {
+  settle(rows: Iterable<{ id: string; text: string }>, source: 'live' | 'sync' | 'stored' = 'live'): string[] {
     const out: string[] = [];
     if (!this.list.length) return out;
     for (const row of rows) {
@@ -51,11 +52,15 @@ export class OutgoingSettler {
       for (let i = 0; i < this.list.length; i++) {
         const m = this.list[i];
         if (m.before.has(row.id)) continue;
+        // Remember history even if the HTTP acknowledgement is still in flight:
+        // markSent retries against the rows currently on screen.
+        if (source !== 'live') m.before.add(row.id);
+        if (source === 'stored') continue;
         if (m.text === t) {
           match = i;
           break;
         }
-        if (firstSent < 0 && m.sent) firstSent = i;
+        if (source === 'live' && firstSent < 0 && m.sent) firstSent = i;
       }
       const i = match >= 0 ? match : firstSent;
       if (i < 0) continue;

@@ -9,8 +9,8 @@ import type { RowMeta } from './prep.ts';
 export type ToWorker =
   | { type: 'open'; view: number; colWidth: number; cwd?: string; home?: string }
   | { type: 'close'; view: number }
-  | { type: 'snapshot'; view: number; json: string; hasMore: boolean }
-  | { type: 'entries'; view: number; json: string }
+  | { type: 'snapshot'; view: number; json: string; hasMore: boolean; cached?: boolean }
+  | { type: 'entries'; view: number; json: string; catchUp?: boolean }
   | { type: 'page'; view: number; json: string; hasMore: boolean }
   /** An outgoing message shown until its copy arrives (state/outgoing.ts); settled ids come back with `ops` or `settled`. */
   | { type: 'outgoing'; view: number; id: string; text: string }

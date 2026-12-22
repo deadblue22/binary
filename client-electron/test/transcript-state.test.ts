@@ -142,6 +142,21 @@ test('a snapshot of the same generation keeps the references of rows before it',
   assert.equal(s.current()!.referenceHistory, undefined, 'another generation: unknown');
 });
 
+test('outgoing survives a late cache, older page and refreshed history on either side of the acknowledgement', () => {
+  for (const ackFirst of [true, false]) {
+    const o = new OutgoingSettler();
+    o.add('1', 'continue', []);
+    if (ackFirst) o.markSent('1');
+    const old = [{ id: 'cached', text: 'continue' }, { id: 'older', text: 'page' }];
+    const replay = [{ id: 'new-id', text: 'previous turn' }];
+    assert.deepEqual(o.settle(old, 'stored'), []);
+    assert.deepEqual(o.settle(replay, 'sync'), []);
+    o.markSent('1');
+    assert.deepEqual(o.settle([...old, ...replay]), []);
+    assert.deepEqual(o.settle([{ id: 'echo', text: 'continue' }], ackFirst ? 'sync' : 'live'), ['1']);
+  }
+});
+
 test('outgoing: a new row with the same text settles it; else the oldest sent; rows shown before never do', () => {
   const o = new OutgoingSettler();
   o.add('1', 'hello', ['old']);

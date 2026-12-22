@@ -22,10 +22,10 @@ interface View {
 
 type UserItem = { id: string; text: string };
 
-/** User rows that arrived with these ops (not older pages): candidates for an outgoing message's copy. */
+/** Include paged rows so a later send acknowledgement cannot claim them. */
 function newUserRows(ops: ItemOp[]): UserItem[] {
   const out: UserItem[] = [];
-  for (const op of ops) if (op.op === 'reset' || op.op === 'append') for (const it of op.items) if (it.kind === 'user') out.push(it);
+  for (const op of ops) if ('items' in op) for (const it of op.items) if (it.kind === 'user') out.push(it);
   return out;
 }
 
@@ -33,7 +33,7 @@ const views = new Map<number, View>();
 const encoder = new TextEncoder();
 const post = (m: FromWorker, transfer: Transferable[] = []) => (self as unknown as Worker).postMessage(m, transfer);
 
-function pack(view: number, v: View, ops: ItemOp[]): void {
+function pack(view: number, v: View, ops: ItemOp[], source: 'live' | 'sync' | 'stored' = 'stored'): void {
   const bodies: string[] = [];
   const packedOps: PackedOp[] = [];
   const rowsOf = (rows: PreparedRow[]): PackedRows => {
@@ -72,7 +72,7 @@ function pack(view: number, v: View, ops: ItemOp[]): void {
   at[bodies.length] = pos;
   for (const { rows, start } of pending) for (let j = 0; j < rows.offsets.length; j++) rows.offsets[j] = at[start + j];
   const out = buf.slice(0, pos).buffer;
-  const settled = v.outgoing.list.length ? v.outgoing.settle(newUserRows(ops)) : [];
+  const settled = v.outgoing.list.length ? v.outgoing.settle(newUserRows(ops), source) : [];
   post({ type: 'ops', view, ops: packedOps, buf: out, firstSeq: v.model.firstSeq, ...(settled.length && { settled }) }, [out]);
 }
 
@@ -95,10 +95,10 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
     if (!v) return;
     switch (m.type) {
       case 'snapshot':
-        pack(m.view, v, v.model.reset(JSON.parse(m.json) as Entry[], m.hasMore));
+        pack(m.view, v, v.model.reset(JSON.parse(m.json) as Entry[], m.hasMore), m.cached ? 'stored' : 'sync');
         break;
       case 'entries':
-        pack(m.view, v, v.model.append(JSON.parse(m.json) as Entry[]));
+        pack(m.view, v, v.model.append(JSON.parse(m.json) as Entry[]), m.catchUp ? 'sync' : 'live');
         break;
       case 'page':
         pack(m.view, v, v.model.prepend(JSON.parse(m.json) as Entry[], m.hasMore));

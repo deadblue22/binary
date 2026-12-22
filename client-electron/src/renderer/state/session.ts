@@ -315,7 +315,7 @@ export class SessionController {
         break;
       case 'cached':
         this.hasMore.value = ev.hasMore;
-        this.post({ type: 'snapshot', view: this.view, json: ev.entriesJson, hasMore: ev.hasMore });
+        this.post({ type: 'snapshot', view: this.view, json: ev.entriesJson, hasMore: ev.hasMore, cached: true });
         this.refreshing.value = true;
         this.loaded.value = true;
         break;
@@ -334,7 +334,7 @@ export class SessionController {
         this.hasMore.value = ev.hasMore;
         if (ev.mode === 'replace') this.post({ type: 'snapshot', view: this.view, json: ev.entriesJson, hasMore: ev.hasMore });
         // Usually the saved copy was already up to date.
-        else if (ev.count) this.post({ type: 'entries', view: this.view, json: ev.entriesJson });
+        else if (ev.count) this.post({ type: 'entries', view: this.view, json: ev.entriesJson, catchUp: true });
         this.permissions.value = ev.permissions;
         this.setSummary(ev.session);
         this.setPartial(ev.partial);
