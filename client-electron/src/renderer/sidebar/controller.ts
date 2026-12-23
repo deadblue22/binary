@@ -145,6 +145,13 @@ export function startSidebar(): () => void {
     if (s) redirectIfMirror(s);
   }));
   offs.push(registerAction('searchSessions', { run: () => (searchRequest.value += 1) }));
+  offs.push(registerAction('togglePin', {
+    enabled: () => !!selection.value && !selection.value.agent,
+    run: () => {
+      const ref = selection.peek();
+      if (ref) setPinned([ref], !organizer.isPinned(ref.server, ref.session));
+    },
+  }));
   // Activity View: day ranges move at midnight and with the time zone (the model's 1 s tick sees both).
   return () => offs.forEach((f) => f());
 }

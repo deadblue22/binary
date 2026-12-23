@@ -17,6 +17,7 @@
   "Import {0} servers from the backup?": "从备份导入 {0} 个服务器？",
   "No binaryd config found on this Mac": "本机上没有找到 binaryd 配置",
   "OK": "好",
+  "Pin or Unpin Session": "置顶或取消置顶当前会话",
   "Quit": "退出",
   "Quit {0} first": "请先退出 {0}",
   "Ran": "已运行",

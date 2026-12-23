@@ -142,6 +142,7 @@ exports.run = async ({ win, evaluate }) => {
   const msgs = await until('messages counted', `return ${rowValue('Messages')}`);
   if (await js(`return !!document.querySelector('.composer, .composer-bar')`)) throw new Error('a composer under a subagent');
   log(`subagent opened from Subtasks: ${rows0} rows, inspector Subagent / Usage (${msgs} messages) / Prompt; footer "${footer}"`);
+  if (await js(`return B.runAction('togglePin')`)) throw new Error('pinning a subagent would change its parent');
   await shot('2-subagent');
   // The subagent goes on; Refresh (the refreshSubagent action) shows the new rows.
   const lines = fs.readFileSync(process.env.E2E_AGENT_FILE, 'utf8').trim().split('\n');
@@ -200,6 +201,20 @@ exports.run = async ({ win, evaluate }) => {
   // Toggle each from whatever an earlier run left, and back; the server's layout follows.
   const layout = async () => (await api('GET', '/layout')).layout;
   const pinned0 = await js(`return ${sw('Pinned')}.checked`);
+  // A bare P is a local shortcut only outside editors. A held key must never toggle back.
+  await until('composer for pin test', `return !!document.querySelector('.composer textarea')`);
+  const protectedKeys = await js(`const press = (el, opts = {}) => el.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'p', code: 'KeyP', bubbles: true, cancelable: true, ...opts
+    }));
+    return press(document.querySelector('.composer textarea')) && press(document.querySelector('.sb-top input')) &&
+      press(document.body, {isComposing: true}) && press(document.body, {repeat: true})`);
+  if (!protectedKeys) throw new Error('P consumed during editing, IME or key repeat');
+  await js(`document.querySelector('.sidebar .list').focus(); return true`);
+  key('p');
+  await serverUntil('P toggled pin', async () => (await layout()).pinned.includes(rows) === !pinned0);
+  key('p');
+  await serverUntil('P restored pin', async () => (await layout()).pinned.includes(rows) === pinned0);
+  log('P toggles only the open session, verified on the server');
   await click(sw('Pinned'));
   await serverUntil('pin toggled', async () => (await layout()).pinned.includes(rows) === !pinned0);
   if (pinned0) {

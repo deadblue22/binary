@@ -60,6 +60,11 @@ export function installShortcuts(opts: { main: boolean }): () => void {
     if (e.isComposing || e.keyCode === 229) return;
     const c = chordFromKey(e, p);
     if (!c) return;
+    if (c.mods === 0) {
+      if (!opts.main || e.repeat) return;
+      const target = e.target;
+      if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, [role="textbox"]'))) return;
+    }
     const id = chordIndex.value.get(chordText(c));
     if (!id) return;
     if (opts.main) {

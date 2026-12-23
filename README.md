@@ -305,6 +305,7 @@ The following behavior applies to **Claude Code**.
 | ⌘F | Find in the conversation |
 | ⌘B | Show / hide sidebar |
 | ⌥⌘↑ / ⌥⌘↓ | Previous / next session (↑ / ↓ also work when the sidebar has focus) |
+| P | Pin or unpin the open session when focus is outside text fields |
 | ⌥⌘I | Show / hide session info panel |
 | ⌥⌘P | Show / hide the performance overlay |
 | ⌘. | Interrupt the current turn |

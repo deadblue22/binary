@@ -56,7 +56,7 @@ exports.run = async ({ win: first, shell, openSettings }) => {
   for (const id of ['previousSession', 'nextSession', 'newSession', 'searchSessions', 'biggerText', 'smallerText', 'defaultTextSize']) {
     if (!item('action:' + id).enabled) throw new Error(`menu ${id} disabled`);
   }
-  for (const id of ['find', 'lowerEffort', 'raiseEffort', 'lowerEffort:2', 'previousModel', 'nextModel']) {
+  for (const id of ['togglePin', 'find', 'lowerEffort', 'raiseEffort', 'lowerEffort:2', 'previousModel', 'nextModel']) {
     if (item('action:' + id).enabled) throw new Error(`menu ${id} enabled without a handler`);
   }
   // A view registering a handler enables its item; unregistering disables it again.
@@ -115,7 +115,7 @@ exports.run = async ({ win: first, shell, openSettings }) => {
   const sw = openSettings('shortcuts');
   await new Promise((r) => (sw.webContents.isLoading() ? sw.webContents.once('did-finish-load', r) : r()));
   const S = (code) => js(code, sw);
-  await page('shortcuts tab', `return document.querySelectorAll('.sc-row').length === 19`, 15000, sw);
+  await page('shortcuts tab', `return document.querySelectorAll('.sc-row').length === 20 && document.querySelector('.sc-row[data-action="togglePin"] .sc-key')?.textContent === 'P'`, 15000, sw);
   const row = (a) => `document.querySelector('.sc-row[data-action="${a}"]')`;
   await S(`${row('nextSession')}.querySelector('.sc-key').click(); return true`);
   await page('recording', `return ${row('nextSession')}.querySelector('.sc-key.recording') !== null`, 5000, sw);

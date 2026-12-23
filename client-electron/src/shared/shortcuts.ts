@@ -13,7 +13,7 @@
 
 /** The configurable shortcuts' actions, as shortcuts.json names them (ShortcutAction.allCases order). */
 export const ACTION_IDS = [
-  'newSession', 'find', 'searchSessions', 'previousSession', 'nextSession', 'interrupt',
+  'newSession', 'find', 'searchSessions', 'previousSession', 'nextSession', 'togglePin', 'interrupt',
   'lowerEffort', 'raiseEffort', 'previousModel', 'nextModel',
   'toggleSidebar', 'sessionInfo', 'biggerText', 'smallerText', 'defaultTextSize', 'performanceHUD',
   'previousMatch', 'nextMatch', 'refreshSubagent',
@@ -108,6 +108,7 @@ export const DEFAULTS: Record<ActionId, Chord[]> = {
   searchSessions: [chord('k')],
   previousSession: [chord('up', CMD | OPT)],
   nextSession: [chord('down', CMD | OPT)],
+  togglePin: [chord('p', 0)],
   interrupt: [chord('.')],
   lowerEffort: [chord('['), chord('left')],
   raiseEffort: [chord(']'), chord('right')],
@@ -136,6 +137,7 @@ export const ACTION_TITLES: Record<ActionId, string> = {
   searchSessions: 'Search Sessions',
   previousSession: 'Previous Session',
   nextSession: 'Next Session',
+  togglePin: 'Pin or Unpin Session',
   interrupt: 'Interrupt',
   lowerEffort: 'Lower Effort',
   raiseEffort: 'Raise Effort',
@@ -154,7 +156,7 @@ export const ACTION_TITLES: Record<ActionId, string> = {
 
 /** The Settings tab's groups, in English (tr() the titles). */
 export const SHORTCUT_GROUPS: { title: string; actions: ActionId[] }[] = [
-  { title: 'Session', actions: ['newSession', 'find', 'searchSessions', 'previousSession', 'nextSession', 'interrupt'] },
+  { title: 'Session', actions: ['newSession', 'find', 'searchSessions', 'previousSession', 'nextSession', 'togglePin', 'interrupt'] },
   { title: 'Effort and Model', actions: ['lowerEffort', 'raiseEffort', 'previousModel', 'nextModel'] },
   { title: 'View', actions: ['toggleSidebar', 'sessionInfo', 'biggerText', 'smallerText', 'defaultTextSize', 'performanceHUD'] },
   { title: 'Conversation', actions: ['previousMatch', 'nextMatch', 'refreshSubagent'] },
@@ -310,8 +312,7 @@ const printable = (k: string) => {
 };
 
 /**
- * The chord a key press makes (KeyChord(event:)), or null without ⌘ or ⌃
- * and for keys that aren't a character or an arrow. Keys are read on the
+ * A shortcut requires ⌘ or ⌃ except for plain P. Keys are read on the
  * Latin layout: the typed character when it is plain ASCII, else the key's
  * US position (another script, or ⌥ / ⇧ changing the character). ⌘= is
  * stored as "+", which is how ⌘+ is pressed.
@@ -320,7 +321,7 @@ export function chordFromKey(e: KeyLike, platform: string): Chord | null {
   const mac = isMac(platform);
   const cmd = mac ? e.metaKey : e.ctrlKey;
   const ctrl = mac ? e.ctrlKey : e.metaKey;
-  if (!cmd && !ctrl) return null;
+  if (!cmd && !ctrl) return !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'p' ? chord('p', 0) : null;
   let mods = (ctrl ? CTRL : 0) | (e.altKey ? OPT : 0) | (e.shiftKey ? SHIFT : 0) | (cmd ? CMD : 0);
   const arrow = ARROW_KEYS[e.key] ?? ARROW_KEYS[e.code];
   if (arrow) return { key: arrow, mods };

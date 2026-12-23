@@ -52,7 +52,8 @@ export function menuTemplate(m: MenuInput): MenuItemData[] {
     const k = m.keys.keys(id)[n];
     if (n > 0 && !k) return null;
     const out: MenuItemData = { id: n ? `action:${id}:${n + 1}` : `action:${id}`, label, action: id, enabled: m.enabled(id) };
-    if (k && m.accelerators) {
+    // Plain letters belong to the page: a native accelerator would steal them from text fields.
+    if (k && k.mods !== 0 && m.accelerators) {
       out.accelerator = chordAccelerator(k, m.platform);
       if (!mac) out.registerAccelerator = false;
     }
@@ -102,6 +103,7 @@ export function menuTemplate(m: MenuInput): MenuItemData[] {
       SEP,
       item('previousSession', tr('Previous'))!,
       item('nextSession', tr('Next'))!,
+      item('togglePin', tr('Pin or Unpin Session'))!,
       SEP,
       item('lowerEffort', tr('Lower Effort'))!,
       item('raiseEffort', tr('Raise Effort'))!,

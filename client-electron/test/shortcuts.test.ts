@@ -134,6 +134,22 @@ test('⌘+arrows: off removes every one, on restores the free defaults', () => {
   assert.deepEqual(full.keys('lowerEffort').map(chordText), ['cmd 1', 'cmd 2']);
 });
 
+test('plain P toggles pinning, can be reassigned or disabled, and leaves modified P alone', () => {
+  const s = new ShortcutSet();
+  for (const platform of ['darwin', 'win32', 'linux']) {
+    const plain = chordFromKey(key({ key: 'p', code: 'KeyP' }), platform)!;
+    assert.equal(chordLabel(plain, platform), 'P');
+    assert.equal(s.owner(plain), 'togglePin');
+    assert.equal(chordFromKey(key({ key: 'P', code: 'KeyP', shiftKey: true }), platform), null);
+    assert.equal(chordFromKey(key({ key: 'p', code: 'KeyP', altKey: true }), platform), null);
+  }
+  s.assign(chord('p'), 'togglePin', 0);
+  assert.equal(s.index().has('p'), false);
+  assert.equal(s.index().get('cmd p'), 'togglePin');
+  s.remove(chord('p'), 'togglePin');
+  assert.deepEqual(new ShortcutSet(s.toJSON()).keys('togglePin'), []);
+});
+
 test('Show Performance: ⌥⌘P by default (Ctrl+Alt+P elsewhere), in the View group, configurable like the others', () => {
   assert.deepEqual(DEFAULTS.performanceHUD.map(chordText), ['opt cmd p']);
   assert.ok(!isReserved(chord('p', CMD | OPT)));
