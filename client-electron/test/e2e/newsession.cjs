@@ -85,7 +85,7 @@ exports.run = async ({ win, openSettings }) => {
       });
       return invoke(method, args);
     }; return true`);
-  const pending = `document.querySelector('.ns-pending .utext')?.textContent === 'first from new session' && !!document.querySelector('.ns-pending .activity .spin')`;
+  const pending = `document.querySelector('.ns-pending .utext')?.textContent === 'first from new session' && !!document.querySelector('.ns-pending .activity .shimmer')`;
   await js(`m.attachments.set([{ id:'doc', name:'test.txt', data:'QQ==', mediaType:'text/plain', size:1 }]); return true`);
   key('Return');
   await until('pending with attachment', `return document.querySelector('.ns-pending .utext')?.textContent.includes('test.txt') && !!window.__fail`);

@@ -8,6 +8,7 @@
 // The first child of a tool row is always its header: the collapsed line,
 // or the card's header that closes it (the benchmark clicks it).
 
+import type { CommandGroup } from './commands.ts';
 import { webLinks } from './markdown.ts';
 import { tr } from '../../shared/i18n.ts';
 import { clock } from '../ui/format.ts';
@@ -51,6 +52,7 @@ const chevron = (open: boolean) => sym('chevron.right', 'chev' + (open ? ' down'
 export interface BuildContext {
   body: string;
   expanded: boolean;
+  grouped?: boolean;
   /** Session cwd and the server's home, for paths in card bodies. */
   cwd?: string;
   home?: string;
@@ -58,7 +60,7 @@ export interface BuildContext {
   subagent?: (input: unknown) => boolean;
 }
 
-/** The status mark: done, failed, or (no result) a spinner while the session is busy, else a dashed circle. */
+/** The status mark: done, failed, or (no result) a pending mark while the tool name shimmers. */
 function toolStatus(status: number | undefined, streaming = false): string {
   return `<span class="st ${streaming || status === ST.pending ? 'pend' : status === ST.err ? 'err' : 'ok'}"></span>`;
 }
@@ -108,6 +110,23 @@ function toolCardHtml(m: RowMeta, ctx: BuildContext): string {
     `${toolStatus(m.status)}${chevron(ctx.expanded)}</div>`;
   const name = m.tool ?? m.name ?? '';
   return hdr + '<div class="sep"></div>' + toolCardBodyHtml(name, tb, { expanded: ctx.expanded, cwd: ctx.cwd, home: ctx.home, subagent: ctx.subagent });
+}
+
+/** A single disclosure above the first command. Its children remain virtualized. */
+export function commandRow(group: CommandGroup, first: boolean, child?: HTMLElement): HTMLElement {
+  const el = document.createElement('div');
+  el.className = 'row command-row';
+  if (first) {
+    const label = group.last - group.first + 1 > group.commands
+      ? tr('Ran {0} commands, renamed chat', group.commands)
+      : tr('Ran {0} commands', group.commands);
+    el.innerHTML = `<button type="button" class="hdr commands" data-act="commands" aria-expanded="${group.open}">${sym('terminal')}<span>${esc(label)}</span>${chevron(group.open)}</button>`;
+  }
+  if (child) {
+    child.classList.remove('row');
+    el.appendChild(child);
+  }
+  return el;
 }
 
 /** A user message (UserMessageView); `status` replaces the time ("Sending…", "Sent"). */
@@ -191,7 +210,12 @@ export function buildRowEl(m: RowMeta, ctx: BuildContext): HTMLElement {
         el.innerHTML = toolCardHtml(m, ctx);
       } else {
         el.className = 'row tool' + (m.mono ? ' mono' : '');
-        el.innerHTML = toolLineHtml(m);
+        if (ctx.grouped) {
+          const rename = m.name === 'set_thread_title';
+          const line = (m.line ?? '').replace(/^\/bin\/(?:zsh|bash|sh) -lc (['"])(.*)\1$/, '$2');
+          const label = rename ? tr('Renamed chat') : tr('Ran');
+          el.innerHTML = `<div class="hdr line" data-t="1">${sym(rename ? 'pencil.line' : 'terminal', 'ti')}${lineLabel(label, line)}</div>`;
+        } else el.innerHTML = toolLineHtml(m);
       }
       break;
     case KIND.system:
@@ -233,7 +257,7 @@ export function isLineMeta(m: RowMeta): boolean {
 
 /** "Thinking…", "Preparing Bash (120 bytes)", or the session's activity (ActivityRow). */
 export function activityHtml(text: string, waiting: boolean): string {
-  return `<div class="activity">${waiting ? sym('hand.raised.fill', 'wait') : '<span class="spin"></span>'}<span class="atext">${esc(text)}</span></div>`;
+  return `<div class="activity">${waiting ? sym('hand.raised.fill', 'wait') : ''}<span class="atext${waiting ? '' : ' shimmer'}">${esc(text)}</span></div>`;
 }
 
 /** What a streaming block that is not text shows (PartialView). */
@@ -243,7 +267,7 @@ export function partialLabel(type: string, name: string | undefined, size: numbe
 }
 
 export function loadingHtml(): string {
-  return '<span class="spin big"></span>';
+  return `<span class="shimmer">${esc(tr('Loading…'))}</span>`;
 }
 
 export function emptyHtml(): string {

@@ -213,6 +213,11 @@ function toolKinds(dir, port) {
     ['ExitPlanMode', { plan: '### Plan\n1. Port the cards\n2. Test them' }, 'Approved', false],
     ['mcp__github__get_issue', { owner: 'o', repo: 'r', issue_number: 1 }, '{}', false],
     ['SomethingElse', { zeta: 1, alpha: 'first' }, 'Failed badly', true],
+    ['mcp__codex_app__set_thread_title', { title: 'Verify package' }, 'OK', false],
+    ['Bash', { command: 'git status' }, 'clean', false],
+    ['run_command', { CommandLine: 'node --version' }, 'v22', false],
+    ['Bash', { command: 'npm run build' }, 'built', false],
+    ['Bash', { command: 'npm test' }, '1 failed', true],
   ];
   const out = [user('Show me every tool'), asst([{ type: 'text', text: md }])];
   calls.forEach(([name, input, result, isError], i) => {

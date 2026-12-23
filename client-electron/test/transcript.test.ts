@@ -5,7 +5,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { TranscriptModel, prettyJSON } from '../src/renderer/transcript/items.ts';
-import { prepareItem, KIND, LONG_TEXT, notificationParts } from '../src/renderer/transcript/prep.ts';
+import { groupCommands, type CommandGroup } from '../src/renderer/transcript/commands.ts';
+import { prepareItem, KIND, LONG_TEXT, notificationParts, ST, type RowMeta } from '../src/renderer/transcript/prep.ts';
 import { lineSummary, toolIcon, toolSummary } from '../src/renderer/transcript/tool-info.ts';
 import { SlotTree } from '../src/renderer/transcript/fenwick.ts';
 import { dotKind, dotTitle, pillLabel } from '../src/renderer/ui/status.ts';
@@ -110,4 +111,38 @@ test('status dot and pill labels', () => {
   assert.equal(pillLabel({ state: 'external', live: true, holder: 'tmux' }), 'Working in tmux');
   assert.equal(pillLabel({ state: 'idle', live: true }), 'Idle · process running');
   assert.equal(pillLabel({ state: 'running', live: true, text: '2 subagents running' }), '2 subagents running');
+});
+
+test('command groups join across pages and live results, keeping failures and other rows separate', () => {
+  const rows = new Map<number, { meta: RowMeta; expanded: boolean; group?: CommandGroup }>();
+  const put = (p: number, tool: string, status: number = ST.ok) =>
+    rows.set(p, { meta: { k: KIND.tool, id: String(p), est: 21, tool, name: tool, status }, expanded: false });
+  const scan = (a: number, b: number) => groupCommands(a, b, p => rows.get(p), (p, g) => { rows.get(p)!.group = g; });
+  const group = (p: number) => rows.get(p)!.group;
+  put(0, 'Bash');
+  put(1, 'run_command');
+  put(2, 'Bash', ST.pending);
+  put(3, 'Bash');
+  put(4, 'Bash', ST.err);
+  put(5, 'Bash');
+  put(6, 'Read');
+  put(7, 'Bash');
+  scan(0, 8);
+  assert.deepEqual(group(0), { first: 0, last: 1, commands: 2, open: false });
+  assert.equal(group(0), group(1));
+  for (let p = 2; p < 8; p++) assert.equal(group(p), undefined);
+  group(0)!.open = true;
+  put(-2, 'Bash');
+  put(-1, 'set_thread_title');
+  scan(-2, 0);
+  assert.deepEqual(group(-2), { first: -2, last: 1, commands: 3, open: true });
+  rows.get(2)!.meta.status = ST.ok;
+  scan(2, 3);
+  assert.deepEqual(group(3), { first: -2, last: 3, commands: 5, open: true });
+  assert.equal(group(3), group(-2));
+  rows.get(2)!.meta.status = ST.err;
+  scan(2, 3);
+  assert.equal(group(2), undefined);
+  assert.equal(group(3), undefined);
+  assert.equal(group(1)?.commands, 3);
 });

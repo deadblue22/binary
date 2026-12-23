@@ -73,25 +73,69 @@ exports.run = async ({ win, evaluate }) => {
   await until('tools session open', `return B.selection.value?.session === ${JSON.stringify(id)} && B.session()?.loaded.value && B.transcript().count >= 18`);
   await sleep(300);
 
-  // A byte count update must not restart the spinner's CSS animation.
+  // A byte count update must not restart the label's CSS animation.
   const continuous = await js(`return (async () => {
     const t = B.transcript();
     const tick = () => new Promise(resolve => requestAnimationFrame(resolve));
-    const spinner = () => t.column.querySelector('.activity .spin');
+    const label = () => t.column.querySelector('.activity .shimmer');
     t.toBottom();
     t.stream('tool_use', '', 'Agent', 'test', 10);
     await tick();
-    const animation = spinner()?.getAnimations()[0];
+    const animation = label()?.getAnimations()[0];
     t.stream('tool_use', '', 'Agent', 'test', 1053);
     await tick();
-    const ok = !!animation && spinner()?.getAnimations()[0] === animation &&
+    const motion = matchMedia('(prefers-reduced-motion: no-preference) and (forced-colors: none)').matches;
+    const ok = (motion ? animation?.animationName === 'text-sweep' && label()?.getAnimations()[0] === animation : !animation) &&
       t.column.querySelector('.activity .atext')?.textContent === 'Preparing Agent (1053 bytes)';
     t.endStream();
     await tick();
     return ok;
   })()`);
-  if (!continuous) throw new Error('the preparing spinner restarted or its byte count did not update');
+  if (!continuous) throw new Error('the preparing shimmer restarted or its byte count did not update');
   log('Preparing Agent: same animation across byte count updates');
+
+  const fades = await js(`return (async () => {
+    const t = B.transcript();
+    t.stream('text', 'Stable **bold** ');
+    await t.settled();
+    await new Promise(resolve => setTimeout(resolve, 220));
+    t.stream('text', 'Stable **bold** 你好');
+    await t.settled();
+    const el = t.column.querySelector('.streaming');
+    const batch = el.querySelector('.stream-fade');
+    const motion = matchMedia('(prefers-reduced-motion: no-preference) and (forced-colors: none)').matches;
+    const ok = batch?.textContent === '你好' && batch.getAnimations().length === Number(motion) && !el.querySelector('strong .stream-fade');
+    t.stream('text', 'Stable **bold** 你好 World');
+    await t.settled();
+    const result = ok && el.textContent === 'Stable bold 你好 World' && el.querySelector('strong').textContent === 'bold';
+    const thought = 'x'.repeat(610);
+    t.stream('thinking', thought);
+    await t.settled();
+    t.stream('thinking', thought + '追加');
+    await t.settled();
+    const tail = t.column.querySelector('.ptail');
+    const suffix = tail?.querySelector('.stream-fade')?.textContent;
+    t.endStream();
+    return result && suffix === '追加' && tail.textContent.length === 600;
+  })()`);
+  if (!fades) throw new Error('new text did not fade independently of earlier Markdown');
+  log('stream: new suffix fades without replaying earlier Markdown');
+
+  const group = `B.transcript().column.querySelector('.commands')`;
+  await until('folded commands', `return ${group}?.textContent === 'Ran 3 commands, renamed chat' &&
+    !B.transcript().column.querySelector('.command-row .tool') && !!B.transcript().items().find(r => r.meta.tool === 'Bash' && r.el?.querySelector('.st.err'))`);
+  await shot('commands-folded');
+  await click(group);
+  await until('command group open', `return ${group}?.ariaExpanded === 'true' &&
+    B.transcript().column.querySelectorAll('.command-row .tool').length === 4`);
+  await shot('commands-open');
+  await click(`B.transcript().column.querySelectorAll('.command-row .hdr.line')[1]`);
+  await until('nested card', `return B.transcript().column.querySelector('.command-row .cbody')?.textContent.includes('clean')`);
+  await click(group);
+  await until('folded with card', `return ${group}?.ariaExpanded === 'false' && !B.transcript().column.querySelector('.command-row .tool')`);
+  await js(`const t = B.transcript(); return t.jump(t.items().find(r => r.meta.tool === 'run_command').meta.id, { open: true })`);
+  await until('jump inside a folded group', `return [...B.transcript().column.querySelectorAll('.command-row .cbody')].some(el => el.textContent.includes('v22'))`);
+  log('commands: folded, opened a nested tool, folded again and revealed a hidden hit');
 
   // 1. Every tool card: open each row, bring it into view, read its card.
   const want = {
@@ -112,7 +156,7 @@ exports.run = async ({ win, evaluate }) => {
     get_issue: (c) => c.box[0].includes('"issue_number" : 1') && c.icon.includes('puzzlepiece'),
     SomethingElse: (c) => c.error && c.result === 'Failed badly' && c.stroke && c.icon.includes('wrench'),
   };
-  const ids = await js(`return B.transcript().items().filter((r) => r.meta.k === 3 && !r.meta.card).map((r) => r.meta.id)`);
+  const ids = await js(`return B.transcript().items().filter((r) => r.meta.k === 3 && !r.meta.card && !r.group && !(r.meta.tool === 'Bash' && r.meta.status === 1)).map((r) => r.meta.id)`);
   if (ids.length !== Object.keys(want).length) throw new Error(`tool rows: ${ids.length}`);
   const seen = [];
   for (const rid of ids) {

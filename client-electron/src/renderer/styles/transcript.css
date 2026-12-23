@@ -38,10 +38,6 @@
 .sym { flex: none; display: inline-block; width: 1em; height: 1em; background: currentColor; -webkit-mask: var(--icon) center / contain no-repeat; vertical-align: -0.125em; }
 .sym.chev { width: 10px; height: 10px; transition: transform 0.15s ease-out; }
 .sym.chev.down { transform: rotate(90deg); }
-.spin { flex: none; display: inline-block; width: 10px; height: 10px; border: 1.5px solid var(--text-faint); border-top-color: transparent; border-radius: 50%; animation: spin 0.9s linear infinite; box-sizing: border-box; }
-.spin.big { width: 16px; height: 16px; border-width: 2px; }
-@keyframes spin { to { transform: rotate(360deg); } }
-
 .t-focus { color: var(--focus); }
 .t-running { color: var(--running); }
 .t-success { color: var(--success); }
@@ -61,7 +57,7 @@ html:not(.inactive) .transcript .btn.ghost:hover { background: var(--hover); col
 /* ---- collapsed lines (NativeLineCell): 21 px, caption, icon 14 wide --------------------- */
 
 .transcript .hdr { user-select: none; }
-.transcript .hdr.line, .transcript .hdr.think {
+.transcript .hdr.line, .transcript .hdr.think, .transcript .hdr.commands {
   box-sizing: border-box;
   height: var(--line-row);
   display: flex;
@@ -84,12 +80,25 @@ html:not(.inactive) .transcript .btn.ghost:hover { background: var(--hover); col
 .transcript .st.ok { --icon: var(--i-ok); color: color-mix(in srgb, var(--success) 85%, transparent); }
 .transcript .st.err { --icon: var(--i-err); color: var(--danger); }
 .transcript .st.pend { --icon: var(--i-dashed); color: var(--text-faint); }
-.transcript .column.busy .st.pend { -webkit-mask: none; background: none; box-sizing: border-box; width: 11px; height: 11px; border: 1.5px solid var(--text-faint); border-top-color: transparent; border-radius: 50%; animation: spin 0.9s linear infinite; }
 .transcript .hdr.line .st { margin-left: auto; }
 .transcript .hdr.line::after { content: ""; flex: none; width: 10px; height: 10px; background: var(--text-muted); -webkit-mask: var(--i-chev) center / contain no-repeat; visibility: hidden; }
 html:not(.inactive) .transcript .hdr.line:hover { background: color-mix(in srgb, var(--hover) 60%, transparent); }
 html:not(.inactive) .transcript .hdr.line:hover :is(.a, .b) { color: var(--text-muted); }
 html:not(.inactive) .transcript .hdr.line:hover::after { visibility: visible; }
+
+/* A folded run occupies one normal line. The guide continues across the 2px row gaps. */
+.transcript .hdr.commands { border: 0; background: none; font-family: inherit; max-width: 100%; color: var(--text-muted); cursor: pointer; }
+.transcript .commands > :nth-child(2) { overflow: hidden; text-overflow: ellipsis; }
+.transcript .commands > :first-child { width: 14px; }
+.transcript .commands[aria-expanded=true] { margin-bottom: 2px; }
+html:not(.inactive) .transcript .hdr.commands:hover { background: var(--hover); color: var(--text); }
+.transcript .command-row > .tool { margin-left: 22px; }
+.transcript .command-row .hdr.line { color: var(--text-muted); }
+.transcript .command-row .hdr.line .nm { font-weight: inherit; }
+.transcript .command-row .hdr.line::after { margin-left: auto; }
+.transcript .command-row::before { content: ""; position: absolute; left: 12px; top: -2px; bottom: 0; width: 1px; background: var(--border); }
+.transcript .command-row:has(.commands)::before { top: calc(var(--line-row) + 2px); }
+.transcript .command-row:has(.commands[aria-expanded=false])::before { display: none; }
 
 /* Thinking (ThinkingView): sparkle, "Thinking", chevron; the line takes clicks up to its chevron. */
 .transcript .hdr.think { width: fit-content; }
@@ -103,8 +112,8 @@ html:not(.inactive) .transcript .hdr.line:hover::after { visibility: visible; }
 
 /* ---- tool card (ToolCallView opened, TodoWrite) ---------------------------------------------- */
 
-.transcript .row.tool.card { box-sizing: border-box; border: 1px solid var(--border); border-radius: var(--card-radius); background: var(--surface); overflow: hidden; }
-.transcript .row.tool.card.err { border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
+.transcript .tool.card { box-sizing: border-box; border: 1px solid var(--border); border-radius: var(--card-radius); background: var(--surface); overflow: hidden; }
+.transcript .tool.card.err { border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
 .transcript .hdr.ch { display: flex; align-items: center; gap: 9px; padding: 7px 10px; line-height: calc(var(--callout) * 1.19 + var(--line-spacing, 6px) * 0.8); font-size: var(--callout); white-space: nowrap; }
 .transcript .tile { flex: none; width: calc(22px * min(var(--scale, 1.115), 1.25)); height: calc(22px * min(var(--scale, 1.115), 1.25)); border-radius: calc(6.2px * min(var(--scale, 1.115), 1.25)); display: inline-flex; align-items: center; justify-content: center; font-size: 13.5px; background: color-mix(in srgb, currentColor 13%, transparent); }
 .transcript .ttl { flex: none; font-weight: 600; color: var(--text); }
@@ -226,13 +235,26 @@ html:not(.inactive) .transcript .row.note.has-body:not(.open) .nhdr:hover { back
 
 /* ---- rows around the transcript ------------------------------------------------------------------------- */
 
-.transcript .row.loading { display: flex; justify-content: center; height: 16px; align-items: center; }
+.transcript .row.loading { font-size: var(--caption); color: var(--text-muted); display: flex; justify-content: center; height: 16px; align-items: center; }
 .transcript .row.empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding-top: 60px; font-size: var(--callout); line-height: calc(var(--callout) * 1.19 + var(--line-spacing, 6px) * 0.8); color: var(--text-faint); }
 .transcript .row.empty .huge { font-size: 28px; }
 /* ActivityRow, PartialView */
 .transcript .row.activity-row { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .transcript .activity { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; box-sizing: border-box; padding: 6px 12px; border-radius: 999px; background: var(--surface-alt); font-size: var(--callout); line-height: 18px; color: var(--text-muted); }
-.transcript .activity .spin { width: 14px; height: 14px; border-width: 2px; }
+/* Keep the base label legible throughout the sweep in both light and dark themes. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .transcript .shimmer,
+  .transcript .column.busy .hdr:has(> .st.pend) :is(.nm, .ttl) {
+    background: linear-gradient(105deg, var(--text-muted) 36%, var(--text) 50%, var(--text-muted) 64%) 100% 0 / 260% 100% no-repeat;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    animation: text-sweep 1.8s linear infinite;
+  }
+  .transcript .column.busy .st.pend { visibility: hidden; }
+  .transcript .stream-fade { animation: stream-in 180ms ease-out; }
+}
+@keyframes text-sweep { 0% { background-position: 100% 0; } 85%, 100% { background-position: 0 0; } }
+@keyframes stream-in { from { opacity: 0.16; } to { opacity: 1; } }
 .transcript .activity .wait { color: var(--warning); font-size: 14px; }
 .transcript .atext { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .transcript .ptail { padding-left: 12px; font-size: var(--callout); line-height: calc(var(--callout) * 1.19 + var(--line-spacing, 6px) * 0.8); color: var(--text-faint); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }

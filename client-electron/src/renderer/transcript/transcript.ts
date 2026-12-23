@@ -27,8 +27,9 @@ import { SlotTree } from './fenwick.ts';
 import { fillThumb, loadImage } from './images.ts';
 import { closeImageViewer, showImageViewer } from './image-viewer.tsx';
 import { KIND, ST, type Kind, type RowMeta, type ToolBody } from './prep.ts';
-import { activityHtml, buildRowEl, installIconStyles, emptyHtml, fillUserText, highlight, isLineMeta, loadingHtml, partialLabel, skipsHighlight, toolLineHtml, userHtml } from './rows.ts';
-import { StreamingMarkdown } from './stream.ts';
+import { groupCommands, type CommandGroup } from './commands.ts';
+import { activityHtml, buildRowEl, commandRow, installIconStyles, emptyHtml, fillUserText, highlight, isLineMeta, loadingHtml, partialLabel, skipsHighlight, toolLineHtml, userHtml } from './rows.ts';
+import { StreamFade, StreamingMarkdown } from './stream.ts';
 import type { PackedOp, PackedRows } from './worker-protocol.ts';
 
 const decoder = new TextDecoder();
@@ -42,7 +43,7 @@ export const AT_BOTTOM = 40;
 /** The kind of rows around the items. */
 export const EXTRA = 9 as Kind;
 
-type RowEl = HTMLElement & { _row?: Row };
+type RowEl = HTMLElement & { _row?: Row; _thinkingFade?: StreamFade };
 
 export type Extra =
   | { t: 'loading' }
@@ -67,7 +68,8 @@ export interface Row {
   pos: number;
   /** 0 head, 1 item, 2 foot. */
   zone: 0 | 1 | 2;
-  /** An item removed from the transcript (its slot is 0 until the next reset). */
+  group?: CommandGroup;
+  /** Zero-height slot, either removed or folded into a command group. */
   hidden?: boolean;
   extra?: Extra;
   /** The streaming text row's renderer (its element lives as long as the stream). */
@@ -328,10 +330,10 @@ export class Transcript {
   /** The first item of an entry: its uuid, or uuid-<block> (Swift: id == uuid || id.hasPrefix(uuid + "-")). */
   rowForEntry(uuid: string): Row | undefined {
     const r = this.ids.get(uuid);
-    if (r && !r.hidden) return r;
+    if (r && (!r.hidden || r.group)) return r;
     for (let b = 0; b < 128; b++) {
       const x = this.ids.get(`${uuid}-${b}`);
-      if (x && !x.hidden) return x;
+      if (x && (!x.hidden || x.group)) return x;
     }
     return undefined;
   }
@@ -341,7 +343,7 @@ export class Transcript {
     const out: Row[] = [];
     for (let p = this.lo; p < this.hi; p++) {
       const r = this.itemAt(p)!;
-      if (!r.hidden) out.push(r);
+      if (!r.hidden || r.group) out.push(r);
     }
     return out;
   }
@@ -396,7 +398,7 @@ export class Transcript {
     return !!this.partial;
   }
 
-  /** The session is busy (tool calls without a result spin) and what it is doing (the activity row). */
+  /** The session is busy (pending tool names shimmer) and what it is doing (the activity row). */
   setBusy(busy: boolean, activity?: string | null, waiting = false): void {
     if (busy !== this.busy) {
       this.busy = busy;
@@ -448,6 +450,7 @@ export class Transcript {
   // ---- geometry ------------------------------------------------------------------------------
 
   private isFixed(r: Row): boolean {
+    if (r.group && r.pos === r.group.first) return !r.group.open;
     return r.zone === 1 && !r.expanded && isLineMeta(r.meta);
   }
 
@@ -459,7 +462,8 @@ export class Transcript {
   private gapBelow(r: Row): number {
     if (r.zone === 1) {
       if (r.hidden) return 0;
-      for (let p = r.pos + 1; p < this.hi; p++) {
+      const end = r.group && !r.group.open ? r.group.last : r.pos;
+      for (let p = end + 1; p < this.hi; p++) {
         const n = this.itemAt(p)!;
         if (n.hidden) continue;
         return isQuietKind(r.meta.k) && isQuietKind(n.meta.k) ? 2 : this.gap;
@@ -491,7 +495,11 @@ export class Transcript {
 
   /** The last item that takes space (its gap depends on what follows). */
   private lastVisiblePos(): number {
-    for (let p = this.hi - 1; p >= this.lo; p--) if (!this.itemAt(p)!.hidden) return p;
+    for (let p = this.hi - 1; p >= this.lo; p--) {
+      const r = this.itemAt(p)!;
+      if (!r.hidden) return p;
+      if (r.group) return r.group.first;
+    }
     return -1;
   }
 
@@ -568,14 +576,16 @@ export class Transcript {
     if (r.stream) return r.el!;
     let el: RowEl;
     if (r.extra) el = this.buildExtra(r.extra);
+    else if (r.group && !r.group.open) return commandRow(r.group, true);
     else {
       el = buildRowEl(r.meta, {
-        body: this.body(r), expanded: r.expanded, cwd: this.cwd, home: this.home, subagent: this.hooks.hasSubagent,
+        body: this.body(r), expanded: r.expanded, grouped: !!r.group, cwd: this.cwd, home: this.home, subagent: this.hooks.hasSubagent,
       });
       if (r.meta.k === KIND.user && r.meta.images?.length) this.loadThumbs(el, r.meta.images);
       const m = this.marks;
       const id = r.meta.id;
       if (m.query && m.matches.has(id) && !skipsHighlight(r.meta, r.expanded)) highlight(el, m.query, m.selected === id);
+      if (r.group) el = commandRow(r.group, r.pos === r.group.first, el);
       if (m.selected === id) el.classList.add('marked');
       if (this.flashId === id) el.classList.add('flash');
     }
@@ -614,7 +624,7 @@ export class Transcript {
     return el;
   }
 
-  /** Keep the spinner mounted as tool bytes or thinking text arrive, so its animation keeps running. */
+  /** Keep the shimmering label mounted as tool bytes or thinking text arrive, so its animation keeps running. */
   private renderActivity(el: RowEl, x: Extract<Extra, { t: 'activity' | 'partial' }>): void {
     const thinking = x.t === 'partial' && x.kind === 'thinking';
     const waiting = x.t === 'activity' && x.waiting;
@@ -626,16 +636,21 @@ export class Transcript {
       el.querySelector('.atext')!.textContent = label;
     }
     if (thinking) {
-      const text = x.text.trim().slice(-600);
-      const tail = el.querySelector('.ptail');
-      if (!text) tail?.remove();
-      else if (tail) tail.textContent = text;
-      else {
-        const div = document.createElement('div');
-        div.className = 'ptail';
-        div.textContent = text;
-        el.appendChild(div);
+      const full = x.text.trim();
+      let tail = el.querySelector<HTMLElement>('.ptail');
+      if (!full) {
+        tail?.remove();
+        el._thinkingFade = undefined;
+        return;
       }
+      if (!tail) {
+        tail = document.createElement('div');
+        tail.className = 'ptail';
+        el.appendChild(tail);
+      }
+      const offset = Math.max(0, full.length - 600);
+      tail.textContent = full.slice(offset);
+      (el._thinkingFade ??= new StreamFade()).paint(tail, offset);
     }
   }
 
@@ -732,6 +747,12 @@ export class Transcript {
     const sel = window.getSelection();
     const selecting = !!sel && !sel.isCollapsed && rowEl!.contains(sel.anchorNode);
     const act = (target.closest('[data-act]') as HTMLElement | null)?.dataset.act;
+    if (act === 'commands' && r.group) {
+      // For a long run, keep the disclosure in view instead of jumping past it.
+      if (!r.group.open && (r.group.last - r.pos + 2) * (this.lineH + 2) > this.vh) this.follow = false;
+      this.setGroupOpen(r.group, !r.group.open);
+      return;
+    }
     if (act === 'output') {
       if (r.meta.task) this.hooks.viewOutput?.(r.meta.task, r.meta.line ?? '');
       return;
@@ -781,6 +802,7 @@ export class Transcript {
 
   /** Opens or closes a row (a card, thinking, a notification's body, a long message); in the same frame. */
   toggle(r: Row, open = !r.expanded): void {
+    if (open && r.group && !r.group.open) this.setGroupOpen(r.group, true);
     if (r.zone !== 1 || open === r.expanded) return;
     r.expanded = open;
     this.expansion.set(r.meta.id, open);
@@ -825,6 +847,7 @@ export class Transcript {
 
   /** Centers a row in the next frame, measured (TableTranscript.reveal); stops following the end. */
   center(r: Row): void {
+    if (r.group && !r.group.open) this.setGroupOpen(r.group, true);
     this.glide?.drop();
     this.follow = false;
     this.pinNow = false;
@@ -931,6 +954,36 @@ export class Transcript {
     return out;
   }
 
+  private setGroupOpen(group: CommandGroup, open: boolean): void {
+    group.open = open;
+    const first = this.itemAt(group.first)!;
+    for (let p = group.last; p > group.first; p--) {
+      this.itemAt(p)!.hidden = !open;
+      this.updateSlot(p);
+    }
+    this.dirty.add(first);
+    this.toggled.push(first);
+    this.request();
+  }
+
+  private regroup(from: number, to: number): void {
+    groupCommands(from, to, p => p >= this.lo && p < this.hi ? this.itemAt(p) : undefined, (p, group) => {
+      const r = this.itemAt(p)!;
+      const head = p === group?.first;
+      const redraw = head || p === r.group?.first || !!group !== !!r.group;
+      const wasHidden = r.hidden;
+      r.group = group;
+      r.hidden = !!group && !head && !group.open;
+      if (redraw) {
+        this.idleHeights.delete(r);
+        r.mg = -1;
+        if (this.isFixed(r)) r.h = this.lineH;
+        if (r.el) this.dirty.add(r);
+      }
+      if (redraw || wasHidden !== r.hidden) this.updateSlot(p);
+    });
+  }
+
   private applyQueued(changed: Set<Row>): void {
     for (const { ops, buf } of this.queued) {
       for (const op of ops) {
@@ -947,6 +1000,7 @@ export class Transcript {
             this.slots = [];
             this.slotBase = this.tree.base;
             for (const r of rows) this.setItem(r);
+            this.regroup(op.pos, op.pos + rows.length);
             for (const r of rows) this.tree.set(r.pos, this.slotValue(r));
             this.hasMore = op.hasMore;
             this.follow = true;
@@ -964,6 +1018,7 @@ export class Transcript {
             this.room(lo, this.hi);
             this.lo = lo;
             for (const r of rows) this.setItem(r);
+            this.regroup(op.pos, op.pos + rows.length);
             for (const r of rows) this.tree.set(r.pos, this.slotValue(r));
             break;
           }
@@ -980,6 +1035,7 @@ export class Transcript {
             const prevLast = this.lastVisiblePos();
             this.hi = op.pos + rows.length;
             for (const r of rows) this.setItem(r);
+            this.regroup(op.pos, op.pos + rows.length);
             for (const r of rows) this.tree.set(r.pos, this.slotValue(r));
             if (prevLast >= 0) this.updateSlot(prevLast);
             // The final row of the block being streamed has arrived: it replaces the streaming row.
@@ -1002,7 +1058,8 @@ export class Transcript {
             r.buf = buf;
             r.start = nr.start;
             r.end = nr.end;
-            if (r.el) this.rebuild(r);
+            this.regroup(r.pos, r.pos + 1);
+            if (r.el) this.dirty.add(r);
             if (this.isFixed(r)) r.h = this.lineH;
             else r.mg = -1;
             changed.add(r);
@@ -1195,6 +1252,7 @@ export class Transcript {
 
     // Requested DOM changes (open / close).
     for (const r of this.dirty) {
+      if (r.hidden) continue;
       if (r.el) this.rebuild(r);
       r.mg = -1;
       changed.add(r);

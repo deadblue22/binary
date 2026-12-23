@@ -415,7 +415,7 @@ export function NewSessionView({ draft }: { draft: NewSessionDraft }) {
               {!!first.images?.length && <div class="strip">{first.images.map((src) => <img src={src} alt="" />)}</div>}
               {first.text && <div class="bubble"><div class="utext">{first.text}</div></div>}
             </div>
-            <span class="activity" role="status"><span class="spin" />{tr('Preparing {0}', agentName(m.agent.value))}…</span>
+            <span class="activity" role="status"><span class="atext shimmer">{tr('Preparing {0}', agentName(m.agent.value))}…</span></span>
           </div>
         </div>
       ) : <div class="ns-scroll"><Header m={m} /></div>}
