@@ -281,3 +281,46 @@ test('calls: mark seen, folder probe, images through the cache with a 404 rememb
   await s.close();
   rmSync(dir, { recursive: true, force: true });
 });
+
+test('active sessions keep one stream through switches and replay the latest tail, partial and approvals', async t => {
+  const s = await fakeServer();
+  const core = new NetCore();
+  t.after(async () => { core.shutdown(); await s.close(); });
+  const session = { id: 's1', title: 'running', state: 'running', live: true, updatedAt: '2026-12-23T00:00:00Z' };
+  let source: ServerResponse | undefined;
+  s.sessionEvents((_, res) => {
+    source = res;
+    sse(res, { type: 'snapshot', gen: 'A', session, partial: null, permissions: [], entries: [e(1), e(2)], hasMore: false });
+  });
+  core.configure([{ id: 'S', name: 'srv', url: s.url, token: 't', local: false }]);
+  const c = client(core);
+  await until(() => c.msgs.some(m => m.t === 'global' && m.ev.type === 'sessions'));
+  const global = [...s.state.streams][0];
+  sse(global, { type: 'session', session });
+  const stream = await until(() => source);
+  const first = await c.value<number>(c.call('openSession', 'S', 's1', 2));
+  await until(() => c.stream(first).find(m => m.type === 'snapshot'));
+  await c.value(c.call('closeSession', first));
+  const count = c.stream(first).length;
+  sse(stream, { type: 'entries', gen: 'A', entries: [e(3), e(4)] });
+  sse(stream, { type: 'partial', partial: { type: 'text', text: 'still streaming' } });
+  sse(stream, { type: 'permission', permission: { id: 'gone' } });
+  sse(stream, { type: 'permission', permission: { id: 'new' } });
+  sse(stream, { type: 'permission_resolved', id: 'gone' });
+  await sleep(100);
+  assert.equal(c.stream(first).length, count, 'no events to the old view');
+  const second = await c.value<number>(c.call('openSession', 'S', 's1', 2));
+  const replay = c.stream(second).find(ev => ev.type === 'snapshot');
+  assert.ok(replay && replay.type === 'snapshot');
+  assert.deepEqual(JSON.parse(replay.entriesJson), [e(3), e(4)]);
+  assert.equal(replay.hasMore, true);
+  assert.equal(replay.partial?.text, 'still streaming');
+  assert.deepEqual(replay.permissions.map(p => p.id), ['new']);
+  sse(stream, { type: 'entries', gen: 'A', entries: [e(5)] });
+  await until(() => c.stream(second).some(ev => ev.type === 'entries'));
+  assert.equal(s.seen.filter(x => x.url.pathname.endsWith('s1/events')).length, 1);
+  assert.equal(s.seen.filter(x => x.url.pathname.endsWith('/seen')).length, 0);
+  await c.value(c.call('closeSession', second));
+  sse(global, { type: 'removed', id: 's1' });
+  await until(() => stream.destroyed);
+});

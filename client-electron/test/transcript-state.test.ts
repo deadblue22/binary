@@ -188,3 +188,15 @@ test('find reaches messages before a compact summary after a stale cache gets an
   assert.deepEqual(state.pageQuery(300), { before: 201, limit: 300 });
   assert.deepEqual(model.find('needle', { tools: false, thinking: false }), ['u201']);
 });
+
+test('returning to a live session pages from the displayed tail, never from an old scroll position', () => {
+  const state = new TranscriptState();
+  state.snapshot(snap('live', range(601, 660), true));
+  state.page({ gen: 'live', entries: range(301, 600), hasMore: true });
+  state.page({ gen: 'live', entries: range(1, 300), hasMore: false });
+  state.append('live', range(661, 666));
+  state.resumeTail(60);
+  assert.equal(state.entries.length, 60);
+  assert.equal(state.lastSeq, 666);
+  assert.deepEqual(state.pageQuery(300), { before: 607, limit: 300 });
+});

@@ -83,6 +83,38 @@ exports.run = async ({ win, evaluate }) => {
     return;
   }
 
+  // A send from scrollback during a long partial must be at the end on
+  // its first painted frame, including when the next session is slow to open.
+  await open(long);
+  await js(`ctl.handle({ type: 'partial', partial: { type: 'text', messageId: 'long-partial', text: 'previous stream '.repeat(1200) } });
+    return true`);
+  await until('partial drawn', `return !!document.querySelector('.row.streaming')`);
+  await js(`B.transcript().scroller.scrollTop -= 400; return true`);
+  await until('away from end', `return !B.transcript().follow`);
+  const tail = await js(`ctl.showOutgoing({ text: 'outgoing after partial', sent: false });
+    await new Promise(requestAnimationFrame);
+    const b = document.querySelector('.row.outgoing')?.getBoundingClientRect();
+    const prev = document.querySelector('.row.streaming')?.getBoundingClientRect();
+    const viewport = B.transcript().scroller.getBoundingClientRect();
+    return !!b && !!prev && b.top >= prev.bottom && b.bottom <= viewport.bottom + 1 && b.bottom > viewport.top && B.transcript().atBottom`);
+  if (!tail) throw new Error('optimistic send was not at the tail on the first frame');
+  await js(`ctl.handle({ type: 'partial', partial: { type: 'text', messageId: 'new-partial', text: 'the next reply' } });
+    return true`);
+  await until('a new reply follows the outgoing message', `const reply = document.querySelector('.row.streaming');
+    return reply?.textContent.includes('the next reply') &&
+      reply.getBoundingClientRect().top >= document.querySelector('.row.outgoing')?.getBoundingClientRect().bottom`);
+  await js(`const net = window.__binaryNet, invoke = net.invoke.bind(net);
+    net.invoke = (method, args) => method !== 'openSession' ? invoke(method, args) : new Promise(resolve => {
+      window.__finishOpen = () => { net.invoke = invoke; resolve(invoke(method, args)); };
+    });
+    B.select({ server: B.servers.value[0].view.id, session: ${JSON.stringify(chat)} });
+    return true`);
+  await until('loading without previous rows', `return !!window.__finishOpen && !!document.querySelector('.loading-view[role=status]') &&
+    !document.querySelector('.transcript .row') && !document.body.textContent.includes('outgoing after partial')`);
+  await js(`window.__finishOpen(); return true`);
+  await until('new session replaces loading', `return ctl?.loaded.value && !document.querySelector('.loading-view') && B.transcript().count > 0`);
+  log('send after partial at tail on first frame, loading while the new session is delayed');
+
   // Hold A's request until B is visible. A late reply must neither show A's
   // message in B nor clear B's outgoing row. A failed send belongs in A's draft.
   for (const fail of [false, true]) {

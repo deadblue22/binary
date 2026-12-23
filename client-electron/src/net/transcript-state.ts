@@ -200,6 +200,22 @@ export class TranscriptState {
     return { entries: p.entries, hasMore: this.hasMore };
   }
 
+  /** A returning view starts at the retained tail. Its old paging cursor
+   * may be thousands of entries above the rows we still have in memory. */
+  resumeTail(limit: number): void {
+    const current = this.current();
+    if (!current) return;
+    const tail = keepingLast(current, limit);
+    this.epoch++;
+    this.entries = tail.entries.slice();
+    this.hasMore = tail.hasMore;
+    const first = this.entries[0];
+    this.oldest = first && { seq: first.seq, uuid: first.uuid };
+    this.refBase = tail.referenceHistory;
+    this.dropped = new GitHubReferences();
+    this.trimmed = false;
+  }
+
   /** The transcript to keep (memory and disk), or null before any generation is known. */
   current(): CachedTranscript | null {
     const gen = this.gen ?? this.cachedGen;

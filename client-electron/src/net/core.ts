@@ -7,8 +7,10 @@
 import { ApiError, statusText } from './api.ts';
 import { LocalCache } from './cache.ts';
 import { ServerConnection } from './connection.ts';
+import { BackgroundSessions } from './background.ts';
 import { SessionStream } from './session-stream.ts';
-import type { ConnStatus, FolderCheck, NetCalls, NetToRenderer, RendererToNet, ServerConfig, ServerView, SubagentEntries } from '../shared/protocol.ts';
+import { INITIAL_TAIL } from '../shared/protocol.ts';
+import type { ConnStatus, FolderCheck, NetCalls, NetToRenderer, RendererToNet, ServerConfig, ServerView, StreamEvent, SubagentEntries } from '../shared/protocol.ts';
 import type { Entry, TaskOutput } from '../shared/wire.ts';
 import type { Decision, EntriesPage, ForkRequest, GlobalEvent, Layout, McpResponse, SearchResult, SendResult, ServerInfo, SettingsUpdate, SlashCommand, SubagentInfo, Summary, TakeoverResult, UpdateResult, WireImage } from '../shared/wire.ts';
 import type { AgentInfo, CreateSessionRequest, DirListing, GitInfo } from '../shared/wire.ts';
@@ -43,6 +45,7 @@ export class NetCore {
   private clients = new Set<ClientState>();
   private streams = new Map<number, { stream: SessionStream; owner: ClientState; server: string }>();
   private nextSub = 1;
+  private background = new Map<string, BackgroundSessions>();
   /** The latest global state per server, replayed to clients that connect later. */
   private state = new Map<string, ServerCache>();
   /** Images the server said it does not have (404), for the life of the process. */
@@ -66,6 +69,9 @@ export class NetCore {
     for (const [id, c] of this.conns) {
       const next = keep.get(id);
       if (!next || next.url !== c.config.url || next.token !== c.config.token) {
+        this.background.get(id)?.stop();
+        this.background.delete(id);
+        for (const [sub, entry] of this.streams) if (entry.server === id) this.closeSub(sub);
         c.stop();
         this.conns.delete(id);
         this.state.delete(id);
@@ -82,6 +88,10 @@ export class NetCore {
         event: (ev) => this.onGlobal(s.id, ev),
       }, this.lang, this.fetchImpl);
       this.conns.set(s.id, conn);
+      if (conn.api) this.background.set(s.id, new BackgroundSessions(
+        id => [...this.streams.values()].some(v => v.server === s.id && v.stream.session === id),
+        id => this.createStream(s.id, id, INITIAL_TAIL),
+      ));
       this.loadSavedList(s.id, conn);
       conn.start();
     }
@@ -100,6 +110,12 @@ export class NetCore {
   attach(client: NetClient): (msg: RendererToNet) => void {
     const st: ClientState = { client, subs: new Set() };
     this.clients.add(st);
+    if (this.clients.size === 1) {
+      for (const [server, pool] of this.background) {
+        const state = this.state.get(server);
+        if (state?.live && state.sessions) pool.update({ type: 'sessions', sessions: [...state.sessions.values()] });
+      }
+    }
     client.post({ t: 'servers', servers: this.views() });
     for (const s of this.servers) {
       const c = this.conns.get(s.id);
@@ -116,6 +132,7 @@ export class NetCore {
       if (st.client !== client) continue;
       for (const sub of st.subs) this.closeSub(sub);
       this.clients.delete(st);
+      if (!this.clients.size) for (const pool of this.background.values()) pool.stop();
     }
   }
 
@@ -126,6 +143,8 @@ export class NetCore {
   }
 
   shutdown(): void {
+    for (const pool of this.background.values()) pool.stop();
+    this.background.clear();
     this.flush();
     for (const { stream } of this.streams.values()) stream.stop(false);
     this.streams.clear();
@@ -142,6 +161,7 @@ export class NetCore {
     }
     // The server words activity and notices in the language a stream was opened with.
     for (const { stream } of this.streams.values()) stream.restart();
+    for (const pool of this.background.values()) pool.restart();
   }
 
   /** An image from a user message: memory, then disk, then the server. A 404 is remembered for the life of the process. */
@@ -258,6 +278,7 @@ export class NetCore {
       this.saveList(server);
     } else st.other.set(ev.type === 'agentUsage' ? `agentUsage:${ev.agent}` : ev.type, ev);
     this.broadcast({ t: 'global', server, ev });
+    if (this.clients.size) this.background.get(server)?.update(ev);
   }
 
   /** A summary from a session stream: the kept (and saved) list gets it too. */
@@ -291,32 +312,44 @@ export class NetCore {
     return c.api;
   }
 
-  private closeSub(sub: number): void {
+  private createStream(server: string, session: string, tail: number, emit?: (ev: StreamEvent) => void): SessionStream {
+    return new SessionStream(this.api(server), session, tail, emit, {
+      cache: this.cache, server, onSummary: s => this.onStreamSummary(server, s),
+    });
+  }
+
+  private closeSub(sub: number, switching = false): void {
     const s = this.streams.get(sub);
     if (!s) return;
-    s.stream.stop();
     s.owner.subs.delete(sub);
     this.streams.delete(sub);
+    const pool = this.background.get(s.server);
+    const summary = this.state.get(s.server)?.sessions?.get(s.stream.session);
+    if (switching && pool && summary?.state && summary.state !== 'external' && !summary.requiresHandoff) pool.park(s.stream);
+    else s.stream.stop();
   }
 
   private calls(st: ClientState): { [K in keyof NetCalls]: (...args: Parameters<NetCalls[K]>) => Promise<ReturnType<NetCalls[K]>> | ReturnType<NetCalls[K]> } {
     const sid = (s: string) => encodeURIComponent(s);
     return {
       openSession: (server, session, tail) => {
-        const api = this.api(server);
         const sub = this.nextSub++;
-        const stream = new SessionStream(api, session, tail, (ev) => st.client.post({ t: 'stream', sub, ev }), {
-          cache: this.cache, server, onSummary: (s) => this.onStreamSummary(server, s),
-        });
+        const emit = (ev: StreamEvent) => st.client.post({ t: 'stream', sub, ev });
+        const pool = this.background.get(server);
+        const warm = pool?.take(session);
+        const stream = warm ?? this.createStream(server, session, tail, emit);
         this.streams.set(sub, { stream, owner: st, server });
         st.subs.add(sub);
         // The in-memory copy is posted before the reply: the renderer keeps
         // events that arrive before it knows the sub.
-        stream.start();
+        if (warm) {
+          warm.foreground(emit, tail, this.state.get(server)?.sessions?.get(session));
+          pool?.fill();
+        } else stream.start();
         return sub;
       },
       closeSession: (sub) => {
-        if (st.subs.has(sub)) this.closeSub(sub);
+        if (st.subs.has(sub)) this.closeSub(sub, true);
       },
       olderPage: async (sub, limit) => {
         const s = this.streams.get(sub);

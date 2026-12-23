@@ -47,6 +47,8 @@ function fakeTranscript() {
     ended: 0,
     clear() {},
     apply() {},
+    setLoaded() {},
+    async settled() {},
     setBusy() {},
     stream(_k: string, text: string) {
       this.streamed.push(text);
@@ -84,6 +86,12 @@ test('saved copy, then the server: refreshing until a snapshot or delta; rows go
   assert.equal(t.imageUrl!('k/1'), 'app://app/image/S/s1/k%2F1');
   assert.equal(c.loaded.value, false);
   ev({ type: 'cached', hasMore: true, entriesJson: '[1]', count: 1 });
+  assert.equal(c.loaded.value, false, 'receiving cached JSON does not hide the loading hint');
+  const draw = async () => {
+    c.fromWorker({ type: 'ops', view: (posted[0] as { view: number }).view, ops: [], buf: new ArrayBuffer(0), firstSeq: 1 });
+    await tick();
+  };
+  await draw();
   assert.equal(c.loaded.value, true);
   assert.equal(c.refreshing.value, true);
   assert.equal(c.hasMore.value, true);
@@ -93,6 +101,8 @@ test('saved copy, then the server: refreshing until a snapshot or delta; rows go
   assert.equal(c.notice.value, null, 'a dropped link is not a notice');
   ev({ type: 'link', connected: true });
   ev({ type: 'delta', gen: 'g', anchor: 'u1', mode: 'append', hasMore: true, session: summary({ title: 'New' }), partial: null, permissions: [perm('p1')], entriesJson: '[2]', count: 1 });
+  assert.equal(c.refreshing.value, true, 'keep Updating until the delta has been drawn');
+  await draw();
   assert.equal(c.refreshing.value, false);
   assert.equal(c.connected.value, true);
   assert.equal(c.summary.value!.title, 'New');

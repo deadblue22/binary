@@ -14,6 +14,9 @@ import type {
 } from './wire.ts';
 import type { GitHubReference } from './github-refs.ts';
 
+/** Initial transcript window shared by foreground and background subscriptions. */
+export const INITIAL_TAIL = 60;
+
 /** A configured server as renderers see it (no token). */
 export interface ServerView {
   id: string;

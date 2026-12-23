@@ -12,7 +12,7 @@ import { isViewOnly, servers, summaryOf } from '../state/servers.ts';
 import { SessionController } from '../state/session.ts';
 import { TranscriptPane } from '../transcript/pane.ts';
 import type { Transcript } from '../transcript/transcript.ts';
-import { Button, Icon, IconTile, NoticeBar, Spinner } from '../ui/kit.ts';
+import { Button, Icon, IconTile, NoticeBar } from '../ui/kit.ts';
 import { runAction, actionEnabled, shortcutLabel } from '../state/actions.ts';
 import { bridge, hasBridge } from '../ui/bridge.ts';
 import { PermissionCards } from '../composer/permission-card.tsx';
@@ -134,15 +134,14 @@ export function SessionView() {
 
   const attachments = useMemo(() => (ctl ? sessionAttachments(ctl.server, ctl.id) : null), [ctl]);
   const drop = useDrop(ctl, attachments);
+  const loading = ctl ? !ctl.loaded.value && !ctl.outgoing.value.length : !!sub && !sub.loaded.value;
 
   return (
     <main class="detail" {...drop.handlers}>
       {ctl ? <SessionHeader ctl={ctl} /> : sub ? <SubagentHeader ctl={sub} /> : <div class="toolbar drag" />}
       {/* Keyed: the transcript lives in this element, and an unkeyed diff reused it for the header's placeholder when a session gave way to the new-session screen (the transcript was left detached, empty for every later session). */}
-      <div key="transcript-pane" class={'transcript-pane' + (ctl || sub ? '' : ' invisible')} ref={host} />
-      {ctl && !ctl.loaded.value && !ctl.outgoing.value.length && <LoadingView />}
-      {sub && !sub.loaded.value && <LoadingView />}
-      {ctl && <SavedCopyHint ctl={ctl} />}
+      <div key="transcript-pane" class={'transcript-pane' + (!ctl && !sub ? ' invisible' : loading ? ' is-loading' : '')} ref={host} />
+      {loading ? <LoadingView /> : ctl && <SavedCopyHint ctl={ctl} />}
       {/* What the column shows, first match: a new session being set up (a fresh screen for each draft), a subagent, a session, Welcome, nothing selected. */}
       {!ctl && !sub && draft.value && <NewSessionView key={draft.value.serial} draft={draft.value} />}
       {!ctl && !sub && !draft.value && <EmptyDetail />}
@@ -211,9 +210,8 @@ function useDrop(ctl: SessionController | null, attachments: Attachments | null)
 
 function LoadingView() {
   return (
-    <div class="loading-view">
-      <Spinner />
-      <span>{tr('Loading…')}</span>
+    <div class="loading-view" role="status">
+      <span class="shimmer">{tr('Loading…')}</span>
     </div>
   );
 }
@@ -264,8 +262,7 @@ function SavedCopyHint({ ctl }: { ctl: SessionController }) {
   const offline = servers.value.find((x) => x.view.id === ctl.server)?.status.kind !== 'online';
   return (
     <div class="saved-copy" role="status">
-      {offline ? <span class="ic-offline" /> : <Spinner mini />}
-      {offline ? tr('Offline · saved copy') : tr('Updating…')}
+      {offline ? <><span class="ic-offline" />{tr('Offline · saved copy')}</> : <span class="shimmer">{tr('Updating…')}</span>}
     </div>
   );
 }

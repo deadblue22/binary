@@ -11,7 +11,7 @@
 // `refreshing` until the server answers with a snapshot or delta.
 
 import { computed, signal, type ReadonlySignal } from '@preact/signals';
-import { imageUrl, type StreamEvent } from '../../shared/protocol.ts';
+import { INITIAL_TAIL, imageUrl, type StreamEvent } from '../../shared/protocol.ts';
 import type { Decision, McpResponse, PartialBlock, PermissionRequest, SettingsUpdate, SlashCommand, Summary, WireImage } from '../../shared/wire.ts';
 import { tr } from '../../shared/i18n.ts';
 import type { FindOptions } from '../transcript/items.ts';
@@ -24,8 +24,6 @@ import { checkFolder, isViewOnly, markFolderMissing, markSeen, net, servers, sum
 import { canForkSession, levelsFor, provider, scoped, type ScopedInfo } from '../composer/format.ts';
 import { SettingSteps } from '../composer/steps.ts';
 
-/** Entries the first snapshot asks for (Swift: TranscriptWindow.initial). */
-export const INITIAL_TAIL = 60;
 export const PAGE = 300;
 /** A session shown with the app in front is marked seen after this pause (a running turn changes it every few seconds). */
 export const SEEN_DELAY = 1500;
@@ -171,23 +169,28 @@ export class SessionController {
     try {
       this.sub = await net.call.openSession(this.server, this.id, INITIAL_TAIL);
     } catch (err) {
+      this.loaded.value = true;
       this.notice.value = (err as Error).message;
       return;
     }
     if (this.closed) {
-      net.offStream(this.sub);
-      void net.call.closeSession(this.sub);
+      this.releaseStream();
       return;
     }
     net.onStream(this.sub, (ev) => this.handle(ev));
   }
 
+  private releaseStream(): void {
+    const sub = this.sub;
+    net.offStream(sub);
+    // Events in flight can still enter the early-event buffer until the
+    // network process acknowledges the close. Discard them with this view.
+    void net.call.closeSession(sub).then(() => net.offStream(sub));
+  }
+
   close(): void {
     this.closed = true;
-    if (this.sub) {
-      net.offStream(this.sub);
-      void net.call.closeSession(this.sub);
-    }
+    if (this.sub) this.releaseStream();
     closeWorkerView(this.view);
     this.unwatch();
     this.stopSeen();
@@ -222,14 +225,27 @@ export class SessionController {
         if (!this.partial.value) this.tr.endStream();
       }
       if (!this.inflight) for (const f of this.drained.splice(0)) f();
-      this.loaded.value = true;
       this.tr.setLoaded(true);
+      if (!this.loaded.peek() || this.refreshing.peek()) this.afterDraw();
       this.rowsVersion.value++;
     } else if (m.type === 'settled') {
       this.settled(m.ids);
     } else if (m.type === 'error') {
+      this.loaded.value = true;
+      this.refreshing.value = false;
       this.notice.value = m.message;
     }
+  }
+
+  /** Receiving JSON is not the same as having the new session on screen.
+   * Keep the loading / sync hint until the worker's rows have been laid out. */
+  private afterDraw(): void {
+    const confirmed = !!this.gen && !this.inflight;
+    void this.tr.settled().then(() => {
+      if (this.closed) return;
+      this.loaded.value = true;
+      if (confirmed) this.refreshing.value = false;
+    });
   }
 
   private settled(ids: string[]): void {
@@ -308,6 +324,7 @@ export class SessionController {
           this.notice.value = tr(COULD_NOT_LOAD);
         }
         if (ev.notFound) {
+          this.loaded.value = true;
           this.notice.value = tr('Session not found');
           break;
         }
@@ -317,7 +334,6 @@ export class SessionController {
         this.hasMore.value = ev.hasMore;
         this.post({ type: 'snapshot', view: this.view, json: ev.entriesJson, hasMore: ev.hasMore, cached: true });
         this.refreshing.value = true;
-        this.loaded.value = true;
         break;
       case 'snapshot':
         if (this.notice.peek() === tr(COULD_NOT_LOAD)) this.notice.value = null;
@@ -327,7 +343,6 @@ export class SessionController {
         this.permissions.value = ev.permissions;
         this.setSummary(ev.session);
         this.setPartial(ev.partial);
-        this.refreshing.value = false;
         break;
       case 'delta':
         this.gen = ev.gen;
@@ -338,8 +353,7 @@ export class SessionController {
         this.permissions.value = ev.permissions;
         this.setSummary(ev.session);
         this.setPartial(ev.partial);
-        this.refreshing.value = false;
-        this.loaded.value = true;
+        if (!this.inflight) this.afterDraw();
         break;
       case 'entries':
         if (ev.gen !== this.gen) return;

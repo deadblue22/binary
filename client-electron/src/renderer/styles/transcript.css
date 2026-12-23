@@ -5,6 +5,8 @@
    engine adds the gaps), the column min(width, reading width) - 2 x gutter. */
 
 .transcript-pane { position: relative; display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; }
+/* Keep the find field focusable while a remote transcript loads. */
+.transcript-pane.is-loading > .transcript { visibility: hidden; }
 .transcript {
   position: relative;
   flex: 1 1 auto;
@@ -243,6 +245,7 @@ html:not(.inactive) .transcript .row.note.has-body:not(.open) .nhdr:hover { back
 .transcript .activity { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; box-sizing: border-box; padding: 6px 12px; border-radius: 999px; background: var(--surface-alt); font-size: var(--callout); line-height: 18px; color: var(--text-muted); }
 /* Keep the base label legible throughout the sweep in both light and dark themes. */
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .detail .shimmer,
   .transcript .shimmer,
   .transcript .column.busy .hdr:has(> .st.pend) :is(.nm, .ttl) {
     background: linear-gradient(105deg, var(--text-muted) 36%, var(--text) 50%, var(--text-muted) 64%) 100% 0 / 260% 100% no-repeat;

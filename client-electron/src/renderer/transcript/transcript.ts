@@ -2,8 +2,8 @@
 // TableTranscript). Only rows near the viewport exist as DOM.
 //
 // Rows, top to bottom (TableTranscript's TableRow): a loading row while older
-// pages exist, "No messages yet", the transcript's items, messages being sent,
-// then the streaming block or the session's activity. Items are keyed by a
+// pages exist, "No messages yet", the transcript's items, the streaming
+// block, messages being sent and the session's activity. Items are keyed by a
 // position that never changes (items.ts), and each has a slot (its height
 // plus the gap below it) in a tree with room at both ends (SlotTree), so
 // offsets, "row at offset" and a page of history are O(log n) per row and
@@ -209,8 +209,9 @@ export class Transcript {
   private raf: (() => void) | null = null;
   private busy = false;
   private loaded = false;
-  private outgoing: Extra[] = [];
-  private partial: Extra | null = null;
+  private outgoing: Extract<Extra, { t: 'outgoing' }>[] = [];
+  private partial: Extract<Extra, { t: 'partial' }> | null = null;
+  private beforePartial = new Set<string>();
   private activity: Extra | null = null;
   private extrasDirty = true;
   private marks: Marks = { query: '', matches: new Set(), selected: null };
@@ -380,6 +381,9 @@ export class Transcript {
 
   /** Shows a streaming block; `text` is the whole block so far. */
   stream(kind: StreamKind, text: string, name?: string, msg?: string, size = 0): void {
+    if (!this.partial || this.partial.kind !== kind || this.partial.msg !== msg) {
+      this.beforePartial = new Set(this.outgoing.map(m => m.id));
+    }
     this.partial = { t: 'partial', kind, text, name, size, msg };
     this.extrasDirty = true;
     this.request();
@@ -423,6 +427,9 @@ export class Transcript {
 
   /** Messages sent from here that the transcript does not show yet ("Sending…", "Sent"). */
   setOutgoing(list: { id: string; text: string; sent: boolean; images?: string[] }[]): void {
+    // Follow a new send immediately, but never override a reader's scroll
+    // just because an acknowledgement arrived.
+    if (list.length > this.outgoing.length) this.toBottom();
     this.outgoing = list.map((m) => ({ t: 'outgoing', ...m }));
     this.extrasDirty = true;
     this.request();
@@ -436,6 +443,8 @@ export class Transcript {
   /** Jumps to the end and follows new content again ("Latest"). */
   toBottom(): void {
     this.glide?.drop();
+    this.glideTarget = null;
+    this.written = -1;
     this.follow = true;
     this.pinNow = true;
     this.reveal = null;
@@ -1096,9 +1105,13 @@ export class Transcript {
     const wantHead: Extra[] = [];
     if (this.hasMore) wantHead.push({ t: 'loading' });
     if (this.loaded && this.hi === this.lo && !this.partial && !this.busy && !this.outgoing.length) wantHead.push({ t: 'empty' });
+    // A steer sent while a long reply streams belongs *after* that reply.
+    // Otherwise its bubble first appears above the entire unfinished block.
     const wantFoot: Extra[] = [...this.outgoing];
-    if (this.partial) wantFoot.push(this.partial);
-    else if (this.activity) wantFoot.push(this.activity);
+    if (this.partial) {
+      const i = this.outgoing.findIndex(m => !this.beforePartial.has(m.id));
+      wantFoot.splice(i < 0 ? wantFoot.length : i, 0, this.partial);
+    } else if (this.activity) wantFoot.push(this.activity);
     const lastBefore = this.lastVisiblePos();
     const footWas = this.foot.length;
     this.head = this.diffExtras(this.head, wantHead, 0, changed);

@@ -14,7 +14,7 @@ import { ApiError, Backoff, sleep, type ApiClient } from './api.ts';
 import type { LocalCache } from './cache.ts';
 import { TranscriptState } from './transcript-state.ts';
 import type { OlderPage, StreamEvent } from '../shared/protocol.ts';
-import type { EntriesPage, SessionEvent, Summary } from '../shared/wire.ts';
+import type { EntriesPage, PartialBlock, PermissionRequest, SessionEvent, Summary } from '../shared/wire.ts';
 
 export interface SessionStreamOptions {
   compress?: boolean;
@@ -38,10 +38,14 @@ export class SessionStream {
 
   private readonly api: ApiClient;
   private readonly tail: number;
-  private readonly emit: (ev: StreamEvent) => void;
+  private emit?: (ev: StreamEvent) => void;
+  private link?: Extract<StreamEvent, { type: 'link' }>;
+  private summary?: Summary;
+  private partial: PartialBlock | null = null;
+  private permissions: PermissionRequest[] = [];
   private readonly opts: SessionStreamOptions;
 
-  constructor(api: ApiClient, session: string, tail: number, emit: (ev: StreamEvent) => void, opts: SessionStreamOptions = {}) {
+  constructor(api: ApiClient, session: string, tail: number, emit: ((ev: StreamEvent) => void) | undefined, opts: SessionStreamOptions = {}) {
     this.api = api;
     this.session = session;
     this.tail = tail;
@@ -60,6 +64,33 @@ export class SessionStream {
       if (t) this.showSaved(t);
     }
     void this.run(this.ctl.signal);
+  }
+
+  /** Keep the subscription, but never post into a closed renderer subscription. */
+  background(): void {
+    this.emit = undefined;
+    this.state.epoch++; // invalidate outstanding page and reference reads
+  }
+
+  /** Replay one coherent tail to the new view without reconnecting. */
+  foreground(emit: (ev: StreamEvent) => void, limit: number, latest?: Summary): void {
+    this.emit = emit;
+    if (this.link) emit(this.link);
+    const state = this.state;
+    if (!state.gen && !state.entries.length) return;
+    // An in-flight delta can refer to an older anchor in the saved copy.
+    if (state.gen) state.resumeTail(limit);
+    const rows = { hasMore: state.hasMore, entriesJson: JSON.stringify(state.entries), count: state.entries.length };
+    if (state.gen && this.summary) {
+      emit({ type: 'snapshot', gen: state.gen, ...rows, session: latest ?? this.summary, partial: this.partial, permissions: this.permissions });
+    } else {
+      emit({ type: 'cached', ...rows });
+    }
+  }
+
+  private status(ev: Extract<StreamEvent, { type: 'link' }>): void {
+    this.link = ev;
+    this.emit?.(ev);
   }
 
   /** Stops it; the transcript is written to the cache now (unless `save` is false). */
@@ -82,7 +113,7 @@ export class SessionStream {
 
   private showSaved(t: Parameters<TranscriptState['showSaved']>[0]): void {
     if (!this.state.showSaved(t)) return;
-    this.emit({ type: 'cached', hasMore: t.hasMore, entriesJson: JSON.stringify(t.entries), count: t.entries.length });
+    this.emit?.({ type: 'cached', hasMore: t.hasMore, entriesJson: JSON.stringify(t.entries), count: t.entries.length });
   }
 
   private save(flush = false): void {
@@ -107,9 +138,10 @@ export class SessionStream {
       let linked = false;
       try {
         await this.api.stream(`/sessions/${encodeURIComponent(this.session)}/events`, this.state.query(this.tail, this.opts.compress !== false), attempt.signal, (m) => {
+          if (signal.aborted || attempt.signal.aborted) return;
           if (!linked) {
             linked = true;
-            this.emit({ type: 'link', connected: true });
+            this.status({ type: 'link', connected: true });
           }
           backoff.reset();
           this.handle(m.data);
@@ -118,7 +150,7 @@ export class SessionStream {
         if (signal.aborted) return;
         if (!attempt.signal.aborted) {
           const e = err instanceof ApiError ? err : new ApiError(String(err), 0, true);
-          this.emit({ type: 'link', connected: false, error: e.message, apiError: !e.network, notFound: e.status === 404 });
+          this.status({ type: 'link', connected: false, error: e.message, apiError: !e.network, notFound: e.status === 404 });
           if (e.status === 404) return;
         }
       } finally {
@@ -146,11 +178,28 @@ export class SessionStream {
     } catch {
       return;
     }
+    // Partial text and approval cards are not transcript entries. Keep their
+    // latest values so returning to a running turn needs no new server event.
+    switch (ev.type) {
+      case 'snapshot':
+      case 'delta':
+        this.summary = ev.session;
+        this.partial = ev.partial;
+        this.permissions = ev.permissions;
+        break;
+      case 'session': this.summary = ev.session; break;
+      case 'partial': this.partial = ev.partial; break;
+      case 'permissions': this.permissions = ev.permissions; break;
+      case 'permission':
+        if (!this.permissions.some(p => p.id === ev.permission.id)) this.permissions = [...this.permissions, ev.permission];
+        break;
+      case 'permission_resolved': this.permissions = this.permissions.filter(p => p.id !== ev.id); break;
+    }
     switch (ev.type) {
       case 'snapshot':
         this.state.snapshot(ev);
         this.opts.onSummary?.(ev.session);
-        this.emit({
+        this.emit?.({
           type: 'snapshot', gen: ev.gen, hasMore: ev.hasMore, session: ev.session, partial: ev.partial,
           permissions: ev.permissions, entriesJson: JSON.stringify(ev.entries), count: ev.entries.length,
         });
@@ -159,7 +208,7 @@ export class SessionStream {
       case 'delta': {
         const r = this.state.delta(ev);
         this.opts.onSummary?.(ev.session);
-        this.emit({
+        this.emit?.({
           type: 'delta', gen: ev.gen, anchor: ev.anchor, session: ev.session, partial: ev.partial, permissions: ev.permissions,
           mode: r.mode, hasMore: r.mode === 'replace' ? r.hasMore : this.state.hasMore, entriesJson: JSON.stringify(r.entries), count: r.entries.length,
         });
@@ -169,16 +218,16 @@ export class SessionStream {
       case 'entries': {
         const fresh = this.state.append(ev.gen, ev.entries);
         if (!fresh) return;
-        this.emit({ type: 'entries', gen: ev.gen, entriesJson: JSON.stringify(fresh), count: fresh.length });
+        this.emit?.({ type: 'entries', gen: ev.gen, entriesJson: JSON.stringify(fresh), count: fresh.length });
         this.save();
         break;
       }
       case 'session':
         this.opts.onSummary?.(ev.session);
-        this.emit(ev);
+        this.emit?.(ev);
         break;
       default:
-        this.emit(ev);
+        this.emit?.(ev);
     }
   }
 
@@ -190,8 +239,9 @@ export class SessionStream {
   async older(limit: number): Promise<OlderPage> {
     const q = this.state.pageQuery(limit);
     if (!q) return { hasMore: false, entriesJson: '[]', count: 0 };
+    const epoch = this.state.epoch;
     const page = await this.api.get<EntriesPage>(`/sessions/${encodeURIComponent(this.session)}/entries`, q);
-    const r = this.state.page(page);
+    const r = epoch === this.state.epoch ? this.state.page(page) : null;
     if (!r) return { hasMore: this.state.hasMore, entriesJson: '[]', count: 0, ignored: true };
     this.save();
     return { hasMore: r.hasMore, entriesJson: JSON.stringify(r.entries), count: r.entries.length, gen: page.gen };
@@ -210,7 +260,7 @@ export class SessionStream {
         (uuid) => this.api.get<EntriesPage>(path, { beforeUuid: uuid, limit: 300 }),
         () => {
           this.save();
-          this.emit({ type: 'references' });
+          this.emit?.({ type: 'references' });
         },
         () => !!this.ctl,
       )
