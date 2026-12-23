@@ -20,6 +20,8 @@ Select an agent before sending the first message on Mac, iPhone or iPad. Use the
 
 After installing or signing in, refresh the agent in settings. If a service starts with a limited `PATH`, set absolute executable paths in `agentPaths` in `~/.binary/server.json` before starting the server. CLI versions used for integration tests were Codex 0.177.4 and agy 1.5.30. Options depend on the local CLI and account.
 
+**Update** in Agent settings installs the external CLI while sessions continue running. You can start sessions and send messages during installation. Each process keeps its version until it exits. Processes launched after the switch use the updated CLI, including when resuming saved sessions. Only one update per agent can run at a time. The bundled Claude SDK updates with binaryd.
+
 ### Permissions and reasoning
 
 | Agent | Default for a new project | Other options |

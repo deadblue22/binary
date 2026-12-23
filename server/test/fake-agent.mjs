@@ -14,6 +14,7 @@ if (process.argv[2] === 'update') {
   const delay = delayFile && existsSync(delayFile) ? Number(readFileSync(delayFile, 'utf8').trim()) || 300 : 0;
   process.stdout.write('\x1b[32mUpdating CLI...\x1b[0m\n');
   if (delay > 0) await new Promise(r => setTimeout(r, delay));
+  while (cwd && existsSync(join(cwd, 'fake-upgrade-paused'))) await new Promise(r => setTimeout(r, 20));
   if (cwd && existsSync(join(cwd, 'fake-upgrade-fail'))) {
     process.stderr.write('Error: manual upgrade required\n');
     process.exit(1);
@@ -56,6 +57,7 @@ if (process.argv[2] === 'usage' && process.argv[3] === '--json') {
   process.exit(0);
 }
 const acp = process.argv[2] === 'acp';
+const version = readVersion(acp ? '1.5.30' : '0.169.0');
 const emit = o => console.log(JSON.stringify({ jsonrpc: '2.0', ...o }));
 const reply = (id, result = {}) => emit({ id, result });
 const notify = (method, params) => emit({ method, params });
@@ -88,8 +90,8 @@ for await (const line of createInterface({ input: process.stdin })) {
   }
   switch (method) {
     case 'initialize':
-      reply(id, acp ? { agentInfo: { version: readVersion('1.5.30') }, agentCapabilities: { loadSession: true, sessionCapabilities: { list: {}, fork: {}, resume: {}, close: {} } } }
-        : { userAgent: `test/${readVersion('0.169.0')}` });
+      reply(id, acp ? { agentInfo: { version }, agentCapabilities: { loadSession: true, sessionCapabilities: { list: {}, fork: {}, resume: {}, close: {} } } }
+        : { userAgent: `test/${version}` });
       break;
     case 'initialized': break;
     case 'account/read': reply(id, { requiresOpenaiAuth: existsSync(join(cwd, 'signed-out')) }); break;
@@ -138,7 +140,9 @@ for await (const line of createInterface({ input: process.stdin })) {
         notify('turn/started', { threadId: p.threadId, turn: { id: turnId } });
         notify('item/completed', { threadId: p.threadId, turnId, item: { id: 'prompt', type: 'userMessage', content: p.input } });
       }
-      if (text === 'report mode') {
+      if (text === 'report process') {
+        finish(`${version} pid=${process.pid}`);
+      } else if (text === 'report mode') {
         finish(acp ? String(process.argv.includes('--dangerously-skip-permissions')) :
           [p.approvalsReviewer, p.approvalPolicy, p.sandboxPolicy.type, p.effort].join('/'));
       } else if (text === 'ask') {

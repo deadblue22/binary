@@ -800,7 +800,7 @@ Conventions:
   - `done` `branch?`: omitted when it equals the current branch and there is no worktree;
   - `done` `worktree?`, `env?` (projects only), `images?`.
 - `done` Returns 201 with a Summary.
-- `n/a` Server validation: 400 for a missing directory, bad effort or mode, a parent with another agent, or a bad env key; 409 for a disabled or upgrading agent. Worktree and branch handling are server-side (`manager.ts:1599-1660`).
+- `n/a` Server validation: 400 for a missing directory, bad effort or mode, a parent with another agent, or a bad env key; 409 for a disabled agent. CLI upgrades allow session creation. Worktree and branch handling are server-side (`manager.ts:1599-1660`).
   - *Port:* Server-side validation; the port shows the server's error above the box
 - `done` On success:
   - `done` add the group locally;

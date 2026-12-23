@@ -131,42 +131,74 @@ test('happy path: agy, codex, and external claude upgrade via 202 + SSE and upda
   assert.ok(checkRes.data.agent.upgrade.checkedAt);
 });
 
-test('busy session rejects upgrade with 409 agentBusy in en and zh', async t => {
+for (const agent of ['codex', 'agy'] as const) {
+  test(`${agent}: live processes survive an upgrade, including sessions created during installation`, async t => {
+    const { h, m, api } = await setupServer(t);
+    const pause = join(h.configDir, 'fake-upgrade-paused');
+    writeFileSync(pause, '');
+    writeFileSync(join(h.configDir, 'fake-upgrade-next-version'), '2.0.0');
+    const before = m.registry.info[agent].version;
+    const create = async () => {
+      const res = await api('POST', 'sessions', { cwd: h.cwd, agent });
+      assert.equal(res.status, 201, res.data.error);
+      return m.session(res.data.id)!;
+    };
+    const report = async (id: string) => {
+      const s = m.session(id)!;
+      const res = await api('POST', `sessions/${id}/messages`, { text: 'report process' });
+      assert.equal(res.status, 202, res.data.error);
+      await waitFor('process report', () => s.state === 'idle');
+      return s.preview;
+    };
+    const busy = await create();
+    const idle = await create();
+    const busyProcess = await report(busy.id);
+    const idleProcess = await report(idle.id);
+    assert.ok(busyProcess.startsWith(before + ' pid='));
+    await busy.send('hold');
+    await waitFor('turn running', () => busy.state === 'running');
+    assert.equal((await api('PUT', `agents/${agent}`, { enabled: false })).status, 409);
+    const start = await api('POST', `agents/${agent}/upgrade`);
+    assert.equal(start.status, 202, start.data.error);
+    await waitFor('installer started', () => !!m.upgrader.stateFor(agent).output);
+    const duplicate = await api('POST', `agents/${agent}/upgrade`);
+    assert.equal(duplicate.status, 409);
+    assert.match(duplicate.data.error, /already in progress/i);
+    assert.equal((await api('PUT', `agents/${agent}`, { enabled: false })).status, 409);
+    assert.equal(m.cannotRun(idle.id), undefined);
+    assert.equal(await report(idle.id), idleProcess);
+    const during = await create();
+    const duringProcess = await report(during.id);
+    assert.ok(duringProcess.startsWith(before + ' pid='));
+    assert.ok(m.upgrader.isUpgrading(agent));
+
+    rmSync(pause);
+    await waitFor('upgrade finished', () => m.upgrader.stateFor(agent).status === 'done');
+    assert.equal(m.registry.info[agent].version, '2.0.0');
+    assert.equal(busy.state, 'running');
+    await busy.interrupt();
+    await waitFor('interrupted', () => busy.state === 'idle');
+    assert.equal(await report(busy.id), busyProcess);
+    assert.equal(await report(idle.id), idleProcess);
+    assert.equal(await report(during.id), duringProcess);
+    assert.match(await report((await create()).id), /^2\.0\.0 pid=/);
+  });
+}
+
+test('external Claude update preserves a pending approval and permits a new session', async t => {
   const { h, m, api } = await setupServer(t);
-  const created = await api('POST', 'sessions', { cwd: h.cwd, agent: 'codex', prompt: 'hold' });
-  assert.equal(created.status, 201);
-  await waitFor('codex running', () => m.summary(created.data.id)?.state === 'running');
-
-  const enRes = await api('POST', 'agents/codex/upgrade', undefined, 'en');
-  assert.equal(enRes.status, 409);
-  assert.match(enRes.data.error, /Wait for the current turn/i);
-
-  const zhRes = await api('POST', 'agents/codex/upgrade', undefined, 'zh');
-  assert.equal(zhRes.status, 409);
-  assert.match(zhRes.data.error, /当前任务/);
-});
-
-test('concurrent upgrade returns 409 upgradeInProgress and session creation returns 409 agentUpgrading', async t => {
-  const { h, m, api } = await setupServer(t);
-  writeFileSync(join(h.configDir, 'fake-upgrade-delay'), '400');
-
-  const first = await api('POST', 'agents/agy/upgrade');
-  assert.equal(first.status, 202);
-  assert.equal(first.data.agent.upgrade.status, 'upgrading');
-
-  const second = await api('POST', 'agents/agy/upgrade');
-  assert.equal(second.status, 409);
-  assert.match(second.data.error, /already in progress/i);
-
-  const createRes = await api('POST', 'sessions', { cwd: h.cwd, agent: 'agy' });
-  assert.equal(createRes.status, 409);
-  assert.match(createRes.data.error, /currently upgrading/i);
-
-  const createZh = await api('POST', 'sessions', { cwd: h.cwd, agent: 'agy' }, 'zh');
-  assert.equal(createZh.status, 409);
-  assert.match(createZh.data.error, /正在升级中/);
-
-  await waitFor('agy upgrade finishes', () => m.agentInfo().find(a => a.id === 'agy')?.upgrade?.status === 'done');
+  const s = m.session((await m.create({ cwd: h.cwd, prompt: 'permission' })).id)!;
+  await waitFor('Claude approval', () => s.state === 'waiting');
+  writeFileSync(join(h.configDir, 'fake-upgrade-delay'), '500');
+  const res = await api('POST', 'agents/claude/upgrade');
+  assert.equal(res.status, 202, res.data.error);
+  const created = await api('POST', 'sessions', { cwd: h.cwd, agent: 'claude', prompt: 'hello' });
+  assert.equal(created.status, 201, created.data.error);
+  const other = m.session(created.data.id)!;
+  await waitFor('Claude update', () => m.upgrader.stateFor('claude').status === 'done');
+  await waitFor('new Claude reply', () => other.preview === 'echo: hello');
+  assert.equal(s.state, 'waiting');
+  assert.equal(s.pendingCount, 1);
 });
 
 test('upgrade failure records error + output tail and agent recovers on refresh', async t => {
@@ -225,6 +257,16 @@ ln -s "$cli" "$4/bin/codex"`],
   await waitFor('invalid update rejected', () => !up.isUpgrading('codex'));
   assert.equal(up.stateFor('codex').status, 'error');
   assert.match(readFileSync(join(bin, 'codex'), 'utf8'), /unwanted-daemon/);
+  // Move npm off the Codex prefix, as on a host with npm prefix -g = ~/.local.
+  const systemBin = join(h.root, 'system', 'bin');
+  mkdirSync(systemBin, { recursive: true });
+  const npmFile = realpathSync(join(bin, 'npm'));
+  const systemNpm = join(h.root, 'system', 'lib/node_modules/npm/bin/npm-cli.js');
+  mkdirSync(dirname(systemNpm), { recursive: true });
+  writeFileSync(systemNpm, readFileSync(npmFile), { mode: 0o755 });
+  rmSync(join(bin, 'npm'));
+  symlinkSync(systemNpm, join(systemBin, 'npm'));
+  env.PATH = bin + ':' + systemBin + ':/usr/bin:/bin';
   env.STAGED_VERSION = '0.180.0';
   await up.startUpgrade('codex');
   await waitFor('npm completed', () => !up.isUpgrading('codex'));

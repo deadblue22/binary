@@ -1,8 +1,8 @@
 // CLI upgrade management for Claude Code, Codex, and Antigravity CLI.
 
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { accessSync, constants, realpathSync } from 'node:fs';
-import { mkdtemp, rename, rm } from 'node:fs/promises';
+import { accessSync, constants, realpathSync, renameSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
 import type { Agent, AgentInfo } from './agents.js';
@@ -89,11 +89,17 @@ function codexNpm(bin: string, path: string) {
       const target = realpathSync(file);
       if (!target.endsWith(suffix)) return;
       const prefix = target.slice(0, -suffix.length);
-      const npm = join(prefix, 'bin/npm');
-      if (!prefix || realpathSync(npm) !== join(prefix, 'lib/node_modules/npm/bin/npm-cli.js')) return;
-      accessSync(npm, constants.X_OK);
-      if (realpathSync(join(prefix, 'bin/codex')) !== target) return;
-      return { bin: npm, prefix };
+      if (!prefix || realpathSync(join(prefix, 'bin/codex')) !== target) return;
+      // A user prefix (e.g. ~/.local) can be managed by a system npm.
+      // Only the installer comes from PATH; both stage and target stay in prefix.
+      const dirs = [join(prefix, 'bin'), ...path.split(delimiter).filter(dir => dir.startsWith('/'))];
+      for (const dir of new Set(dirs)) {
+        const npm = join(dir, 'npm');
+        try { accessSync(npm, constants.X_OK); } catch { continue; }
+        if (!realpathSync(npm).endsWith('/lib/node_modules/npm/bin/npm-cli.js')) return;
+        return { bin: npm, prefix };
+      }
+      return;
     } catch {
       return; // Never update a different installation further down PATH.
     }
@@ -106,11 +112,13 @@ const CODEX_PACKAGE = 'lib/node_modules/@openai/codex';
 async function replaceCodex(prefix: string, stage: string, log: (msg: string) => void) {
   const current = join(prefix, CODEX_PACKAGE);
   const previous = stage + '-previous';
-  await rename(current, previous);
+  // Keep both same-volume renames in one event-loop turn. A new stdio
+  // session must not spawn between removing the old path and restoring it.
+  renameSync(current, previous);
   try {
-    await rename(join(stage, CODEX_PACKAGE), current);
+    renameSync(join(stage, CODEX_PACKAGE), current);
   } catch (err) {
-    await rename(previous, current);
+    renameSync(previous, current);
     throw err;
   }
   await rm(previous, { recursive: true, force: true }).catch(err => log(String(err)));

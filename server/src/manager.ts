@@ -448,7 +448,6 @@ export class Manager implements SessionHost, SessionToolHost {
       log: (m) => this.log(m),
       timeoutMs: opts.upgradeTimeoutMs,
     });
-    this.registry.setUpgradeGuard((a) => this.upgrader.isUpgrading(a));
     this.desktop = new DesktopLinks(opts.desktopDir);
     this.tempDirs = opts.tempDirs ?? tempRoots();
     this.probe = new CommandProbe((cwd) => this.probeOptions(cwd), this.logFn);
@@ -508,10 +507,8 @@ export class Manager implements SessionHost, SessionToolHost {
     if (this.upgrader.isUpgrading(a)) throw new HttpError(409, T('upgradeInProgress'));
     const resolved = this.upgrader.resolve(a);
     if (!resolved.supported) throw new HttpError(400, resolved.reason ?? T('upgradeUnsupported'));
-    if (this.busySessions(a).length) throw new HttpError(409, T('agentBusy'));
-    const sessions = this.agentSessions(a);
-    await Promise.all(sessions.filter(s => s.live || s instanceof AgentSession).map(s => s.stop()));
-    if (a !== 'claude') this.registry.closeCatalog(a);
+    // Each live session owns its CLI process. Only the catalog is reconnected
+    // by probeVersion after installation. Never stop sessions to update a CLI.
     void this.upgrader.startUpgrade(a);
     return this.agentInfo();
   }
@@ -1369,7 +1366,6 @@ export class Manager implements SessionHost, SessionToolHost {
   cannotRun(id: string, cwd = this.cwdFor(id) || this.sessions.get(id)?.cwd || ''): Text | undefined {
     const agent = backend(id) ?? 'claude';
     if (!this.registry.enabled(agent)) return T('agentUnavailable', { agent });
-    if (this.upgrader.isUpgrading(agent)) return T('agentUpgrading', { agent });
     const host = this.desktop.sshHostOf(id);
     if (host) return T('sshSession', { host });
     if (!cwd) return T('cwdUnknown');
@@ -1606,7 +1602,6 @@ export class Manager implements SessionHost, SessionToolHost {
     let cwd = realpathSync(given);
     const a = asAgent(req.agent);
     if (!this.registry.enabled(a)) throw new HttpError(409, T('agentUnavailable', { agent: a }));
-    if (this.upgrader.isUpgrading(a)) throw new HttpError(409, T('agentUpgrading', { agent: a }));
     if (a !== 'claude') await this.registry.ready(a);
     this.validate(req.effort, req.permissionMode, a, undefined, req.model);
     if (req.parentId && (backend(req.parentId) ?? 'claude') !== a) throw new HttpError(400, T('unknownAgent'));

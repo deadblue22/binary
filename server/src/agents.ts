@@ -119,7 +119,6 @@ export class AgentRegistry {
   private stopped = false;
   private timer?: NodeJS.Timeout;
   private lastAttempt = new Map<RemoteAgent, number>();
-  private upgradeGuard?: (a: RemoteAgent) => boolean;
   private agyTier?: string;
 
   constructor(private cfg: Config, private env: Record<string, string>,
@@ -132,13 +131,6 @@ export class AgentRegistry {
   }
 
   get environment() { return this.env; }
-
-  setUpgradeGuard(fn: (a: RemoteAgent) => boolean) { this.upgradeGuard = fn; }
-
-  closeCatalog(a: RemoteAgent) {
-    this.catalogs.get(a)?.close();
-    this.catalogs.delete(a);
-  }
 
   enabled(a: Agent) { return this.cfg.data.agents?.[a] !== false; }
   configure(a: Agent, enabled: boolean) {
@@ -219,7 +211,6 @@ export class AgentRegistry {
 
   async refresh(a: RemoteAgent, force = false): Promise<void> {
     if (this.stopped) return;
-    if (!force && this.upgradeGuard?.(a)) return;
     if (!this.enabled(a)) { this.info[a].status = 'disabled'; return; }
     const prior = this.fetching.get(a);
     if (prior) {
