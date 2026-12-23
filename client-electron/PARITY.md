@@ -753,9 +753,7 @@ Conventions:
   - `done` Server: the pinned server (`@AppStorage usageServer`), else the selected session's server, else the first with usage.
   - `done` A menu with "Follow Selected Session" and the servers.
   - `diff` The Mac footer has one icon per agent. A split ring shows `five_hour` above and `seven_day` below. A single window takes the entire ring. Hover or focus for the server, percentages and reset times. The Mac tooltip adds `{0} used` to distinguish usage from the remaining allowance.
-  - `done` Click any ring to open the detail popover. If no rings appear, the server icon opens it.
-- `done` `PlanWindowRow`: label 48 wide, bar, percent (warning color at 80% or more), "resets HH:mm" (or "M/d HH:mm") · "in X".
-- `done` `UsageDetail` popover (340 wide): per server, "as of <relative>", Refresh with a spinner, an agent header with the plan, the windows. Empty text: "No plan usage (API key, or not read yet)".
+  - `diff` The hover panel shows the agent’s plan, reading time and all usage windows. Refresh updates the displayed server. Tab moves from the ring to Refresh and Escape dismisses the panel. If there are no readings, hover over or focus the server icon to refresh.
 
 ## WP-I. New session, projects, directory browser, agents settings
 

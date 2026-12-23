@@ -1,6 +1,6 @@
 // Plan usage (renderer/inspector/usage-model.ts, state/usage.ts): which
 // agents count and in what order, the footer's server choice and rows, the
-// popover's headers, the store fed by `/info` and the usage events, and the
+// hover panel, the store fed by `/info` and the usage events, and the
 // window row's formatting.
 
 import { test } from 'node:test';
@@ -44,7 +44,7 @@ test('each footer ring includes both limits when multiple agents are present', (
   assert.deepEqual(rings[2], [{ window: { kind: 'seven_day', percent: 0 }, start: 0, sweep: 360 }]);
 });
 
-test('single windows use the entire ring and additional model limits stay in details', () => {
+test('single windows use the entire ring and additional model limits stay off the dial', () => {
   const five = { kind: 'five_hour', percent: 100 };
   const other = { kind: 'seven_day_opus', percent: 7 };
   for (const window of [five, other]) {
@@ -55,15 +55,9 @@ test('single windows use the entire ring and additional model limits stay in det
   assert.deepEqual(U.usageArcs(plan({ windows: [] })), []);
 });
 
-test('popover: agent headers with several agents or one that is not Claude; plan names; "as of"', () => {
-  const one = U.usages({ usage: plan(), agentUsage: {} });
-  assert.equal(U.showsAgentHeader(one, 'claude'), false);
-  assert.equal(U.showsAgentHeader(U.usages({ agentUsage: { codex: plan() } }), 'codex'), true);
-  assert.equal(U.showsAgentHeader(U.usages({ usage: plan(), agentUsage: { codex: plan() } }), 'claude'), true);
+test('hover panel: plan names and empty state', () => {
   assert.equal(U.planName('max'), 'Max');
   assert.equal(U.planName('team plan'), 'Team Plan');
-  assert.equal(U.usageAt({ usage: plan({ at: 'x' }), agentUsage: {} }), 'x');
-  assert.equal(U.usageAt({ agentUsage: { codex: plan({ at: 'y' }) } }), 'y');
   assert.equal(U.noUsageText(), 'No plan usage (API key, or not read yet)');
 });
 

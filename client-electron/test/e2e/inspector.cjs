@@ -9,7 +9,7 @@
 // its conversation shown and refreshed (⌘R action) after the transcript
 // grew; task output from a transcript notification; a background task from
 // the fake agent: its row, its output, Stop with the spinner until it goes;
-// plan usage read from the sandbox (the fake agent's /usage), the popover
+// plan usage read from the sandbox (the fake agent's /usage), the hover panel
 // and Refresh. With fake events: usage and agentUsage events into the store.
 // Render counts: a summary change re-renders only the rows it changes;
 // scrolling the transcript re-renders nothing.
@@ -306,7 +306,7 @@ exports.run = async ({ win, evaluate }) => {
   await until('task gone after Stop', `return ![...document.querySelectorAll('.inspector .ibg-title')].some((e) => e.textContent === 'npm run dev')`, 15000);
   log('Stop: POST tasks/{task}/stop; the row went');
 
-  // 10. Plan usage: the sandbox's own (the fake agent's /usage), then fake events, the popover and Refresh.
+  // 10. Plan usage: the sandbox's own (the fake agent's /usage), then fake events, the hover panel and Refresh.
   const real = await until('usage footer from the server', `return document.querySelector('.uf-ring')?.ariaLabel`, 20000).catch(() => null);
   log('usage footer from the sandbox:', real ?? '(none read)');
   const at = new Date().toISOString();
@@ -331,10 +331,10 @@ exports.run = async ({ win, evaluate }) => {
   await until('three rings at 240px', `const f = document.querySelector('.usage-footer');
     const x = ${ringPositions};
     return f.clientWidth === 240 && f.scrollWidth === 240 && !f.textContent.trim() &&
-      f.querySelectorAll('button').length === 4 &&
+      f.querySelectorAll('button').length === 1 && f.querySelectorAll('.uf-ring').length === 3 &&
       x[0] === ${pair[0]} && x[1] === ${pair[1]} && x[2] - x[1] === x[1] - x[0] &&
       [...f.querySelectorAll('.uf-dial')].map(d => d.querySelectorAll('g').length).join() === '2,2,1' &&
-      f.querySelector('.uf-ring:last-child circle').getAttribute('stroke-dasharray') === '360 360' &&
+      f.querySelector('.uf-target:last-child .uf-ring circle').getAttribute('stroke-dasharray') === '360 360' &&
       f.querySelector('.uf-five circle').pathLength.baseVal === 360`);
   await painted();
   await shot('5-rings');
@@ -343,8 +343,26 @@ exports.run = async ({ win, evaluate }) => {
   await until('usage tooltip', `const t = document.querySelector('.uf-tip');
     return t && ['Claude Code','5 hours','62% used','resets','Week','85% used'].every(v => t.textContent.includes(v)) &&
       t.getBoundingClientRect().left >= 0 && t.getBoundingClientRect().right <= 240 && t.scrollWidth <= t.clientWidth`);
-  await sleep(180);
+  await js(`return Promise.all(document.querySelector('.uf-tip').getAnimations().map(a => a.finished)).then(() => true)`);
+  await painted();
   await shot('5-usage-hover');
+  // Move through the padding one pixel at a time, then across the panel.
+  const refresh = `document.querySelector('.uf-tip [aria-label="Refresh"]')`;
+  const bottom = await js(`return Math.floor(document.querySelector('.uf-tip').getBoundingClientRect().bottom)`);
+  for (let y = ring.y; y >= bottom - 8; y--) {
+    wc.sendInputEvent({ type: 'mouseMove', x: ring.x, y });
+    await sleep(10);
+  }
+  // A diagonal move to Refresh may pass over another ring on its way up.
+  const end = await js(`const r = ${refresh}.getBoundingClientRect(); return { x: r.left + r.width/2, y: r.top + r.height/2 }`);
+  for (let i = 0; i <= 24; i++) {
+    wc.sendInputEvent({ type: 'mouseMove', x: Math.round(ring.x + (end.x - ring.x) * i / 24), y: Math.round(ring.y + (end.y - ring.y) * i / 24) });
+    await sleep(10);
+  }
+  await sleep(200);
+  if (!await js(`return document.querySelector('.uf-tip')?.textContent.includes('Claude Code')`)) throw new Error('diagonal movement switched rings');
+  await click(refresh);
+  await until('hover refresh updated the Claude reading', `return !!${refresh} && document.querySelector('.uf-tip').textContent.includes('37% used')`, 20000);
   await js(`document.documentElement.dataset.style = ${S(originalStyle)}; return true`);
   wc.sendInputEvent({ type: 'mouseMove', x: 500, y: 100 });
   await until('usage tooltip gone', `return !document.querySelector('.uf-tip')`);
@@ -355,36 +373,40 @@ exports.run = async ({ win, evaluate }) => {
     if (!document.hasFocus()) btn.dispatchEvent(new FocusEvent('focus'));
     return true`);
   await until('usage focus', `const t = document.querySelector('.uf-tip'); return t?.textContent.includes('Antigravity') && t.textContent.includes('54%') && !t.textContent.includes('5 hours')`);
-  await js(`if (!document.hasFocus()) document.activeElement.dispatchEvent(new FocusEvent('blur'));
-    document.activeElement.blur(); document.querySelector('.app').style.setProperty('--sidebar-w', '320px'); return true`);
+  await js(`const button = ${refresh};
+    if (!document.hasFocus()) document.activeElement.dispatchEvent(new FocusEvent('blur', { relatedTarget: button }));
+    button.focus();
+    if (document.activeElement !== button) throw new Error('refresh lost focus');
+    button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    document.querySelector('.app').style.setProperty('--sidebar-w', '320px'); return true`);
+  await until('Escape returns to ring', `return !document.querySelector('.uf-tip') && document.activeElement.matches('.uf-ring')`);
   await click(`document.querySelector('.uf-ring')`);
-  await until('ring opens usage details', `return !document.querySelector('.uf-tip') && !!document.querySelector('.usage-detail .ud-name')`);
-  key('Escape');
-  await until('usage details closed', `return !document.querySelector('.usage-detail')`);
+  await until('ring click keeps only one agent visible', `const t = document.querySelector('.uf-tip');
+    return t?.textContent.includes('Claude Code') && !t.textContent.includes('Codex') && !document.querySelector('.usage-detail')`);
   await click(`document.querySelector('.usage-footer [aria-haspopup="menu"]')`);
   if (!lastMenu?.some(m => m.label === 'Follow Selected Session')) throw new Error('missing usage server selector');
   await click(`document.querySelectorAll('.uf-ring')[1]`);
-  await until('usage popover', `return document.querySelectorAll('.usage-detail .ud-agent-head').length === 3`);
-  const headers = await js(`return [...document.querySelectorAll('.usage-detail .ud-agent-head')].map((e) => e.textContent)`);
+  await until('Codex hover', `return document.querySelector('.uf-tip')?.textContent.includes('Codex') && !document.querySelector('.usage-detail')`);
   await shot('5-usage');
-  key('Escape');
-  await until('details dismissed', `return !document.querySelector('.usage-detail')`);
+  wc.sendInputEvent({ type: 'mouseMove', x: 500, y: 100 });
+  await until('panel closes after click and mouse leave', `return !document.querySelector('.uf-tip')`);
 
-  // Without rings, the left server icon still provides access to Refresh.
+  // No rings yet: hover the server icon to refresh the selected server.
   await js(`const usage = { available: false, at: ${S(at)}, windows: [] };
     for (const agent of ['claude', 'codex', 'agy']) {
       const ev = agent === 'claude' ? { type: 'usage', usage } : { type: 'agentUsage', agent, usage };
       B.inspector.feedUsage({ t: 'global', server: ${S(server)}, ev });
     }
     return true`);
-  await until('empty usage footer', `const f = document.querySelector('.usage-footer');
-    return f.querySelectorAll('button').length === 1 && f.querySelector('button')?.ariaLabel === 'Plan usage'`);
-  await click(`document.querySelector('.usage-footer button')`);
-  await until('empty usage details', `return !!document.querySelector('.usage-detail .ud-empty')`);
-  await click(`document.querySelector('.usage-detail [aria-label="Refresh"]')`);
-  await until('refresh done', `return !document.querySelector('.usage-detail [aria-label="Refreshing…"]')`, 20000);
-  log('usage: split and weekly rings, hover, focus, server menu, popover headers', headers.join(' | '), ', Refresh');
-  key('Escape');
+  const empty = await until('empty usage footer', `const f = document.querySelector('.usage-footer');
+    const b = f.querySelector('button').getBoundingClientRect();
+    return !f.querySelector('.uf-ring') && { x: Math.round(b.left + b.width/2), y: Math.round(b.top + b.height/2) }`);
+  wc.sendInputEvent({ type: 'mouseMove', ...empty });
+  await until('empty usage hover', `return document.querySelector('.uf-tip')?.textContent.includes('No plan usage')`);
+  await sleep(160);
+  await click(refresh);
+  await until('refresh restores ring', `return document.querySelector('.uf-ring')?.ariaLabel.includes('37%')`, 20000);
+  log('usage: split and weekly rings, hover refresh, focus, Escape, server menu, empty state');
 
   // Simulate an idle coordinator with parked workers, including one older than the preview.
   await js(`const s = B.inspector.inspected.value;
@@ -393,6 +415,9 @@ exports.run = async ({ win, evaluate }) => {
     B.scheduleList(); return true`);
   await until('Swarm process notice', `return document.querySelector('.iswarm')?.textContent.includes('10 waiting') &&
     document.querySelector('.inspector .ierror')?.textContent.includes('#2026')`);
+  // The swarm notice triggers an asynchronous fetch. Let the sandbox's
+  // empty result arrive before injecting the synthetic worker list.
+  await until('initial subagent fetch', `return B.inspector.subagentsOf(${S(server)}, ${S(chat)}) !== undefined`);
   await js(`const s = B.inspector.inspected.value;
     B.list.setSubagents(${S(server)}, s.id, Array.from({ length: 38 }, (_, i) => ({
       id: 'worker-' + i, title: 'Swarm Worker (worker-' + i + ')', entries: 4, swarmState: i < 10 ? 'waiting' : 'stopped'

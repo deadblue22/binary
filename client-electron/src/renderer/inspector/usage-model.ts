@@ -1,4 +1,4 @@
-// Plan usage as the sidebar footer and the detail popover show it
+// Plan usage in the sidebar footer
 // (Views/UsageViews.swift, ServerConnection.usages): which agents count,
 // which server the footer shows, and which windows it lists. Plain
 // functions, tested without a page.
@@ -66,17 +66,9 @@ export function usageArcs(usage: PlanUsage): UsageArc[] {
   return single ? [{ window: single, start: 0, sweep: 360 }] : [];
 }
 
-/** The popover's agent header: shown with several agents, or one that isn't Claude. */
-export const showsAgentHeader = (list: readonly AgentUsage[], agent: AgentId) => list.length > 1 || agent !== 'claude';
-
 /** "max" → "Max" (String.capitalized). */
 export function planName(plan: string): string {
   return plan.split(/(\s+)/).map((w) => (w.trim() ? w[0].toUpperCase() + w.slice(1).toLowerCase() : w)).join('');
-}
-
-/** When the server read it ("as of …"): Claude's reading, else the first agent's. */
-export function usageAt(u: ServerUsage | undefined): string | undefined {
-  return u?.usage?.at ?? usages(u)[0]?.usage.at;
 }
 
 /** Percent as shown: rounded, "60%". */

@@ -1,20 +1,17 @@
-// Plan usage views (Views/UsageViews.swift): the sidebar footer (one
-// server's usage rings, one per agent; a menu to pin a server
-// or follow the selected session), the
-// window row, and the detail popover with Refresh per server.
+// Sidebar plan usage: one server, one ring per agent, refresh on hover or focus.
 
 import { computed, useComputed, useSignal } from '@preact/signals';
-import { useRef } from 'preact/hooks';
+import type { ComponentChildren } from 'preact';
+import { useEffect, useRef } from 'preact/hooks';
 import { tr } from '../../shared/i18n.ts';
-import type { AgentId, PlanUsage } from '../../shared/wire.ts';
+import type { AgentId } from '../../shared/wire.ts';
 import { agentName } from '../composer/format.ts';
 import { selection } from '../state/navigation.ts';
 import { servers } from '../state/servers.ts';
 import { pinnedUsageServer, pinUsageServer, refreshingUsage, refreshUsage, usageByServer } from '../state/usage.ts';
-import { planReset, planWindow, planWindowName, relative } from '../ui/format.ts';
-import { AgentIcon, cx, IconButton, MenuButton, Popover } from '../ui/kit.ts';
-import { UsageBar } from './pieces.tsx';
-import { barFraction, footerServer, noUsageText, percentText, planName, showsAgentHeader, usageArcs, usageAt, type UsageArc, usages, usageWarns } from './usage-model.ts';
+import { planReset, planWindowName, relative } from '../ui/format.ts';
+import { AgentIcon, cx, IconButton, MenuButton } from '../ui/kit.ts';
+import { barFraction, footerServer, noUsageText, percentText, planName, usageArcs, type AgentUsage, type UsageArc, usages, usageWarns } from './usage-model.ts';
 
 const nameOf = (id: string) => {
   const s = servers.peek().find((x) => x.view.id === id);
@@ -26,21 +23,6 @@ const withUsage = computed(() => {
   const by = usageByServer.value;
   return servers.value.map((s) => s.view.id).filter((id) => usages(by.get(id)).length > 0);
 });
-
-/** The detail popover retains the full breakdown, including model-specific windows. */
-function PlanWindowRow({ window: w }: { window: PlanUsage['windows'][number] }) {
-  const reset = planReset(w);
-  return (
-    <div class="pw" title={planWindow(w)}>
-      <div class="pw-line">
-        <span class="pw-label">{planWindowName(w.kind)}</span>
-        <UsageBar percent={w.percent} />
-        <span class={cx('pw-pct', usageWarns(w.percent) && 'warn')}>{percentText(w.percent)}</span>
-      </div>
-      {reset && <div class="pw-reset">{reset}</div>}
-    </div>
-  );
-}
 
 function arcClass(w: UsageArc['window']) {
   return cx(w.kind === 'five_hour' ? 'uf-five' : 'uf-week', usageWarns(w.percent) && 'warn');
@@ -65,11 +47,25 @@ function Ring({ agent, arcs }: { agent: AgentId; arcs: UsageArc[] }) {
   );
 }
 
-function RingTip({ server, agent, arcs }: { server: string; agent: AgentId; arcs: UsageArc[] }) {
+function UsageTip({ server, item }: { server: string; item?: AgentUsage }) {
+  const busy = refreshingUsage.value.has(server);
+  const usage = item?.usage;
+  const title = item ? agentName(item.agent) : tr('Plan usage');
+  const at = usage?.at;
+  const detail = [
+    usage?.plan && planName(usage.plan),
+    at && !Number.isNaN(Date.parse(at)) && tr('as of {0}', relative(at, Date.now(), true)),
+  ].filter(Boolean).join(' · ');
   return (
-    <div id="uf-tip" class="uf-tip k-popover" role="tooltip" data-side="above">
-      <div class="uf-tip-head">{agentName(agent)}<span>{server}</span></div>
-      {arcs.map(({ window: w }) => (
+    <div class="uf-tip k-popover" role="group" aria-label={title} data-side="above">
+      <div class="uf-tip-head">
+        {title}
+        <span>{nameOf(server)}</span>
+        <IconButton icon="arrow.clockwise" size={22} iconSize={12} busy={busy} aria-disabled={busy}
+          help={busy ? tr('Refreshing…') : tr('Refresh')} onClick={() => void refreshUsage(server, true)} />
+      </div>
+      <div class="uf-meta">{item ? detail : noUsageText()}</div>
+      {usage?.windows.map(w => (
         <div key={w.kind} class={cx('uf-tip-row', arcClass(w))}>
           <span>{planWindowName(w.kind)}</span>
           <span>{tr('{0} used', percentText(w.percent))}</span>
@@ -80,91 +76,78 @@ function RingTip({ server, agent, arcs }: { server: string; agent: AgentId; arcs
   );
 }
 
-/** Plan usage at the bottom of the sidebar (the `usageFooter` mount point). */
-export function UsageFooter() {
-  const open = useSignal(false);
-  const anchor = useRef<HTMLDivElement>(null);
-  const shown = useComputed(() => footerServer(withUsage.value, pinnedUsageServer.value, selection.value?.server));
-  const id = shown.value;
-  const list = id ? usages(usageByServer.value.get(id)) : [];
-  const any = servers.value.length > 0;
-  const popover = <Popover anchor={anchor.current} open={open.value} onClose={() => (open.value = false)} width={340}><UsageDetail /></Popover>;
-  const preview = useSignal<AgentId | null>(null);
-  if (!any) return null;
-  const server = id ? nameOf(id) : '';
-  const rings = list.map(({ agent, usage }) => ({ agent, arcs: usageArcs(usage) }));
-  const active = !open.value && rings.find(r => r.agent === preview.value);
-  const toggle = () => {
-    preview.value = null;
-    open.value = !open.value;
-  };
+type Preview = AgentId | 'empty' | null;
+
+/** Keep the trigger and Refresh in the same pointer and keyboard focus region. */
+function UsageTarget({ children, server, item, preview, select }: {
+  children: ComponentChildren; server: string; item?: AgentUsage;
+  preview: Preview; select: (next: Preview, pointer?: boolean) => void;
+}) {
+  const key = item?.agent ?? 'empty';
+  const active = preview === key;
   return (
-    <div class="usage-footer" ref={anchor}>
-      {id ? (
-        <MenuButton iconOnly icon="server.rack" help={server + ' · ' + tr("Plan usage of this server's agent accounts")}
-          items={() => [
-            { id: '', label: tr('Follow Selected Session') },
-            { type: 'separator' },
-            ...withUsage.peek().map((s) => ({ id: 's:' + s, label: nameOf(s), checked: s === shown.peek() })),
-          ]}
-          onPick={(x) => pinUsageServer(x.startsWith('s:') ? x.slice(2) : '')} />
-      ) : (
-        <IconButton icon="server.rack" help={tr('Plan usage')} aria-haspopup="dialog" onClick={toggle} />
-      )}
-      <div class="uf-rings">
-        {rings.map(({ agent, arcs }) => (
-          <button type="button" key={agent} class="uf-ring" aria-haspopup="dialog"
-            aria-label={[server, agentName(agent), tr('Usage'), ...arcs.map(({ window: w }) => planWindowName(w.kind) + ' ' + percentText(w.percent))].join(' · ')}
-            aria-describedby={active && active.agent === agent ? 'uf-tip' : undefined}
-            onMouseEnter={() => (preview.value = agent)} onMouseLeave={() => (preview.value = null)}
-            onFocus={() => (preview.value = agent)} onBlur={() => (preview.value = null)}
-            onKeyDown={(e) => { if (e.key === 'Escape') preview.value = null; }} onClick={toggle}>
-            <Ring agent={agent} arcs={arcs} />
-          </button>
-        ))}
-      </div>
-      {active && <RingTip server={server} agent={active.agent} arcs={active.arcs} />}
-      {popover}
+    <div class="uf-target" onMouseEnter={() => select(key, true)} onMouseLeave={() => select(null, true)}
+      onFocusCapture={() => select(key)}
+      onBlurCapture={e => { if (active && !e.currentTarget.contains(e.relatedTarget as Node | null)) select(null); }}
+      onKeyDown={e => {
+        if (e.key !== 'Escape' || !active) return;
+        e.stopPropagation();
+        (e.currentTarget.firstElementChild as HTMLElement).focus();
+        select(null);
+      }}>
+      {children}
+      {active && <UsageTip server={server} item={item} />}
     </div>
   );
 }
 
-/** Every server's plan windows, with reset times, and Refresh per server. */
-export function UsageDetail() {
-  const by = usageByServer.value;
-  const busy = refreshingUsage.value;
+export function UsageFooter() {
+  // Without any readings, let the user pick a server to refresh.
+  const choices = useComputed(() => withUsage.value.length ? withUsage.value : servers.value.map(s => s.view.id));
+  const shown = useComputed(() => footerServer(choices.value, pinnedUsageServer.value, selection.value?.server));
+  const preview = useSignal<Preview>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const id = shown.value;
+  if (!id) return null;
+  const list = usages(usageByServer.value.get(id));
+  const select = (next: Preview, pointer = false) => {
+    clearTimeout(timer.current);
+    // A diagonal path to Refresh may briefly cross the next ring. Open
+    // immediately, but wait before switching or closing an existing panel.
+    if (pointer && preview.peek() && preview.peek() !== next) {
+      timer.current = setTimeout(() => { preview.value = next; }, 140);
+    } else {
+      preview.value = next;
+    }
+  };
+  const target = { server: id, preview: preview.value, select };
+  const menu = (
+    <MenuButton iconOnly icon="server.rack" help={nameOf(id) + ' · ' + tr("Plan usage of this server's agent accounts")}
+      items={() => [
+        { id: '', label: tr('Follow Selected Session') },
+        { type: 'separator' },
+        ...choices.peek().map((s) => ({ id: 's:' + s, label: nameOf(s), checked: s === shown.peek() })),
+      ]}
+      onPick={(x) => pinUsageServer(x.startsWith('s:') ? x.slice(2) : '')} />
+  );
   return (
-    <div class="usage-detail">
-      {servers.value.map((s) => {
-        const id = s.view.id;
-        const u = by.get(id);
-        const list = usages(u);
-        const at = usageAt(u);
-        const spinning = busy.has(id);
-        return (
-          <div class="ud-server" key={id}>
-            <div class="ud-head">
-              <span class="ud-name">{s.view.name || s.info?.name || s.view.url}</span>
-              <span class="uf-spacer" />
-              {at && !Number.isNaN(Date.parse(at)) && <span class="ud-at">{tr('as of {0}', relative(at, Date.now(), true))}</span>}
-              <IconButton icon="arrow.clockwise" size={22} iconSize={11} busy={spinning} disabled={spinning} help={spinning ? tr('Refreshing…') : tr('Refresh')}
-                onClick={() => void refreshUsage(id, true)} />
-            </div>
-            {list.length ? list.map((item) => (
-              <div class="ud-agent" key={item.agent}>
-                {showsAgentHeader(list, item.agent) && (
-                  <div class="ud-agent-head">
-                    <AgentIcon kind={item.agent} size={13} />
-                    <span>{agentName(item.agent)}</span>
-                    {item.usage.plan && <span class="ud-plan">{planName(item.usage.plan)}</span>}
-                  </div>
-                )}
-                {item.usage.windows.map((w) => <PlanWindowRow key={w.kind} window={w} />)}
+    <div class="usage-footer">
+      {list.length ? menu : <UsageTarget {...target}>{menu}</UsageTarget>}
+      <div class="uf-rings">
+        {list.map(item => {
+          const { agent, usage } = item;
+          const arcs = usageArcs(usage);
+          return (
+            <UsageTarget key={agent} {...target} item={item}>
+              <div class="uf-ring" tabIndex={0} role="group"
+                aria-label={[nameOf(id), agentName(agent), tr('Usage'), ...arcs.map(({ window: w }) => planWindowName(w.kind) + ' ' + percentText(w.percent))].join(' · ')}>
+                <Ring agent={agent} arcs={arcs} />
               </div>
-            )) : <div class="ud-empty">{noUsageText()}</div>}
-          </div>
-        );
-      })}
+            </UsageTarget>
+          );
+        })}
+      </div>
     </div>
   );
 }
