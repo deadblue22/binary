@@ -26,6 +26,7 @@ export function sidebarPreferences(file: unknown) {
     grouping: (s.grouping === 'project' ? 'project' : 'groups') as SessionGrouping,
     showMirrors: s.showMirrors === true,
     hideExternalHistory: s.hideExternalHistory === true,
+    hideRunningElsewhere: s.hideRunningElsewhere === true,
     showStatusTags: s.showStatusTags !== false,
     showAgentIcons: s.showAgentIcons !== false,
     keepUnseenInFollowUp: s.keepUnseenInFollowUp === true,
@@ -98,6 +99,7 @@ export class Organizer {
   grouping: SessionGrouping = 'groups';
   showMirrors = false;
   hideExternalHistory = false;
+  hideRunningElsewhere = false;
   showStatusTags = true;
   showAgentIcons = true;
   keepUnseenInFollowUp = false;
@@ -206,7 +208,8 @@ export class Organizer {
     return {
       activityView: this.activityView, collapsedGroups: [...this.collapsedGroups], collapsedProjects: [...this.collapsedProjects],
       filter: this.filter, groupOrder: this.groupOrder, groupOrderAt: this.groupOrderAt, grouping: this.grouping,
-      hideExternalHistory: this.hideExternalHistory, keepUnseenInFollowUp: this.keepUnseenInFollowUp, openOtherProjects: [...this.openOtherProjects],
+      hideExternalHistory: this.hideExternalHistory, hideRunningElsewhere: this.hideRunningElsewhere,
+      keepUnseenInFollowUp: this.keepUnseenInFollowUp, openOtherProjects: [...this.openOtherProjects],
       pinnedCollapsed: this.pinnedCollapsed, servers, showAgentIcons: this.showAgentIcons, showMirrors: this.showMirrors,
       showStatusTags: this.showStatusTags, sort: this.sort,
     };
@@ -221,7 +224,8 @@ export class Organizer {
   /** Settings already saved these fields. Leave unrelated in-memory layout changes intact. */
   applyPreferences(prefs: SidebarPreferences): void {
     const config = this.grouping !== prefs.grouping || this.showMirrors !== prefs.showMirrors ||
-      this.hideExternalHistory !== prefs.hideExternalHistory || this.keepUnseenInFollowUp !== prefs.keepUnseenInFollowUp;
+      this.hideExternalHistory !== prefs.hideExternalHistory || this.hideRunningElsewhere !== prefs.hideRunningElsewhere ||
+      this.keepUnseenInFollowUp !== prefs.keepUnseenInFollowUp;
     if (!config && this.showAgentIcons === prefs.showAgentIcons && this.showStatusTags === prefs.showStatusTags) return;
     Object.assign(this, prefs);
     if (config) this.emit({ t: 'config' });

@@ -128,6 +128,8 @@ export const isDoneTitle = (s: Summary) => {
 export function isRecent(s: Summary, pinned: boolean, now: number): boolean {
   return pinned || s.live || status(s) !== 'idle' || s.pending > 0 || Date.parse(s.updatedAt) > now - RECENT_WINDOW_MS || isOpenTitle(s.title);
 }
+// Match the displayed purple state. Handoff history and actionable approvals stay visible.
+const runningElsewhere = (s: Summary) => s.state === 'external' && !s.pending && !s.requiresHandoff && shownState(s) === 'external';
 const isBusyNode = (s: Summary) => {
   const st = shownState(s);
   return st === 'running' || st === 'starting' || st === 'waiting' || st === 'external';
@@ -151,6 +153,7 @@ export function matchesQuery(s: Summary, q: string): boolean {
 
 // ---- content search hits, subagents ----------------------------------------------------------
 
+export type SearchScope = 'all' | 'titles' | 'messages';
 export type ContentHit = SearchResult;
 export type Snippet = SearchSnippet;
 export type { SubagentInfo };
@@ -257,6 +260,7 @@ export interface ServerEntry {
   /** Sums for the header: pending approvals; sessions with a turn running. */
   pending: number;
   busy: number;
+  elsewhere: number;
   /** Nodes hidden as mirrors here. */
   mirrors: Set<Node>;
   /** Group names in use here, with counts. */
@@ -350,7 +354,7 @@ export interface RowMetrics {
   gap: number;
 }
 
-export const DEFAULT_METRICS: RowMetrics = { root: 32, nested: 26, agent: 26, more: 24, snippet: 38, line: 28, server: 32, group: 36, period: 28, gap: 2 };
+export const DEFAULT_METRICS: RowMetrics = { root: 32, nested: 26, agent: 26, more: 24, snippet: 24, line: 28, server: 32, group: 36, period: 28, gap: 2 };
 
 /** Metrics for a row-title and row-meta size in px. */
 export function rowMetrics(rowTitle: number, rowMeta: number, caption: number, callout: number): RowMetrics {
@@ -361,7 +365,7 @@ export function rowMetrics(rowTitle: number, rowMeta: number, caption: number, c
     nested: Math.max(26, line(rowTitle) + 8),
     agent: Math.max(26, line(rowTitle) + 8),
     more: Math.max(24, line(rowMeta) + 8),
-    snippet: line(rowMeta) * 2 + 8,
+    snippet: line(rowMeta) + 9,
     line: line(rowMeta) + 12 + 2,
     server: Math.max(20, line(caption) + 8) + 8 + 2,
     group: Math.max(20, line(callout)) + 10 + 4 + 2,
@@ -472,6 +476,8 @@ export class SessionListModel {
   // View state (not saved): search, content hits, agent and status filters.
   query = '';
   private q = '';
+  searchScope: SearchScope = 'all';
+  private expandedHits = new Set<string>();
   private hits: Map<string, Map<string, ContentHit>> | null = null;
   agent: string | null = null;
   /** A temporary view restriction. Every server stays connected and indexed. */
@@ -526,7 +532,7 @@ export class SessionListModel {
     for (const { id, name, os } of list) {
       let e = this.byId.get(id);
       if (!e) {
-        e = { id, name, online: false, os, nodes: new Map(), children: new Map(), extraParents: new Map(), older: 0, showingOlder: false, pending: 0, busy: 0, mirrors: new Set(), groups: new Map(), projects: { starred: [], names: {} }, subagents: new Map(), supportsSubagents: true };
+        e = { id, name, online: false, os, nodes: new Map(), children: new Map(), extraParents: new Map(), older: 0, showingOlder: false, pending: 0, busy: 0, elsewhere: 0, mirrors: new Set(), groups: new Map(), projects: { starred: [], names: {} }, subagents: new Map(), supportsSubagents: true };
         this.byId.set(id, e);
         changed = true;
       }
@@ -681,6 +687,7 @@ export class SessionListModel {
     const e = n.e;
     e.pending += sign * n.s.pending;
     if (isBusyNode(n.s)) e.busy += sign;
+    if (runningElsewhere(n.s)) e.elsewhere += sign;
     const g = groupOf(n.s);
     if (g) {
       const c = (e.groups.get(g) ?? 0) + sign;
@@ -722,9 +729,24 @@ export class SessionListModel {
     if (t !== this.q) {
       // Hits belong to the query they were found for.
       this.q = t;
+      this.expandedHits.clear();
+      if (!t) this.searchScope = 'all';
       this.hits = null;
       this.rebuild();
     }
+  }
+
+  setSearchScope(scope: SearchScope): void {
+    if (scope === this.searchScope) return;
+    this.searchScope = scope;
+    this.rebuild();
+  }
+
+  toggleMatches(n: Node): void {
+    if (this.expandedHits.has(n.key)) this.expandedHits.delete(n.key);
+    else this.expandedHits.add(n.key);
+    this.touchUp(n);
+    this.version++;
   }
 
   /** Content search hits for the current query (null: none). */
@@ -944,11 +966,14 @@ export class SessionListModel {
     n.group = groupOf(s);
     n.folder = projectFolder(projectDir(s));
     n.hidden = !!n.target && !org.showMirrors;
-    const hit = this.q ? this.hits?.get(e.id)?.get(s.id) : undefined;
+    const hit = this.q && this.searchScope !== 'titles' ? this.hits?.get(e.id)?.get(s.id) : undefined;
     n.hit = hit;
     const act = sessionActivity(s);
     const agent = providerOf(s);
-    const base = (!this.serverScope || e.id === this.serverScope) && !n.hidden && (!this.q || !!hit || matchesQuery(s, this.q)) && !(org.hideExternalHistory && isExternalHistory(s)) &&
+    const matches = !this.q || !!hit || (this.searchScope === 'titles' ? s.title.toLowerCase().includes(this.q)
+      : this.searchScope === 'all' && matchesQuery(s, this.q));
+    const base = (!this.serverScope || e.id === this.serverScope) && !n.hidden && matches &&
+      !(org.hideExternalHistory && isExternalHistory(s)) && !(org.hideRunningElsewhere && runningElsewhere(s)) &&
       !(org.activityView && !this.q && !this.activity.size && n.archived);
     const agentOk = !this.agent || agent === this.agent;
     const stateOk = !this.activity.size || this.activity.has(act);
@@ -1294,7 +1319,8 @@ export class SessionListModel {
     const e = this.byId.get(server);
     if (!e) return { total: 0, busy: 0, pending: 0 };
     const hidden = this.hiddenMirrors(server);
-    return { total: e.nodes.size - hidden.length, busy: e.busy - hidden.filter((n) => isBusyNode(n.s)).length, pending: e.pending };
+    const other = this.org.hideRunningElsewhere ? e.elsewhere - hidden.filter(n => runningElsewhere(n.s)).length : 0;
+    return { total: e.nodes.size - hidden.length - other, busy: e.busy - hidden.filter(n => isBusyNode(n.s)).length - other, pending: e.pending };
   }
 
   // ---- display blocks --------------------------------------------------------------------------
@@ -1312,6 +1338,20 @@ export class SessionListModel {
       return;
     }
     const org = this.org;
+    if (this.q) {
+      for (const e of this.servers) {
+        const L = this.lists.get('f:' + e.id);
+        if (!L?.roots.length) continue;
+        const key = 'search:' + e.id;
+        out.push(blank({ key, list: L, head: multi
+          ? { t: 'header', h: 'section', key, title: e.name, list: L, collapsed: false, indent: 0, count: 0 }
+          : null }));
+      }
+      if (!out.length) out.push(blank({ key: 'no-matches', foot: () => [{ t: 'empty', text: 'matches', indent: 0 }] }));
+      this.blocks = out;
+      this.orderDirty = false;
+      return;
+    }
     if (this.mode === 'grouped') {
       const P = this.lists.get('pinned');
       if (P?.roots.length) {
@@ -1463,7 +1503,13 @@ export class SessionListModel {
   /** Rows under a root: its nested tree (expanded rows), subagents, search snippets. */
   private extrasOf(r: Node, b: Block): ListRow[] {
     const out: ListRow[] = [];
-    if (r.hit && this.mode === 'flat') for (const sn of r.hit.snippets.slice(0, 2)) out.push({ t: 'snippet', node: r, snippet: sn });
+    if (this.q) {
+      const snippets = r.hit?.snippets ?? [];
+      for (const snippet of this.expandedHits.has(r.key) ? snippets : snippets.slice(0, 1)) {
+        out.push({ t: 'snippet', node: r, snippet });
+      }
+      return out;
+    }
     if (this.mode === 'timeline') return out;
     const walk = (n: Node, depth: number, continues: boolean[]) => {
       if (!this.org.isExpanded(n.server, n.s.id)) return;
@@ -1557,10 +1603,10 @@ export class SessionListModel {
   // ---- rows --------------------------------------------------------------------------------------
 
   private sessionRow(n: Node, depth: number, b: Block, pos?: TreePos): ListRow {
-    const expanded = this.mode !== 'timeline' && this.org.isExpanded(n.server, n.s.id);
+    const expanded = this.q ? this.expandedHits.has(n.key) : this.mode !== 'timeline' && this.org.isExpanded(n.server, n.s.id);
     const kids = depth < MAX_DEPTH ? n.kids : 0;
     const agents = n.e.subagents.get(n.s.id)?.list.length ?? 0;
-    const expandable = this.mode !== 'timeline' && (kids > 0 || (n.s.subagentCount ?? 0) > 0 || agents > 0);
+    const expandable = this.q ? (n.hit?.snippets.length ?? 0) > 1 : this.mode !== 'timeline' && (kids > 0 || (n.s.subagentCount ?? 0) > 0 || agents > 0);
     return {
       t: 'session', node: n, depth, pos, kids, childPending: expanded ? 0 : n.aggP, expanded, expandable,
       zone: b.zone, tag: depth === 0 && b.tag, pin: depth > 0 || b.pin, indent: b.indent,

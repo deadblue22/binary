@@ -119,9 +119,11 @@ test('sidebar.json: every key read and written; legacy per-server group orders u
   assert.ok(o.isCollapsed('g2'));
   assert.equal(o.sort, 'title');
   assert.equal(o.filter, 'followUp');
+  assert.equal(o.hideRunningElsewhere, false);
+  o.set('hideRunningElsewhere', true);
   o.set('showMirrors', true);
   const out = saved.at(-1)!;
-  assert.deepEqual(Object.keys(out).sort(), ['activityView', 'collapsedGroups', 'collapsedProjects', 'filter', 'groupOrder', 'groupOrderAt', 'grouping', 'hideExternalHistory',
+  assert.deepEqual(Object.keys(out).sort(), ['activityView', 'collapsedGroups', 'collapsedProjects', 'filter', 'groupOrder', 'groupOrderAt', 'grouping', 'hideExternalHistory', 'hideRunningElsewhere',
     'keepUnseenInFollowUp', 'openOtherProjects', 'pinnedCollapsed', 'servers', 'showAgentIcons', 'showMirrors', 'showStatusTags', 'sort']);
   // hiddenServers belongs to state/server-visibility.ts: never written here.
   assert.ok(!('hiddenServers' in out));
@@ -134,6 +136,7 @@ test('sidebar.json: every key read and written; legacy per-server group orders u
   o.setExpanded('A', 's1', true);
   const again = new Organizer();
   again.load(JSON.parse(JSON.stringify(saved.at(-1))));
+  assert.equal(again.hideRunningElsewhere, true);
   assert.ok(again.isProjectCollapsed('A|/w') && !again.isOtherProjectsCollapsed('A') && again.pinnedCollapsed && again.isServerCollapsed('B') && again.isExpanded('A', 's1'));
 });
 

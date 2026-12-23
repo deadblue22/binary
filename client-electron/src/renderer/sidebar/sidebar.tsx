@@ -16,7 +16,7 @@ import { FilterBar } from './filter-bar.tsx';
 import { menuFor } from './menus.ts';
 import * as c from './controller.ts';
 import { usageFooter } from './slots.ts';
-import { Icon, NoticeBar, SearchField, Spinner, IconButton, showMenu } from '../ui/kit.ts';
+import { Icon, NoticeBar, SearchField, IconButton, showMenu } from '../ui/kit.ts';
 import { bridge, hasBridge } from '../ui/bridge.ts';
 
 export let listView: SessionListView | null = null;
@@ -72,7 +72,10 @@ function onRow(row: ListRow, act: string, e: MouseEvent | KeyboardEvent): void {
   switch (row.t) {
     case 'session': {
       const ref = { server: row.node.server, session: row.node.s.id };
-      if (act === 'expand') org.setExpanded(ref.server, ref.session, !row.expanded);
+      if (act === 'matches') {
+        list.toggleMatches(row.node);
+        scheduleList();
+      } else if (act === 'expand') org.setExpanded(ref.server, ref.session, !row.expanded);
       else if (act === 'double') {
         if (!c.batchModifier(e) && !e.shiftKey) void c.renameSession(ref);
       } else c.click(ref, e as MouseEvent);
@@ -170,8 +173,9 @@ export function Sidebar() {
   }, []);
   void listVersion.value;
   const Usage = usageFooter.value;
+  const searching = c.searchRunning.value && list.searchScope !== 'titles';
   return (
-    <aside class="sidebar">
+    <aside class={searching ? 'sidebar finding' : 'sidebar'}>
       <div class="titlebar drag" />
       <ServerSwitcher />
       <div class="sb-top">
@@ -180,9 +184,11 @@ export function Sidebar() {
           value={c.query.value}
           placeholder={tr('Search titles, folders, content, groups')}
           onValue={(q) => (c.query.value = q)}
+          onKeyDown={(e) => listView?.searchKey(e)}
+          onBlur={() => listView?.clearCursor()}
           onEscape={(e) => (e.currentTarget as HTMLElement | null)?.blur?.()}
         />
-        {c.searchRunning.value && <Spinner mini class="sb-spin" />}
+        {searching && <span class="sb-progress" role="status" aria-label={tr('Searching…')} />}
       </div>
       <FilterBar />
       <div class="list" ref={host} />

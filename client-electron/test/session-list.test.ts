@@ -323,6 +323,34 @@ test('facet counts: agents counted within the status selection, statuses within 
   assert.equal(sessionActivity(sum('h', { requiresHandoff: true, agentSource: 'Binary' })), 'interrupted');
 });
 
+test('hide running elsewhere uses the displayed status, preserves approvals and reappears on idle', () => {
+  const { m, org } = model();
+  const held = { state: 'external', external: { busy: true, holder: 'other' as const } };
+  m.setSessions('A', [
+    sum('purple', held), sum('local', { state: 'running' }),
+    sum('approval', { ...held, pending: 1 }), sum('history', { requiresHandoff: true, state: 'external' }),
+    sum('background', { state: 'external', external: { busy: true, background: true, holder: 'terminal' } }),
+  ]);
+  m.setSessions('B', [sum('remote', held)]);
+  org.receive('A', layout({ pinned: ['purple'] }));
+  assert.equal(m.activityCounts.get('running'), 3);
+  org.set('hideRunningElsewhere', true);
+  assert.deepEqual(ids(m).sort(), ['approval', 'background', 'history', 'local']);
+  assert.equal(m.activityCounts.get('running'), 1);
+  assert.deepEqual(m.serverStats('B'), { total: 0, busy: 0, pending: 0 });
+  org.set('activityView', true);
+  assert.ok(!ids(m).includes('purple'));
+  m.setQuery('purple');
+  assert.deepEqual(ids(m), []);
+  m.upsert('A', sum('purple', { state: 'external', external: { busy: false, holder: 'other' } }));
+  assert.deepEqual(ids(m), ['purple']);
+  m.setQuery('');
+  m.setActivity(['running']);
+  assert.deepEqual(ids(m), ['local']);
+  org.set('hideRunningElsewhere', false);
+  assert.deepEqual(ids(m).sort(), ['local', 'remote']);
+});
+
 test('search: local matches and content hits, flat with snippets; stale hits are not shown', () => {
   const { m } = model([{ id: 'A', name: 'A' }]);
   m.setSessions('A', [sum('one', { title: 'Fix login' }), sum('two', { cwd: '/w/login-page' }), sum('abc123', { title: 'x' }), sum('four', { title: 'other' })]);
@@ -332,8 +360,21 @@ test('search: local matches and content hits, flat with snippets; stale hits are
   assert.deepEqual(ids(m), ['abc123']);
   m.setQuery('needle');
   m.setHits(new Map([['A', new Map([['four', { id: 'four', hits: 3, snippets: [{ uuid: 'u1', role: 'user', text: 'a needle' }, { uuid: 'u2', role: 'assistant', text: 'b' }, { uuid: 'u3', role: 'user', text: 'c' }] }]])]]));
-  assert.deepEqual(all(m), ['# A', 'four', '  > a needle', '  > b']);
+  assert.deepEqual(all(m), ['four', '  > a needle']);
+  const n = m.node('A', 'four')!;
+  m.toggleMatches(n);
+  assert.deepEqual(all(m), ['four', '  > a needle', '  > b', '  > c']);
+  assert.equal(m.org.isExpanded('A', 'four'), false);
+  m.setSearchScope('titles');
+  assert.deepEqual(ids(m), []);
+  m.setSearchScope('messages');
+  assert.deepEqual(ids(m), ['four']);
+  m.setQuery('login');
+  assert.deepEqual(ids(m), []);
+  m.setSearchScope('titles');
+  assert.deepEqual(ids(m), ['one']);
   m.setQuery('');
+  assert.equal(m.searchScope, 'all');
   assert.ok(!all(m).some((r) => r.includes('>')));
 });
 

@@ -41,6 +41,7 @@ export function SidebarSettings() {
         <FormSection>
           {row('grouping', tr('Ungrouped Sessions by Project'))}
           {row('keepUnseenInFollowUp', tr('Keep Unseen Done Sessions in Follow-up'))}
+          {row('hideRunningElsewhere', tr('Hide Sessions Running in Other Apps'))}
           {row('hideExternalHistory', tr('Hide External History'))}
           {row('showMirrors', tr('Show Copies from Other Servers'))}
         </FormSection>

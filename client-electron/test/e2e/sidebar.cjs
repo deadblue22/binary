@@ -143,10 +143,40 @@ exports.run = async ({ win, evaluate }) => {
   await until('filter cleared', `return !B.list.activity.size`);
   log('status filter: Idle from the menu, cleared from the summary row');
 
+  pickLabel('Filter by status', 'Hide Sessions Running in Other Apps');
+  await click(`document.querySelector('.fb-menu')`);
+  await until('hide other apps', `return B.sidebar.organizer.hideRunningElsewhere`);
+  pickLabel('Filter by status', 'All statuses');
+  await click(`document.querySelector('.fb-menu')`);
+  await until('show other apps', `return !B.sidebar.organizer.hideRunningElsewhere`);
+
   // 3. Search: local matches at once, content hits after the pause, snippets jump to the message.
   const typeSearch = (q) => js(`const i = document.querySelector('.sb-top input'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, ${JSON.stringify(q)}); i.dispatchEvent(new Event('input', { bubbles: true })); return true`);
+  await typeSearch('Working on it');
+  await until('compact results', `return document.querySelectorAll('.lrow.snippet').length > 3 && !document.querySelector('.fb-chip')`, 20000);
+  await shot('3-results');
+  await click(`document.querySelectorAll('.fb-scopes button')[1]`);
+  await until('titles only', `return B.list.searchScope === 'titles' && !document.querySelector('.lrow.snippet')`);
+  await click(`document.querySelectorAll('.fb-scopes button')[2]`);
+  await until('messages only', `return B.list.searchScope === 'messages' && !!document.querySelector('.lrow.snippet')`);
+  const beforeSearch = await js(`document.querySelector('.sb-top input').focus(); return B.selection.value?.session ?? ''`);
+  key('Down');
+  const firstMatch = await until('keyboard preview', `return document.querySelector('.lrow.result.current')?._row.node.s.id`);
+  if (await js(`return (B.selection.value?.session ?? '') !== ${JSON.stringify(beforeSearch)}`)) throw new Error('arrow opened a session');
+  key('Return');
+  await until('keyboard open', `return B.selection.value?.session === ${JSON.stringify(firstMatch)}`);
+  await typeSearch('needle');
+  const needleCount = await until('expandable matches', `const b = document.querySelector('.match-count'); return b && b.closest('.result')._row.node.hit.snippets.length`);
+  await click(`document.querySelector('.match-count')`);
+  await until('more matches in place', `const b = document.querySelector('.match-count[aria-expanded=true]');
+    return b && [...document.querySelectorAll('.lrow.snippet')].filter(s => s._row.node === b.closest('.result')._row.node).length === ${needleCount}`);
+  await shot('3-expanded');
+  await click(`document.querySelector('.match-count')`);
+  await until('collapsed to one preview', `const b = document.querySelector('.match-count[aria-expanded=false]');
+    return b && [...document.querySelectorAll('.lrow.snippet')].filter(s => s._row.node === b.closest('.result')._row.node).length === 1`);
+  log('keyboard navigation, scopes and preview disclosure passed');
   await typeSearch('Working on it (12)');
-  const snippet = await until('content hits with snippets', `const s = [...document.querySelectorAll('.lrow.snippet')]; return s.length && s[0].textContent`, 20000);
+  const snippet = await until('content hits with snippets', `const s = [...document.querySelectorAll('.lrow.snippet')]; return s.length && s[0].textContent.includes('(12)') && s[0].textContent`, 20000);
   if (!/Working on it \(12\)/.test(snippet)) throw new Error('snippet ' + snippet);
   const bold = await js(`return document.querySelector('.lrow.snippet b')?.textContent`);
   await shot('3-search');

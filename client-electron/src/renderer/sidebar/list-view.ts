@@ -81,6 +81,8 @@ export class SessionListView {
   private readonly hooks: ListHooks;
   private els: RowEl[] = [];
   private requested = false;
+  private cursor: SessionRef | null = null;
+  private beforeSearch?: { top: number; selected: SessionRef | null };
   /** Drop feedback: the zone under a session drag, and the reorder line for a group drag. */
   private zone: string | null = null;
   private line: { key: string; edge: 'top' | 'bottom' } | null = null;
@@ -147,6 +149,7 @@ export class SessionListView {
         if (el._sig !== '') {
           el._sig = '';
           el._row = undefined;
+          el.className = 'lrow';
           el.style.display = 'none';
         }
         continue;
@@ -162,7 +165,7 @@ export class SessionListView {
       el.style.height = (row.t === 'session' && !row.depth ? h - this.model.rowMetrics.gap : h) + 'px';
       this.bind(el, row, ctx);
       bound++;
-      if (row.t === 'session' && row.expanded && (row.node.s.subagentCount ?? 0) > 0) this.hooks.wantSubagents(row.node);
+      if (!this.model.searching && row.t === 'session' && row.expanded && (row.node.s.subagentCount ?? 0) > 0) this.hooks.wantSubagents(row.node);
     }
     this.stats = { bound, ms: performance.now() - t0, count: rows.length };
   }
@@ -193,7 +196,7 @@ export class SessionListView {
       case 'session': {
         const n = r.node;
         const batched = c.batch.size > 1 && c.batch.has(n.key);
-        return `s${n.key}|${n.version}|${r.depth}|${r.pos ? r.pos.isLast + r.pos.continues.join() : ''}|${this.isSel(n, c.sel)}|${batched}|${r.kids}|${r.childPending}|${r.expanded}|${r.expandable}|${r.tag && c.multi}|${r.pin}|${r.indent}|${relative(n.s.updatedAt, c.now)}|${c.dv}|${!!r.zone && r.zone === this.zone}`;
+        return `s${n.key}|${this.model.query}|${this.isSel(n, this.cursor)}|${n.version}|${r.depth}|${r.pos ? r.pos.isLast + r.pos.continues.join() : ''}|${this.isSel(n, c.sel)}|${batched}|${r.kids}|${r.childPending}|${r.expanded}|${r.expandable}|${r.tag && c.multi}|${r.pin}|${r.indent}|${relative(n.s.updatedAt, c.now)}|${c.dv}|${!!r.zone && r.zone === this.zone}`;
       }
       case 'subagent': {
         const sel = !!c.sel && c.sel.agent === r.info.id && c.sel.session === r.session && c.sel.server === r.server;
@@ -204,7 +207,7 @@ export class SessionListView {
       case 'loading':
         return `l${r.parent.key}|${r.supported}|${r.depth}`;
       case 'snippet':
-        return `n${r.node.key}|${r.snippet.uuid}|${this.model.query}`;
+        return `n${r.node.key}|${r.snippet.uuid}|${this.model.query}|${r.snippet.text}|${this.isSel(r.node, this.cursor)}|${this.model.org.showAgentIcons}`;
       case 'older':
         return `o${r.server}|${r.count}|${r.showing}`;
       case 'mirrors':
@@ -217,6 +220,7 @@ export class SessionListView {
   private bind(el: RowEl, r: ListRow, c: { sel: SessionRef | null; batch: ReadonlySet<string>; multi: boolean; now: number }): void {
     el.draggable = false;
     el.removeAttribute('title');
+    el.removeAttribute('aria-label');
     el.style.paddingLeft = '';
     switch (r.t) {
       case 'header':
@@ -247,9 +251,9 @@ export class SessionListView {
         return;
       case 'snippet': {
         const sn = r.snippet;
-        el.className = 'lrow snippet';
-        el.title = snippetTooltip(sn.time);
-        el.innerHTML = icon(sn.role === 'user' ? 'person' : 'sparkle', { size: 10, class: 'sn-icon' }) + `<span class="sn-text">${highlight(sn.text, this.model.query)}</span>`;
+        el.className = 'lrow snippet' + (this.model.org.showAgentIcons ? ' with-icon' : '') + (this.isSel(r.node, this.cursor) ? ' current' : '');
+        el.title = [snippetTooltip(sn.time), sn.text].filter(Boolean).join('\n');
+        el.innerHTML = `<span class="sn-text">${highlight(searchPreview(sn.text, this.model.query), this.model.query)}</span>`;
         return;
       }
       case 'older':
@@ -279,6 +283,11 @@ export class SessionListView {
   private bindHeader(el: RowEl, r: Extract<ListRow, { t: 'header' }>): void {
     const chev = (open: boolean) => `<span class="k-chevron${open ? ' k-open' : ''}">${icon('chevron.right', { size: 10 })}</span>`;
     const ind = r.indent ? ` style="margin-left:${14 * r.indent}px"` : '';
+    if (r.h === 'section' && r.list) {
+      el.className = 'lrow header period search-server';
+      el.innerHTML = `<span class="name">${esc(r.title)}</span><span class="result-count">${r.list.roots.length}</span>`;
+      return;
+    }
     if (r.h === 'period' || r.h === 'section') {
       el.className = 'lrow header period';
       el.innerHTML = `<span class="name">${esc(r.h === 'period' ? periodLabel(r.title) : r.title)}</span>`;
@@ -340,6 +349,7 @@ export class SessionListView {
     const batched = c.batch.size > 1 && c.batch.has(n.key);
     const lit = selected || batched;
     const nested = r.depth > 0;
+    const search = this.model.searching;
     const ts = org.showStatusTags ? titleStatus(s.title) : undefined;
     const unseen = org.keepUnseenInFollowUp && isUnseen(s) && isDoneTitle(s);
     const showIcon = !nested && org.showAgentIcons;
@@ -348,15 +358,22 @@ export class SessionListView {
     const st = shownState(s);
     const background = busyTasks(s).length > 0;
     let html = nested ? this.lines(r.depth, r.pos) + `<span class="indent" style="width:${contentX(r.depth) - 6}px"></span>` : '';
-    if (r.expandable) html += `<button class="disc" data-act="expand" title="${esc(r.expanded ? tr('Collapse') : tr('Show subtasks'))}"><span class="k-chevron${r.expanded ? ' k-open' : ''}">${icon('chevron.right', { size: 10 })}</span></button>`;
-    else if (!nested) html += '<span class="disc-space"></span>';
+    if (!search && r.expandable) html += `<button class="disc" data-act="expand" title="${esc(r.expanded ? tr('Collapse') : tr('Show subtasks'))}"><span class="k-chevron${r.expanded ? ' k-open' : ''}">${icon('chevron.right', { size: 10 })}</span></button>`;
+    else if (!search && !nested) html += '<span class="disc-space"></span>';
     if (showIcon) {
       const tint = stateTint(st, s.live, background);
       const name = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' }[s.agent ?? 'claude'] ?? s.agent ?? 'Claude Code';
       html += `<span class="agent" title="${esc(name + ' · ' + statusText(s))}"${tint ? ` style="color:${tint}"` : ''}>${agentIcon(s.agent ?? 'claude', { size: 16 })}</span>`;
     }
-    if (ts) html += statusChipHtml(ts.status, isDone(ts), lit);
-    html += `<span class="title">${esc(ts ? ts.subject || s.title : s.title)}</span><span class="fill"></span>`;
+    if (ts && !search) html += statusChipHtml(ts.status, isDone(ts), lit);
+    const query = search ? this.model.query.trim().toLowerCase() : '';
+    const title = search && s.title.toLowerCase().includes(query)
+      ? highlight(searchPreview(s.title, query), query) : esc(ts?.subject || s.title);
+    html += `<span class="title">${title}</span><span class="fill"></span>`;
+    if (search && r.expandable && n.hit) {
+      const label = r.expanded ? tr('Collapse') : tr('Preview {0} of {1} matches', n.hit.snippets.length, n.hit.hits);
+      html += `<button class="match-count" data-act="matches" aria-expanded="${r.expanded}" title="${esc(label)}" aria-label="${esc(label)}">${n.hit.hits}${icon(r.expanded ? 'chevron.up' : 'chevron.down', { size: 9 })}</button>`;
+    }
     if (n.pinned && r.pin) html += icon('pin.fill', { size: 10, class: 'meta-icon' });
     if (n.archived) html += icon('archivebox', { size: 11, class: 'meta-icon' });
     if (viewOnly) html += `<span class="meta-icon" title="${esc(viewOnlyText(s))}">${icon(s.sshHost ? 'network' : 'eye', { size: 11 })}</span>`;
@@ -370,6 +387,10 @@ export class SessionListView {
     if (slot) html += `<span class="slot" title="${esc(statusText(s))}">${slot}</span>`;
     html += `<span class="time">${esc(relative(s.updatedAt, c.now))}</span>`;
     el.className = 'lrow session' + (nested ? ' nested' : '') + (selected ? ' selected' : batched ? ' batched' : '') + (unseen ? ' unseen' : '') + (r.zone && r.zone === this.zone ? ' zone-on' : '');
+    if (search) {
+      el.classList.add('result');
+      if (this.isSel(n, this.cursor)) el.classList.add('current');
+    }
     if (r.indent) el.style.paddingLeft = 14 * r.indent + 'px';
     el.draggable = true;
     // The tooltip is built when the pointer gets there (onHover), not for every row bound while scrolling.
@@ -440,6 +461,46 @@ export class SessionListView {
     if (!hit) return;
     e.preventDefault();
     this.hooks.menu(hit.row, e);
+  }
+
+  clearCursor(): void {
+    if (!this.cursor) return;
+    this.cursor = null;
+    this.request();
+  }
+
+  resetSearch(): void {
+    this.clearCursor();
+    if (this.model.searching) {
+      this.beforeSearch ??= { top: this.el.scrollTop, selected: this.hooks.selected() };
+      this.el.scrollTop = 0;
+    } else if (this.beforeSearch) {
+      const saved = this.beforeSearch;
+      this.beforeSearch = undefined;
+      // Restore the full list's height before scrolling back past the end of the results.
+      this.spacer.style.height = this.model.height() + 'px';
+      this.el.scrollTop = saved.top;
+      const selected = this.hooks.selected();
+      if (selected && selected !== saved.selected) this.scrollTo(selected);
+    }
+  }
+
+  /** Navigate in the input without opening a remote session on every arrow press. */
+  searchKey(e: KeyboardEvent): void {
+    if (!this.model.searching || e.isComposing || e.keyCode === 229 || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      this.cursor = this.model.step(this.cursor, e.key === 'ArrowDown' ? 1 : -1);
+      if (this.cursor) this.scrollTo(this.cursor);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const ref = this.cursor && this.model.indexOf(this.cursor) >= 0 ? this.cursor : this.model.step(null, 1);
+      if (!ref) return;
+      const i = this.model.indexOf(ref);
+      const [row, preview] = this.model.rows(i, i + 2);
+      if (row?.t !== 'session') return;
+      this.hooks.act(preview?.t === 'snippet' ? preview : row, 'click', e);
+    }
   }
 
   private onKey(e: KeyboardEvent): void {
@@ -551,7 +612,8 @@ export class SessionListView {
     const i = this.model.indexOf(ref);
     if (i < 0) return false;
     const y = this.model.offsetOf(i);
-    const h = this.model.rows(i, i + 1)[0] ? this.rowHeight(i) : 30;
+    const preview = this.model.searching && this.model.rows(i + 1, i + 2)[0]?.t === 'snippet';
+    const h = this.rowHeight(i) + (preview ? this.rowHeight(i + 1) : 0);
     if (y < this.el.scrollTop) this.el.scrollTop = y;
     else if (y + h > this.el.scrollTop + this.el.clientHeight) this.el.scrollTop = y + h - this.el.clientHeight;
     this.request();
@@ -574,11 +636,22 @@ function periodLabel(p: string): string {
   }
 }
 
+/** Keep the match in view even on narrow sidebars and in CJK text. */
+export function searchPreview(text: string, query: string): string {
+  const word = query.trim().toLowerCase().split(/\s+/)[0];
+  const plain = /[\x60*]/.test(query) ? text : text.replace(/\x60+|\*\*/g, '');
+  const at = word ? plain.toLowerCase().indexOf(word) : -1;
+  if (at < 0) return plain;
+  const prefix = Array.from(plain.slice(0, at));
+  return prefix.length > 10 ? '…' + prefix.slice(-10).join('') + plain.slice(at) : plain;
+}
+
 /** The snippet's text with every word of the query in bold. */
 export function highlight(text: string, query: string): string {
-  const words = [...new Set(query.toLowerCase().split(/\s+/).filter(Boolean))];
-  if (!words.length) return esc(text);
+  const phrase = query.trim().toLowerCase();
+  if (!phrase) return esc(text);
   const lower = text.toLowerCase();
+  const words = lower.includes(phrase) ? [phrase] : [...new Set(phrase.split(/\s+/))];
   const marks = new Array<boolean>(text.length).fill(false);
   for (const w of words) {
     for (let i = lower.indexOf(w); i >= 0; i = lower.indexOf(w, i + w.length)) for (let k = i; k < i + w.length; k++) marks[k] = true;

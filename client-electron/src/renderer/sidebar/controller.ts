@@ -14,7 +14,7 @@ import { list, listVersion, net, organizer, scheduleList, servers, summaryOf, is
 import { hiddenServers, setServerHidden } from '../state/server-visibility.ts';
 import { sidebarPreferences } from '../state/sidebar-organizer.ts';
 import { onSidebarProjects, sidebarProjects } from '../state/sidebar-projects.ts';
-import { AGENT_PREVIEW, nativeId, providerOf, rowMetrics, SCRATCH, shownAgents, type Activity, type ContentHit, type ListRow, type Node } from '../state/session-list.ts';
+import { AGENT_PREVIEW, nativeId, providerOf, rowMetrics, SCRATCH, shownAgents, type Activity, type ContentHit, type SearchScope, type ListRow, type Node } from '../state/session-list.ts';
 import { registerAction } from '../state/actions.ts';
 import { theme } from '../state/appearance.ts';
 import { bridge, hasBridge } from '../ui/bridge.ts';
@@ -158,6 +158,13 @@ export function startSidebar(): () => void {
 
 // ---- content search ---------------------------------------------------------------------------
 
+export function changeSearchScope(scope: SearchScope): void {
+  list.setSearchScope(scope);
+  batch.value = new Set();
+  view?.resetSearch();
+  scheduleList();
+}
+
 let searchGen = 0;
 
 /** Queries shorter than 2 characters wait for more typing; one non-ASCII character is enough. */
@@ -170,27 +177,40 @@ async function runSearch(raw: string, scope: string | null): Promise<void> {
   const gen = ++searchGen;
   const q = raw.trim();
   list.setQuery(raw);
+  view?.resetSearch();
   scheduleList();
   batch.value = new Set();
   if (!searchReady(q)) {
     searchRunning.value = false;
     return;
   }
+  searchRunning.value = true;
   await new Promise((r) => setTimeout(r, 250));
   if (gen !== searchGen) return;
-  searchRunning.value = true;
   const online = list.servers.filter((e) => e.online && (!scope || e.id === scope)).map((e) => e.id);
-  const found = await Promise.all(online.map((id) => net.call.search(id, q, 200).then((r) => [id, r] as const, () => [id, []] as const)));
-  if (gen !== searchGen) return;
-  searchRunning.value = false;
+  // Show each server's results as soon as they arrive. An old query or
+  // scope must never replace a newer search.
   const hits = new Map<string, Map<string, ContentHit>>();
-  for (const [id, results] of found) {
+  let frame = 0;
+  const publish = () => {
+    frame = 0;
+    if (gen !== searchGen) return;
+    list.setHits(new Map(hits));
+    scheduleList();
+  };
+  await Promise.all(online.map(async id => {
+    const results = await net.call.search(id, q, 200).catch(() => []);
+    if (gen !== searchGen) return;
     const m = new Map<string, ContentHit>();
     for (const r of results) if (!m.has(r.id)) m.set(r.id, r);
     hits.set(id, m);
+    if (!frame) frame = requestAnimationFrame(publish);
+  }));
+  if (frame) {
+    cancelAnimationFrame(frame);
+    publish();
   }
-  list.setHits(hits);
-  scheduleList();
+  if (gen === searchGen) searchRunning.value = false;
 }
 
 // ---- subagents ---------------------------------------------------------------------------------

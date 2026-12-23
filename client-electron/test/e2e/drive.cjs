@@ -76,7 +76,12 @@ exports.run = async ({ win, evaluate, openSettings }) => {
   const top = await js(`return B.transcript().top`);
   if (!(top > 0)) throw new Error('view not anchored after paging');
   // Open a tool card by clicking its line.
-  await click(`[...document.querySelectorAll('.transcript .row.tool')].find((e) => { const b = e.getBoundingClientRect(); return b.top > 120 && b.bottom < innerHeight - 200; })?.firstChild`);
+  // Depending on how many pages were prefetched, the anchor may be in a
+  // long text block. Bring a mounted tool into view before the real click.
+  const visibleTool = `[...document.querySelectorAll('.transcript .row.tool')].find((e) => { const b = e.getBoundingClientRect(); return b.top > 120 && b.bottom < innerHeight - 200; })`;
+  await js(`if (!${visibleTool}) document.querySelector('.transcript .row.tool')?.scrollIntoView({ block: 'center' }); return true`);
+  await until('tool card in view', `return !!${visibleTool}`);
+  await click(`${visibleTool}?.firstChild`);
   await until('a tool card opens', `return !!document.querySelector('.transcript .row.tool.open .cbody')`);
   log('tool card opens on click');
   await shot('3-paged');
@@ -353,7 +358,12 @@ exports.run = async ({ win, evaluate, openSettings }) => {
 
   const tab = (name) => `[...document.querySelectorAll('.settings-tab')].find(t => t.textContent === '${name}')`;
   await sclick(tab('Sidebar'));
-  await suntil('sidebar preferences', `return document.querySelectorAll('.sidebar-settings input').length === 6`);
+  const elsewhere = `document.querySelector('.sidebar-settings input[aria-label="Hide Sessions Running in Other Apps"]')`;
+  await suntil('sidebar preferences', `return document.querySelectorAll('.sidebar-settings input').length === 7 && !!${elsewhere}`);
+  await S(`${elsewhere}.click(); return true`);
+  await until('settings hide sessions running in other apps', `return B.sidebar.organizer.hideRunningElsewhere && !B.sidebar.organizer.hideExternalHistory`);
+  await S(`${elsewhere}.click(); return true`);
+  await until('settings restore sessions running in other apps', `return !B.sidebar.organizer.hideRunningElsewhere`);
   const icons = `document.querySelector('.sidebar-settings input[aria-label="Show Agent Icons"]')`;
   await S(`${icons}.click(); return true`);
   await until('settings hide agent icons', `return !B.sidebar.organizer.showAgentIcons && !document.querySelector('.lrow.session .agent')`);

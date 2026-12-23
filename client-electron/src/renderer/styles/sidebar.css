@@ -12,9 +12,13 @@
 .sb-server:hover { background: var(--hover); }
 .sb-server-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sb-server .icon-box { flex: none; color: var(--text-muted); }
-.sb-top { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 10px 8px; }
+.sb-top { position: relative; flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 10px 8px; }
 .sb-top .k-search { flex: 1 1 auto; min-width: 0; }
-.sb-top .sb-spin { flex: none; }
+.sb-progress { position: absolute; inset: auto 18px 8px; height: 2px; border-radius: 1px; pointer-events: none; background: var(--focus); }
+@media (prefers-reduced-motion: no-preference) {
+  .sb-progress { transform-origin: left; animation: sb-searching 1.2s ease-in-out infinite alternate; }
+  @keyframes sb-searching { from { transform: scaleX(.28); } to { transform: translateX(72%) scaleX(.28); } }
+}
 /* ---- filter bar ---- */
 .filter-bar { container-type: inline-size; flex: none; display: flex; flex-direction: column; gap: 5px; padding: 0 9px 7px; border-bottom: 1px solid var(--border); }
 .fb-row { display: flex; align-items: center; gap: 2px; }
@@ -89,12 +93,29 @@
 .lrow .more-link:hover { color: var(--text); }
 .lrow.loading { padding-left: 2px; font-size: var(--caption); }
 
-/* Search snippets under a session: at most 2, query words in bold. */
-.lrow.snippet { align-items: flex-start; padding: 3px 8px 3px 28px; border-radius: var(--row-corner); font-size: var(--row-meta); color: var(--text-muted); white-space: normal; }
+/* Search replaces the status shortcuts until the query is cleared. */
+.fb-scopes { display: flex; align-items: center; min-width: 0; gap: 2px; }
+.fb-scopes button { background: none; border: 0; padding: 0 8px; min-width: 0; height: 26px; border-radius: 7px;
+  color: var(--text-muted); font-size: var(--caption); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-scopes button:hover { background: var(--hover); color: var(--text); }
+.fb-scopes button[aria-pressed=true] { background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); font-weight: 600; }
+.sidebar.finding .lrow.empty { visibility: hidden; }
+.lrow.search-server .result-count { font-size: var(--small); font-weight: 400; color: var(--text-faint); }
+.lrow.session.result { padding-left: 8px; padding-top: 3px; }
+.lrow.result .match-count { flex: none; display: inline-flex; gap: 4px; align-items: center; justify-content: center;
+  height: 19px; padding: 0 6px; font-size: var(--small); font-variant-numeric: tabular-nums; color: var(--text-muted);
+  border: none; border-radius: 6px; background: color-mix(in srgb, var(--text) 8%, transparent); cursor: pointer; }
+.lrow.result .match-count:is(:hover, [aria-expanded=true]) { color: var(--text); background: var(--hover); }
+.lrow.snippet { padding: 0 8px 9px; border-radius: var(--row-corner); font-size: var(--row-meta); color: var(--text-muted); cursor: pointer; }
+.lrow.snippet.with-icon { padding-left: 32px; }
 .lrow.snippet:hover { background: var(--hover); color: var(--text); }
-.lrow.snippet .sn-icon { flex: none; width: 12px; display: flex; justify-content: center; padding-top: 2px; color: var(--text-faint); }
-.lrow .sn-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.25; }
-.lrow .sn-text b { font-weight: 700; color: var(--text); }
+.lrow .sn-text { overflow: hidden; text-overflow: ellipsis; line-height: 1.25; }
+.lrow.result .title b, .lrow .sn-text b { color: var(--text); background: color-mix(in srgb, var(--warning) 25%, transparent);
+  font-weight: 600; border-radius: 3px; }
+.lrow.result.selected .title b, .lrow.result.batched .title b { color: inherit; background: color-mix(in srgb, currentColor 20%, transparent); }
+.lrow.result.current, .lrow.snippet.current { background: color-mix(in srgb, var(--focus) 16%, transparent); color: var(--text); }
+.lrow.result.current { box-shadow: inset 2px 0 var(--focus); }
+.lrow.result.current .title, .lrow.result.current .time { color: var(--text); }
 
 /* Lines: older sessions, hidden copies, empty placeholders. */
 .lrow.line { padding: 0 10px; gap: 6px; font-size: var(--row-meta); color: var(--text-faint); }
