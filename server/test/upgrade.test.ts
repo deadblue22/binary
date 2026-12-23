@@ -76,6 +76,31 @@ test('upgrade helpers: stripAnsi, appendTail, compareSemver', () => {
   assert.equal(compareSemver('0.169.0', '0.170.0'), -1);
 });
 
+test('Antigravity checks the platform manifest and drops stale results if a manual check fails', async t => {
+  const h = await harness();
+  t.after(() => h.close());
+  const up = new AgentUpgrader({}, {
+    resolveContext: () => ({ cfg: h.manager.cfg, claudeBin: FAKE, status: 'ready' }),
+    currentVersion: () => '1.6.2', probeVersion: async () => '1.6.2',
+    onChange() {}, log() {},
+  });
+  t.after(() => up.shutdown());
+  let version = '1.6.3';
+  const request = t.mock.method(globalThis, 'fetch', async () => Response.json({ version }));
+  await up.checkUpdate('agy');
+  assert.match(String(request.mock.calls[0].arguments[0]), /\/manifests\/(linux|darwin)_(amd64|arm64)\.json$/);
+  assert.equal(up.stateFor('agy').updateAvailable, true);
+  version = '1.6.2';
+  await up.checkUpdate('agy');
+  assert.equal(request.mock.callCount(), 1);
+  await up.checkUpdate('agy', true);
+  assert.equal(up.stateFor('agy').updateAvailable, false);
+  version = 'invalid';
+  await up.checkUpdate('agy', true);
+  assert.equal(up.stateFor('agy').latestVersion, undefined);
+  assert.equal(up.stateFor('agy').updateAvailable, undefined);
+});
+
 test('happy path: agy, codex, and external claude upgrade via 202 + SSE and update version', async t => {
   const { h, m, api } = await setupServer(t);
 

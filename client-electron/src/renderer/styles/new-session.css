@@ -121,23 +121,22 @@
 .as-empty { padding: 24px; color: var(--text-muted); font-size: var(--callout); }
 .as-section { display: flex; flex-direction: column; gap: 6px; }
 .as-head { display: flex; align-items: center; justify-content: space-between; padding: 0 4px; font: 600 var(--callout) / 1.3 var(--font); color: var(--text-muted); }
-.as-check { border: 0; background: none; padding: 0; font: var(--caption) / 1.3 var(--font); color: var(--accent); cursor: default; }
-.as-check:disabled { opacity: 0.45; }
+.as-check { border: 0; background: none; padding: 3px 0; font: var(--caption) / 1.3 var(--font); color: var(--link); cursor: pointer; }
+.as-check:enabled:hover { text-decoration: underline; }
+.as-check:disabled { color: var(--text-muted); cursor: default; }
 .as-row { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; }
 .as-row + .as-row { border-top: 1px solid var(--border); }
 .as-row.busy { opacity: 0.7; }
 .as-line { display: flex; align-items: center; gap: 10px; }
 .as-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .as-name { font-size: var(--callout); color: var(--text); }
-.as-detail { display: flex; align-items: center; gap: 6px; font-size: var(--caption); color: var(--text-muted); }
-/* The system accent, as the Swift row's badge. */
-.as-badge { padding: 1px 6px; border-radius: 999px; font-size: var(--small); font-weight: 500; color: AccentColor; background: color-mix(in srgb, AccentColor 15%, transparent); }
+.as-detail { display: flex; flex-wrap: wrap; overflow-wrap: anywhere; align-items: center; gap: 6px; font-size: var(--caption); color: var(--text-muted); }
+.as-badge { padding: 1px 6px; border-radius: 999px; font-size: var(--small); font-weight: 500; color: var(--success); background: color-mix(in srgb, var(--success) 12%, transparent); }
 .as-gap { flex: 1; }
 .as-updating { display: inline-flex; align-items: center; gap: 5px; font-size: var(--caption); color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .as-hint { font-size: var(--caption); color: var(--text); line-height: 1.4; overflow-wrap: anywhere; }
 .as-hint.selectable { user-select: text; }
 .as-hint.dim { color: var(--text-muted); }
-.as-hint.ok { color: var(--success); }
 .as-hint.bad { color: var(--danger); }
 .as-log { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .as-log-btn { border: 0; background: none; padding: 0; font-size: var(--caption); color: var(--text-muted); cursor: default; }

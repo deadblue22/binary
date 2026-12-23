@@ -1,6 +1,6 @@
 // Agents (Views/Agents.swift): the agent cards of the new-session screen
 // (AgentPicker), Agent settings (embedded as Settings → Agents, or as a sheet
-// 540×550) with each agent's version, status, update badge, Update, Refresh
+// 540×550) with each agent's version, status, update badge, Update
 // and the enable switch, "Check for updates", the hints and the update log,
 // and the per-project defaults (AgentDefaults), also used by the project
 // editor. Update progress arrives through the server's `agents` event.
@@ -99,9 +99,20 @@ export function AgentSettings({ initial }: { initial?: string }) {
   const all = servers.value;
   void projects.version.value;
   const conn = all.find((s) => s.view.id === (selection ?? initial)) ?? all[0];
+  // Check once per server on opening settings. Manual checks bypass the cache.
+  const checkServer = conn?.info?.agents?.length ? conn.view.id : undefined;
+  useEffect(() => {
+    if (!checkServer) return;
+    let active = true;
+    void net.call.checkAgentUpdates(checkServer).catch((err: Error) => {
+      if (active) setNotice(err.message);
+    });
+    return () => { active = false; };
+  }, [checkServer]);
   if (!conn) return <div class="as-empty">{tr('Select or add a server')}</div>;
   const server = conn.view.id;
   const agents = conn.info?.agents;
+  const pending = anyChecking(agents, checking);
 
   const run = async (f: () => Promise<unknown>) => {
     setNotice(null);
@@ -117,7 +128,7 @@ export function AgentSettings({ initial }: { initial?: string }) {
   };
   const check = () => {
     setChecking(true);
-    void run(() => net.call.checkAgentUpdates(server)).finally(() => setChecking(false));
+    void run(() => net.call.checkAgentUpdates(server, true)).finally(() => setChecking(false));
   };
   const upgrade = (kind: AgentId) => {
     setLogs(new Set([...logs, kind]));
@@ -147,14 +158,16 @@ export function AgentSettings({ initial }: { initial?: string }) {
       <div class="as-section">
         <div class="as-head">
           <span>{tr('Agents')}</span>
-          {anyChecking(agents, checking) ? <Spinner mini /> : <button type="button" class="as-check" disabled={working} onClick={check}>{tr('Check for updates')}</button>}
+          <button type="button" class="as-check" disabled={working || pending || !checkServer} onClick={check}>
+            {pending ? tr('Checking…') : tr('Check for updates')}
+          </button>
         </div>
         <FormSection footer={tr('These settings apply to everyone connected to this server.') + ' ' + agentHint('agy')}>
           {AGENTS.map((kind) => {
             const a = agentOf(conn.info, kind);
             return a ? <AgentRowView key={kind} kind={kind} a={a} working={working} logOpen={logs.has(kind)} onToggleLog={() => toggleLog(kind)}
               onCancel={() => void run(() => net.call.cancelAgentUpgrade(server, kind))}
-              onUpdate={() => upgrade(kind)} onRefresh={() => configure(kind, null)} onEnable={(on) => configure(kind, on)} /> : null;
+              onUpdate={() => upgrade(kind)} onEnable={(on) => configure(kind, on)} /> : null;
           })}
         </FormSection>
       </div>
@@ -198,8 +211,8 @@ function UpdateLog({ output }: { output?: string }) {
   return <pre ref={ref} class="as-log-text">{tail}</pre>;
 }
 
-function AgentRowView({ kind, a, working, logOpen, onToggleLog, onUpdate, onCancel, onRefresh, onEnable }: {
-  kind: AgentId; a: AgentInfo; working: boolean; logOpen: boolean; onToggleLog: () => void; onUpdate: () => void; onCancel: () => void; onRefresh: () => void; onEnable: (on: boolean) => void;
+function AgentRowView({ kind, a, working, logOpen, onToggleLog, onUpdate, onCancel, onEnable }: {
+  kind: AgentId; a: AgentInfo; working: boolean; logOpen: boolean; onToggleLog: () => void; onUpdate: () => void; onCancel: () => void; onEnable: (on: boolean) => void;
 }) {
   const r = agentRow(kind, a);
   return (
@@ -208,20 +221,17 @@ function AgentRowView({ kind, a, working, logOpen, onToggleLog, onUpdate, onCanc
         <AgentIcon kind={kind} size={23} />
         <div class="as-text">
           <div class="as-name">{agentName(kind)}</div>
-          <div class="as-detail">
+          <div class="as-detail" title={r.reason}>
             <span>{r.detail}</span>
             {r.badge && <span class="as-badge">{r.badge}</span>}
           </div>
         </div>
         <span class="as-gap" />
         {r.upgrading && <UpdateProgress startedAt={a.upgrade?.startedAt} onCancel={onCancel} />}
-        {r.update && <Button compact kind={r.update.prominent ? 'primary' : 'secondary'} disabled={working} onClick={onUpdate}>{tr('Update')}</Button>}
-        {r.refresh && <IconButton icon="arrow.clockwise" help={tr('Refresh')} disabled={working} onClick={onRefresh} />}
+        {r.badge && <Button compact kind="primary" disabled={working} onClick={onUpdate}>{tr('Update')}</Button>}
         <Switch checked={r.enabled} help={agentName(kind)} disabled={working || r.toggleLocked} onChange={onEnable} />
       </div>
       {r.command && <div class="as-hint selectable">{r.command.text}</div>}
-      {r.reason && <div class="as-hint dim">{r.reason}</div>}
-      {r.done && <div class="as-hint ok">{r.done}</div>}
       {r.error && <div class="as-hint bad">{r.error}</div>}
       {r.log && (
         <div class="as-log">

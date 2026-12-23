@@ -18,7 +18,7 @@ Select an agent before sending the first message on Mac, iPhone or iPad. Use the
 | Codex | Install `codex` on the server and run `codex login` if needed. | Threads in the current account returned by the Codex App Server, including CLI, IDE, App Server and `exec` threads. |
 | Antigravity | Install `agy` on the server and sign in with `agy login --no-browser` if needed. | CLI and ACP sessions. Antigravity App and IDE conversations stay in their original applications. |
 
-After installing or signing in, refresh the agent in settings. If a service starts with a limited `PATH`, set absolute executable paths in `agentPaths` in `~/.binary/server.json` before starting the server. CLI versions used for integration tests were Codex 0.177.4 and agy 1.5.30. Options depend on the local CLI and account.
+Agent settings checks versions when opened. Choose **Check for updates** to bypass the cache and refresh installed agents after installing or signing in. **Update** appears only when a newer release is available. If a service starts with a limited `PATH`, set absolute executable paths in `agentPaths` in `~/.binary/server.json` before starting the server. CLI versions used for integration tests were Codex 0.177.4 and agy 1.5.30. Options depend on the local CLI and account.
 
 **Update** in Agent settings installs the external CLI while sessions continue running. You can start sessions and send messages during installation. Each process keeps its version until it exits. Processes launched after the switch use the updated CLI, including when resuming saved sessions. Only one update per agent can run at a time. The bundled Claude SDK updates with binaryd.
 
@@ -36,6 +36,8 @@ Choose the model before choosing reasoning effort. For example, GPT-6.3-Astra of
 ### Sending messages and resuming history
 
 A Mac and phone connected to the same binaryd can send, approve and interrupt turns. The first approval decision resolves the request for both clients. While a native turn runs, sending queues the message for the next turn. Choose **Add to current turn** to steer it instead.
+
+When a server restart interrupts a Codex or agy session created in Binary, choose **Resume original** to continue. If messages are queued, **Resume and send** sends them in order. Binary never replays the interrupted turn.
 
 External Codex and agy conversations open as history. Stop the task in its original client before choosing **Resume original**. Binary cannot determine whether another process is still writing. **Continue in a fork** copies the saved history and shares the working directory. Use separate worktrees for independent edits. Binary creates Codex and agy worktrees under `.binary/worktrees` with `codex/` and `agy/` branches.
 

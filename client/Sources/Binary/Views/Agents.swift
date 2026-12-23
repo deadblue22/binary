@@ -281,11 +281,28 @@ struct AgentSettings: View {
             }
         }
         .formStyle(.grouped)
+        .task(id: conn?.info?.agents == nil ? nil : conn?.id) {
+            guard let conn, conn.info?.agents != nil else { return }
+            do { try await conn.checkUpdates() }
+            catch { if !Task.isCancelled { notice = error.localizedDescription } }
+        }
+    }
+
+    private func updateLabel(_ agent: AgentInfo, _ kind: AgentKind) -> String? {
+        guard agent.status == "ready", let u = agent.upgrade else { return agent.label }
+        if !u.supported { return kind == .claude && u.reason != nil ? tr("Managed by Binary") : tr("Manual updates") }
+        if u.status == "checking" { return tr("Checking…") }
+        if u.status == "upgrading" || u.updateAvailable == true { return nil }
+        if u.status == "error" { return tr("Update failed") }
+        if u.updateAvailable == false && (u.latestVersion != nil || u.status == "done") { return tr("Up to date") }
+        return u.checkedAt == nil ? tr("Not checked") : tr("Could not check for updates")
     }
 
     private func row(_ conn: ServerConnection, _ agent: AgentInfo, _ kind: AgentKind) -> some View {
         let u = agent.upgrade
         let upgrading = u?.status == "upgrading"
+        let hasUpdate = u?.supported == true && u?.updateAvailable == true && !upgrading
+            && u?.status != "checking" && agent.status != "disabled" && agent.status != "missing"
         let logText = u?.output?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let showLogControl = (upgrading || u?.status == "error") && !logText.isEmpty
         let logExpanded = expandedLogs.contains(kind)
@@ -295,9 +312,9 @@ struct AgentSettings: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(kind.name)
                     HStack(spacing: 6) {
-                        Text([agent.version, agent.label].compactMap { $0 }.joined(separator: " · "))
+                        Text([agent.version, updateLabel(agent, kind)].compactMap { $0 }.joined(separator: " · "))
                             .font(.caption).foregroundStyle(.secondary)
-                        if u?.updateAvailable == true {
+                        if hasUpdate {
                             Text(u?.latestVersion.map { "→ \($0)" } ?? tr("Update available"))
                                 .font(.caption2.weight(.medium))
                                 .padding(.horizontal, 6).padding(.vertical, 1)
@@ -312,20 +329,10 @@ struct AgentSettings: View {
                         ProgressView().controlSize(.small)
                         Text(tr("Updating…")).font(.caption).foregroundStyle(.secondary)
                     }
-                } else if u?.supported == true && agent.status != "disabled" && agent.status != "missing" {
-                    if u?.updateAvailable == true {
-                        Button(tr("Update")) { startUpgrade(conn, kind) }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                    } else {
-                        Button(tr("Update")) { startUpgrade(conn, kind) }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                    }
-                }
-                if kind != .claude && agent.status != "disabled" && !upgrading {
-                    Button { configure(conn, kind, nil) } label: { Image(systemName: "arrow.clockwise") }
-                        .buttonStyle(.borderless).accessibilityLabel(tr("Refresh"))
+                } else if hasUpdate {
+                    Button(tr("Update")) { startUpgrade(conn, kind) }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
                 }
                 Toggle(kind.name, isOn: Binding(get: { agent.status != "disabled" }, set: { configure(conn, kind, $0) }))
                     .labelsHidden().toggleStyle(.switch)
@@ -335,15 +342,6 @@ struct AgentSettings: View {
                 let command = agent.status == "missing" ? kind.rawValue : (kind == .agy ? "agy login --no-browser" : "codex login")
                 Text(agent.status == "missing" ? tr("Install \(command) on this server and refresh.") : tr("Run \(command) on this server and refresh."))
                     .font(.caption).textSelection(.enabled)
-            }
-            if u?.supported == false, let reason = u?.reason, !reason.isEmpty {
-                Text(reason).font(.caption).foregroundStyle(.secondary)
-            }
-            if u?.status == "done" {
-                let text = (u?.toVersion).flatMap { to in
-                    (!to.isEmpty && to != u?.fromVersion) ? tr("Updated to \(to)") : nil
-                } ?? tr("Already up to date")
-                Text(text).font(.caption).foregroundStyle(.green)
             }
             if u?.status == "error", let err = u?.error, !err.isEmpty {
                 Text(err).font(.caption).foregroundStyle(.red)
@@ -386,7 +384,7 @@ struct AgentSettings: View {
         checkingUpdates = true
         Task {
             defer { checkingUpdates = false }
-            do { try await conn.checkUpdates() }
+            do { try await conn.checkUpdates(force: true) }
             catch { notice = error.localizedDescription }
         }
     }
@@ -459,6 +457,8 @@ struct HandoffBar: View {
     @Environment(\.theme) private var theme
     @State private var resume = false
     @State private var confirmFork = false
+    private var interrupted: Bool { session.agentSource == "Binary" }
+    private var sendQueued: Bool { interrupted && !(session.queued ?? []).isEmpty }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -470,15 +470,20 @@ struct HandoffBar: View {
                     .font(theme.font(.body).weight(.semibold))
                     .foregroundStyle(theme.c.heading)
             }
-            Text(tr("Binary cannot see whether the original client is still running. Stop it before resuming here. A fork shares the working directory."))
+            Text(interrupted
+                ? tr("The server restarted during the last turn. Resuming won’t resend that turn.")
+                : tr("Binary cannot see whether the original client is still running. Stop it before resuming here. A fork shares the working directory."))
                 .font(theme.font(.callout)).foregroundStyle(theme.c.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
             if let queued = session.queued, !queued.isEmpty {
                 Text(tr("Resuming will send \(queued.count) queued message(s).")).font(theme.font(.caption)).foregroundStyle(theme.c.warning)
             }
             HStack {
-                Button(tr("Resume original")) { resume = true }
-                    .buttonStyle(.themed(.secondary))
+                Button(sendQueued ? tr("Resume and send") : tr("Resume original")) {
+                    if interrupted { Task { await controller.takeover() } }
+                    else { resume = true }
+                }
+                .buttonStyle(.themed(.secondary))
                 if controller.canFork {
                     Button(tr("Continue in a fork")) { confirmFork = true }
                         .buttonStyle(.themed(.primary))

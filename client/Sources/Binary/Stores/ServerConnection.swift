@@ -32,10 +32,10 @@ final class ServerConnection: Identifiable {
         info?.agents = result.agents
     }
 
-    func checkUpdates(_ agent: AgentKind? = nil) async throws {
+    func checkUpdates(_ agent: AgentKind? = nil, force: Bool = false) async throws {
         let api = try requireAPI()
         let path = agent.map { "/agents/\($0.rawValue)/check-update" } ?? "/agents/check-updates"
-        let result: AgentList = try await api.post(path)
+        let result: AgentList = try await api.post(path, query: force ? ["force": "1"] : [:])
         info?.agents = result.agents
     }
 

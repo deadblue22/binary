@@ -178,8 +178,8 @@ export interface NetCalls {
   mkdir(server: string, path: string): string;
   /** PUT /agents/{a} `{enabled}`, or POST /agents/{a}/refresh when `enabled` is null; 409 while busy. Every window gets the list as an `agents` event. */
   configureAgent(server: string, agent: AgentId, enabled: boolean | null): AgentInfo[];
-  /** POST /agents/check-updates (never forced). */
-  checkAgentUpdates(server: string): AgentInfo[];
+  /** POST /agents/check-updates (force on manual checks). */
+  checkAgentUpdates(server: string, force?: boolean): AgentInfo[];
   /** POST /agents/{a}/upgrade (202): installs the agent's update on the server; progress follows as `agents` events. */
   upgradeAgent(server: string, agent: AgentId): AgentInfo[];
   /** POST /agents/{a}/upgrade/cancel. */

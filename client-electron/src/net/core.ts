@@ -475,7 +475,7 @@ export class NetCore {
         const r = enabled === null ? await api.post<{ agents: AgentInfo[] }>(path + '/refresh') : await api.request<{ agents: AgentInfo[] }>('PUT', path, { body: { enabled } });
         return this.agentsChanged(server, r.agents);
       },
-      checkAgentUpdates: async (server) => this.agentsChanged(server, (await this.api(server).post<{ agents: AgentInfo[] }>('/agents/check-updates')).agents),
+      checkAgentUpdates: async (server, force = false) => this.agentsChanged(server, (await this.api(server).post<{ agents: AgentInfo[] }>(force ? '/agents/check-updates?force=1' : '/agents/check-updates')).agents),
       upgradeAgent: async (server, agent) => this.agentsChanged(server, (await this.api(server).post<{ agents: AgentInfo[] }>(`/agents/${sid(agent)}/upgrade`)).agents),
       cancelAgentUpgrade: async (server, agent) => this.agentsChanged(server, (await this.api(server).post<{ agents: AgentInfo[] }>(`/agents/${sid(agent)}/upgrade/cancel`)).agents),
     };

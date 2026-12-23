@@ -33,10 +33,11 @@ function get(cfg: Config, path: string): Promise<unknown> {
   const tls = Boolean(cfg.data.tlsCert && cfg.data.tlsKey);
   return new Promise((resolve, reject) => {
     const req = (tls ? httpsRequest : httpRequest)(
-      { host: local, port, path, headers: { 'X-Binary-Agents': '1', Authorization: `Bearer ${cfg.data.token}` }, timeout: 10_000, ...(tls && { rejectUnauthorized: false }) },
+      { host: local, port, path, agent: false, headers: { 'X-Binary-Agents': '1', Authorization: `Bearer ${cfg.data.token}` }, timeout: 10_000, ...(tls && { rejectUnauthorized: false }) },
       (res) => {
         let body = '';
         res.setEncoding('utf8');
+        res.on('error', reject);
         res.on('data', (d: string) => (body += d));
         res.on('end', () => {
           if (res.statusCode !== 200) return reject(new Error(`HTTP ${res.statusCode}`));
@@ -57,27 +58,37 @@ function get(cfg: Config, path: string): Promise<unknown> {
 /**
  * Resolves true once two checks in a row find nothing busy (one turn ending
  * and a queued message starting the next can look idle for a moment), false
- * after timeoutMs. A server that doesn't answer has nothing to interrupt.
+ * after timeoutMs. Only an initially absent service can skip the API check.
  */
 export async function waitIdle(cfg: Config, opts: { timeoutMs?: number; everyMs?: number; log?: (msg: string) => void } = {}): Promise<boolean> {
   const log = opts.log ?? ((m: string) => console.log(m));
   const every = opts.everyMs ?? 3_000;
   const deadline = opts.timeoutMs ? Date.now() + opts.timeoutMs : Infinity;
   let quiet = 0;
+  let absent = 0;
+  let initial = true;
   let last = '';
   for (;;) {
-    let busy: string[] = [];
+    let now: string;
     try {
       const { sessions } = (await get(cfg, '/api/v1/sessions')) as { sessions: Listed[] };
-      busy = sessions.map((s) => [s, busyReason(s)] as const).filter(([, r]) => r).map(([s, r]) => `  ${s.title || s.id.slice(0, 8)}: ${r}`);
+      initial = false;
+      const busy = sessions.map((s) => [s, busyReason(s)] as const).filter(([, r]) => r).map(([s, r]) => `  ${s.title || s.id.slice(0, 8)}: ${r}`);
+      quiet = busy.length ? 0 : quiet + 1;
+      if (quiet >= 2) return true;
+      now = busy.length ? `waiting for ${busy.length} session${busy.length > 1 ? 's' : ''} to be idle:\n${busy.join('\n')}` : '';
     } catch (err) {
-      if (!last) log(`server not answering (${(err as Error).message}); nothing to wait for`);
-      return true;
+      // A busy daemon may time out under load. Never infer idle from a
+      // failed probe, even if the previous successful check was quiet.
+      quiet = 0;
+      if (initial && (err as NodeJS.ErrnoException).code === 'ECONNREFUSED') {
+        if (++absent >= 2) return true;
+      } else {
+        initial = false;
+      }
+      now = `cannot verify idle (${(err as Error).message}); retrying`;
     }
-    quiet = busy.length ? 0 : quiet + 1;
-    if (quiet >= 2) return true;
-    const now = busy.join('\n');
-    if (busy.length && now !== last) log(`waiting for ${busy.length} session${busy.length > 1 ? 's' : ''} to be idle:\n${now}`);
+    if (now && now !== last) log(now);
     last = now || last;
     if (Date.now() >= deadline) return false;
     await new Promise((r) => setTimeout(r, quiet ? Math.min(every, 1_500) : every));

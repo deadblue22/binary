@@ -63,11 +63,13 @@ function AgentUnavailableBar({ ctl }: { ctl: SessionController }) {
   );
 }
 
-/** An interrupted session or another client's history: resume it here (after confirming the other client stopped) or fork it. */
+/** Only imported history needs confirmation that another client stopped. */
 function HandoffBar({ ctl, s }: { ctl: SessionController; s: Summary }) {
   const forking = ctl.forking.value;
   const queued = s.queued?.length ?? 0;
+  const interrupted = s.agentSource === 'Binary';
   const resume = async () => {
+    if (interrupted) return ctl.takeover();
     const ok = await confirm({ message: tr('Has the other client stopped?'), confirm: tr('Stopped, resume here') });
     if (ok) await ctl.takeover();
   };
@@ -75,13 +77,17 @@ function HandoffBar({ ctl, s }: { ctl: SessionController; s: Summary }) {
     <div class="bottom-bar-wrap">
       <div class="bottom-bar handoff continuous">
         <div class="handoff-title">
-          <Icon name={s.agentSource === 'Binary' ? 'pause.circle' : 'clock.arrow.circlepath'} class="bar-icon" />
+          <Icon name={interrupted ? 'pause.circle' : 'clock.arrow.circlepath'} class="bar-icon" />
           <span>{statusText(s)}</span>
         </div>
-        <div class="bar-detail">{tr('Binary cannot see whether the original client is still running. Stop it before resuming here. A fork shares the working directory.')}</div>
+        <div class="bar-detail">
+          {interrupted
+            ? tr('The server restarted during the last turn. Resuming won’t resend that turn.')
+            : tr('Binary cannot see whether the original client is still running. Stop it before resuming here. A fork shares the working directory.')}
+        </div>
         {queued > 0 && <div class="handoff-queued">{tr('Resuming will send {0} queued message(s).', queued)}</div>}
         <div class="handoff-buttons">
-          <Button disabled={forking} onClick={() => void resume()}>{tr('Resume original')}</Button>
+          <Button disabled={forking} onClick={() => void resume()}>{interrupted && queued ? tr('Resume and send') : tr('Resume original')}</Button>
           {ctl.canFork() && <Button kind="primary" disabled={forking} onClick={() => void confirmFork(ctl)}>{tr('Continue in a fork')}</Button>}
         </div>
       </div>

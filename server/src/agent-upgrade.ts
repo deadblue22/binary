@@ -154,15 +154,28 @@ export function compareSemver(a: string, b: string): number {
   return 0;
 }
 
-async function fetchNpmLatest(pkg: string): Promise<string | undefined> {
+// The platform manifest used by https://antigravity.google/cli/install.sh.
+// Only read its version. Installation still goes through the local agy CLI.
+function agyManifest() {
+  const arch = process.arch === 'x64' ? 'amd64' : process.arch;
+  if (!['linux', 'darwin'].includes(process.platform) || !['arm64', 'amd64'].includes(arch)) return;
+  return `https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/${process.platform}_${arch}.json`;
+}
+
+function fetchNpmLatest(pkg: string) {
+  return fetchLatest(`https://registry.npmjs.org/${encodeURIComponent(pkg)}/latest`);
+}
+
+async function fetchLatest(url?: string): Promise<string | undefined> {
+  if (!url) return;
   try {
-    const res = await fetch(`https://registry.npmjs.org/${encodeURIComponent(pkg)}/latest`, {
+    const res = await fetch(url, {
       signal: AbortSignal.timeout(4_000),
       headers: { Accept: 'application/json' },
     });
     if (!res.ok) return undefined;
     const data = (await res.json()) as { version?: unknown };
-    return typeof data.version === 'string' && data.version ? data.version : undefined;
+    return typeof data.version === 'string' && /^\d+\.\d+\.\d+(-[\w.-]+)?$/.test(data.version) ? data.version : undefined;
   } catch {
     return undefined;
   }
@@ -266,25 +279,26 @@ export class AgentUpgrader {
 
   private async runCheck(a: Agent, force: boolean): Promise<void> {
     const s = this.runtime(a);
+    // Opening settings should neither clear an upgrade failure nor reconnect
+    // healthy CLI catalogs. Explicit checks also refresh login and model data.
+    if (!force && (s.status === 'error' || (s.latestVersion && s.checkedAtMs !== undefined && Date.now() - s.checkedAtMs < CHECK_TTL_MS))) return;
     const resolved = this.resolve(a);
     s.status = 'checking';
     s.error = undefined;
     this.hooks.onChange();
     try {
-      const current = await this.hooks.probeVersion(a, resolved.bin);
-      const fresh = !force && s.checkedAtMs !== undefined && Date.now() - s.checkedAtMs < CHECK_TTL_MS;
-      if (!fresh) {
-        const spec = UPGRADE_SPECS[a];
-        let latest: string | undefined;
-        if (this.env.BINARY_FAKE_LATEST_VERSION) {
-          latest = this.env.BINARY_FAKE_LATEST_VERSION;
-        } else if (spec.npmPackage && !resolved.bin.endsWith('.mjs') && this.env.BINARY_DISABLE_REGISTRY_CHECK !== '1') {
-          latest = await fetchNpmLatest(spec.npmPackage);
+      const current = (!force && this.hooks.currentVersion(a)) || await this.hooks.probeVersion(a, resolved.bin);
+      const spec = UPGRADE_SPECS[a];
+      let latest: string | undefined;
+      if (this.resolve(a).supported) {
+        latest = this.env.BINARY_FAKE_LATEST_VERSION;
+        if (!latest && !resolved.bin.endsWith('.mjs') && this.env.BINARY_DISABLE_REGISTRY_CHECK !== '1') {
+          latest = spec.npmPackage ? await fetchNpmLatest(spec.npmPackage) : await fetchLatest(agyManifest());
         }
-        if (latest) s.latestVersion = latest;
-        s.checkedAtMs = Date.now();
-        s.checkedAt = new Date(s.checkedAtMs).toISOString();
       }
+      s.latestVersion = latest;
+      s.checkedAtMs = Date.now();
+      s.checkedAt = new Date(s.checkedAtMs).toISOString();
       if (s.latestVersion && current) {
         s.updateAvailable = compareSemver(s.latestVersion, current) > 0;
       } else {

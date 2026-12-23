@@ -96,8 +96,8 @@ final class APIClient: Sendable {
         return data
     }
 
-    func post<T: Decodable>(_ path: String) async throws -> T {
-        try await perform(request("POST", path, body: Data("{}".utf8)))
+    func post<T: Decodable>(_ path: String, query: [String: String] = [:]) async throws -> T {
+        try await perform(request("POST", path, query: query, body: Data("{}".utf8)))
     }
 
     /// Server-sent events: yields the JSON payload of each `data:` line.

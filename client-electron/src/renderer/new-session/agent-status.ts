@@ -12,14 +12,11 @@ export { agentStatusLabel };
 export const LOG_LINES = 5;
 
 export interface AgentRow {
-  /** "1.2.3 · Available". */
+  /** Installed version and update status, or why the agent is unavailable. */
   detail: string;
   /** "→ 1.3.0", or "Update available" without a version; undefined: no badge. */
   badge?: string;
   upgrading: boolean;
-  /** The Update button: undefined, or whether it is the prominent one (an update is available). */
-  update?: { prominent: boolean };
-  refresh: boolean;
   enabled: boolean;
   /** The switch can't change now (upgrading). */
   toggleLocked: boolean;
@@ -27,8 +24,6 @@ export interface AgentRow {
   command?: { text: string; command: string };
   /** The server's reason updates aren't supported. */
   reason?: string;
-  /** After an update: "Updated to X" / "Already up to date". */
-  done?: string;
   error?: string;
   /** The log can be shown (upgrading, or failed, with output). */
   log: boolean;
@@ -37,22 +32,30 @@ export interface AgentRow {
 export function agentRow(kind: AgentId, a: AgentInfo): AgentRow {
   const u = a.upgrade;
   const upgrading = u?.status === 'upgrading';
+  const checking = u?.status === 'checking';
+  const available = u?.supported && u.updateAvailable && !upgrading && !checking && a.status !== 'disabled' && a.status !== 'missing';
+  let status = agentStatusLabel(a);
+  if (a.status === 'ready' && u) {
+    if (!u.supported) status = kind === 'claude' && u.reason ? tr('Managed by Binary') : tr('Manual updates');
+    else if (checking) status = tr('Checking…');
+    else if (upgrading || available) status = '';
+    else if (u.status === 'error') status = tr('Update failed');
+    else if (u.updateAvailable === false && (u.latestVersion || u.status === 'done')) status = tr('Up to date');
+    else status = u.checkedAt ? tr('Could not check for updates') : tr('Not checked');
+  }
   const out: AgentRow = {
-    detail: [a.version, agentStatusLabel(a)].filter((x) => !!x).join(' · '),
+    detail: [a.version, status].filter(Boolean).join(' · '),
     upgrading,
-    refresh: kind !== 'claude' && a.status !== 'disabled' && !upgrading,
     enabled: a.status !== 'disabled',
     toggleLocked: upgrading,
     log: (upgrading || u?.status === 'error') && !!(u?.output ?? '').trim(),
   };
-  if (u?.updateAvailable) out.badge = u.latestVersion ? `→ ${u.latestVersion}` : tr('Update available');
-  if (!upgrading && u?.supported && a.status !== 'disabled' && a.status !== 'missing') out.update = { prominent: !!u.updateAvailable };
+  if (available) out.badge = u.latestVersion ? `→ ${u.latestVersion}` : tr('Update available');
   if (a.status === 'login' || a.status === 'missing') {
     const command = a.status === 'missing' ? kind : kind === 'agy' ? 'agy login --no-browser' : 'codex login';
     out.command = { command, text: a.status === 'missing' ? tr('Install {0} on this server and refresh.', command) : tr('Run {0} on this server and refresh.', command) };
   }
   if (u?.supported === false && u.reason) out.reason = u.reason;
-  if (u?.status === 'done') out.done = u.toVersion && u.toVersion !== u.fromVersion ? tr('Updated to {0}', u.toVersion) : tr('Already up to date');
   if (u?.status === 'error' && u.error) out.error = u.error;
   return out;
 }

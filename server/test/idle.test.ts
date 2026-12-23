@@ -11,11 +11,12 @@ import { busyReason, waitIdle } from '../src/idle.js';
 const live = (state: string, extra: object = {}) => ({ id: 'abcdef123', title: 'A session', live: true, state, ...extra });
 
 /** A server answering /api/v1/sessions with each list in turn (the last one repeats). */
-async function serving(lists: object[][], token: string): Promise<{ server: Server; port: number; asked: () => number }> {
+async function serving(lists: (object[] | number)[], token: string): Promise<{ server: Server; port: number; asked: () => number }> {
   let n = 0;
   const server = createServer((req, res) => {
     if (req.headers.authorization !== `Bearer ${token}`) return void res.writeHead(401).end();
     const sessions = lists[Math.min(n++, lists.length - 1)];
+    if (typeof sessions === 'number') return void res.writeHead(sessions).end();
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ sessions }));
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -54,7 +55,24 @@ test('waits until two checks in a row find nothing busy, saying what it waits fo
   }
 });
 
-test('gives up after the timeout; a server that does not answer has nothing to wait for', async () => {
+test('a failed probe while busy or between quiet checks never authorizes restart', async t => {
+  const cfg = config(1);
+  const { server, port, asked } = await serving([[live('running')], 503, [], 504, []], cfg.data.token);
+  t.after(() => server.close());
+  cfg.data.listen = `127.0.0.1:${port}`;
+  const said: string[] = [];
+  assert.equal(await waitIdle(cfg, { everyMs: 10, timeoutMs: 3000, log: m => said.push(m) }), true);
+  assert.equal(asked(), 6);
+  assert.match(said.join(' '), /503.*retrying.*504/s);
+});
+
+test('authentication failure does not report idle', async t => {
+  const { server, port } = await serving([[]], 'wrong token');
+  t.after(() => server.close());
+  assert.equal(await waitIdle(config(port), { everyMs: 20, timeoutMs: 100, log: () => {} }), false);
+});
+
+test('gives up after the timeout; a stopped service can still start', async () => {
   const probe = config(1);
   const { server, port } = await serving([[live('running')]], probe.data.token);
   try {
@@ -64,5 +82,5 @@ test('gives up after the timeout; a server that does not answer has nothing to w
   } finally {
     server.close();
   }
-  assert.equal(await waitIdle(config(port), { everyMs: 20, log: () => {} }), true);
+  assert.equal(await waitIdle(config(port), { everyMs: 20, timeoutMs: 2000, log: () => {} }), true);
 });
