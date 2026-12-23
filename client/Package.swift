@@ -26,6 +26,7 @@ let package = Package(
                 "Views/ModelLadder.swift",
                 "Views/Platform.swift",
                 "Views/SearchHighlight.swift",
+                "Views/TextStorageUpdate.swift",
                 "Views/Theme.swift",
             ]
         ),

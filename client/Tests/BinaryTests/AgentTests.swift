@@ -124,6 +124,10 @@ final class AgentTests: XCTestCase {
         let was = org.activityView
         org.activityView = true
         defer { org.activityView = was }
+        // The organizer reads this machine's saved sidebar settings.
+        let hid = org.hideExternalHistory
+        org.hideExternalHistory = false
+        defer { org.hideExternalHistory = hid }
         let first = SidebarBuilder.build(a, org: org, query: "", activity: [.running])
         XCTAssertEqual(first.activityCounts[.running], 2)
         XCTAssertEqual(first.activityCounts[.history], 1)

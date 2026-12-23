@@ -47,6 +47,7 @@ struct SessionListRow: View {
     }
 
     var body: some View {
+        let _ = Perf.count("row.body")
         Button(action: onOpen) {
             Group {
                 if nested { oneLine } else { twoLines }

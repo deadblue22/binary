@@ -2,6 +2,7 @@ import SwiftUI
 
 /// The home screen: every server's sessions, organized like the Mac sidebar
 /// (pinned, groups spanning servers, then each server's own sessions).
+/// `SessionListModel` works out what to show; this draws it, one view per row.
 struct SessionListView: View {
     @Environment(ServerStore.self) private var store
     @Environment(Navigation.self) private var nav
@@ -9,11 +10,12 @@ struct SessionListView: View {
     @Environment(ProjectStore.self) private var projects
     @Environment(\.theme) private var theme
     @AppStorage("usageCollapsed") private var usageCollapsed = false
+    @State private var model = SessionListModel()
     @State private var agentFilter: AgentKind?
     @State private var activityDate = Date()
     @State private var activityFilter: Set<SessionActivity> = []
     @State private var query = ""
-    @State private var content = ContentSearch()
+    @State private var search = ContentSearch()
     @State private var prompt: ListPrompt?
     @State private var promptText = ""
     @State private var notice: String?
@@ -24,19 +26,24 @@ struct SessionListView: View {
     @State private var addingServer = false
     @State private var orderingGroups = false
 
-    private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
     /// More than one server shown in the list.
     private var multipleServers: Bool { org.visible(store.orderedConnections).count > 1 }
 
-    var body: some View {
-        let shown = org.visible(store.orderedConnections)
-        // Only shown servers: a copy whose server is hidden stays listed.
-        let mirrors = MirrorIndex(shown)
-        let sections = shown.map {
-            SidebarBuilder.build($0, org: org, query: query, projects: projects.sidebarProjects(on: $0.id), mirrors: mirrors, hits: content.hits(for: $0.id, query: query), agent: agentFilter, activity: activityFilter)
+    private var inputs: SessionListModel.Inputs {
+        SessionListModel.Inputs(query: query, agent: agentFilter, activity: activityFilter, showAllAgents: showAllAgents, date: activityDate)
+    }
+
+    /// A change that folds or unfolds rows, animated: the list is worked out
+    /// inside the animation (on its own it follows a moment later, unanimated).
+    private func fold(_ change: () -> Void) {
+        withAnimation(.easeOut(duration: 0.15)) {
+            change()
+            model.refresh()
         }
-        let timeline = org.activityView ? SidebarBuilder.timeline(sections) : nil
-        let merged = SidebarBuilder.merge(sections, org: org)
+    }
+
+    var body: some View {
+        let content = model.content
         List {
             if store.servers.isEmpty {
                 WelcomeCard { addingServer = true }
@@ -44,29 +51,15 @@ struct SessionListView: View {
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
             }
-            if let timeline {
-                if timeline.isEmpty && !sections.isEmpty { EmptyLine(text: tr("No matches")) }
-                ForEach(ActivityPeriod.split(timeline, now: activityDate)) { period in
-                    Section {
-                        ForEach(period.items) { p in
-                            tree(p.node, conn: p.conn, serverTag: serverTag(p.conn))
-                        }
-                    } header: {
-                        Text(period.label).textCase(nil).font(theme.font(.caption).weight(.semibold))
-                            .foregroundStyle(theme.c.textMuted)
-                    }
-                }
-            } else {
-                if let merged { mergedSections(merged) }
-                ForEach(sections) { section in
-                    serverSection(section, mirrors: mirrors, merged: merged != nil)
-                }
+            ForEach(content.sections) { section in
+                sectionView(section, content)
             }
             usageSection
         }
         .listStyle(.plain)
         .safeAreaInset(edge: .top, spacing: 0) {
-            AgentFilterBar(sections: sections, selected: $agentFilter, activity: $activityFilter)
+            AgentFilterBar(counts: content.agentCounts, states: content.activityCounts, multi: content.multipleAgents,
+                           hidden: !content.hasServers, selected: $agentFilter, activity: $activityFilter)
                 .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in activityDate = Date() }
                 .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in activityDate = Date() }
                 .background(theme.c.sidebar)
@@ -75,7 +68,7 @@ struct SessionListView: View {
         .scrollContentBackground(.hidden)
         .background(theme.c.sidebar)
         .searchable(text: $query, prompt: tr("Search titles, folders, content, groups"))
-        .task(id: query) { await content.run(query, on: store.orderedConnections) }
+        .task(id: query) { await search.run(query, on: store.orderedConnections) }
         .refreshable { await refresh() }
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(theme.c.sidebar, for: .navigationBar)
@@ -89,8 +82,18 @@ struct SessionListView: View {
                     }
             }
         }
+        .onAppear {
+            model.attach(store: store, org: org, projects: projects, search: search)
+            model.set(inputs)
+            model.setVisible(true)
+        }
+        // Covered by a session: the list waits until it shows again.
+        .onDisappear { model.setVisible(false) }
+        .onChange(of: inputs) { _, new in model.set(new) }
         .sheet(isPresented: $settings) { SettingsSheet() }
-        .sheet(isPresented: $agentSettings) { AgentSettings(initial: shown.first?.id ?? store.orderedConnections.first?.id) }
+        .sheet(isPresented: $agentSettings) {
+            AgentSettings(initial: org.visible(store.orderedConnections).first?.id ?? store.orderedConnections.first?.id)
+        }
         .sheet(isPresented: $orderingGroups) { GroupOrderSheet() }
         .task {
             guard DebugHooks.env["BINARY_SETTINGS"] == "1" else { return }
@@ -166,191 +169,211 @@ struct SessionListView: View {
         }
     }
 
-    // MARK: Pinned and groups (all servers)
+    // MARK: Sections
 
     @ViewBuilder
-    private func mergedSections(_ merged: MergedSidebar) -> some View {
-        if !merged.pinned.isEmpty {
-            Section(isExpanded: Binding(get: { !org.pinnedCollapsed }, set: { org.pinnedCollapsed = !$0 })) {
-                ForEach(merged.pinned) { p in
-                    // The header says they're pinned; the row's pin would only take room.
-                    var n = p.node
-                    let _ = (n.pinned = false)
-                    tree(n, conn: p.conn, serverTag: serverTag(p.conn))
-                }
+    private func sectionView(_ section: ListSection, _ content: ListContent) -> some View {
+        switch section.kind {
+        case .bare:
+            rows(section)
+        case .period(let label):
+            Section {
+                rows(section)
             } header: {
-                SectionTitle(icon: "pin.fill", title: tr("Pinned"), count: merged.pinned.count,
-                             expanded: !org.pinnedCollapsed) {
-                    withAnimation(.easeOut(duration: 0.15)) { org.pinnedCollapsed.toggle() }
+                Text(label).textCase(nil).font(theme.font(.caption).weight(.semibold))
+                    .foregroundStyle(theme.c.textMuted)
+            }
+        case .pinned(let count):
+            Section(isExpanded: Binding(get: { !org.pinnedCollapsed }, set: { on in fold { org.pinnedCollapsed = !on } })) {
+                rows(section)
+            } header: {
+                SectionTitle(icon: "pin.fill", title: tr("Pinned"), count: count, expanded: !org.pinnedCollapsed) {
+                    fold { org.pinnedCollapsed.toggle() }
                 }
             }
-        }
-        ForEach(merged.groups) { g in
-            Section(isExpanded: Binding(get: { !org.isCollapsed(g.name) }, set: { if $0 == org.isCollapsed(g.name) { org.toggleCollapsed(g.name) } })) {
-                if g.items.isEmpty {
-                    EmptyLine(text: tr("Use Move to Group on a session (long press) to add it here"))
-                }
-                ForEach(g.items) { p in
-                    tree(p.node, conn: p.conn, serverTag: serverTag(p.conn))
-                }
+        case .group(let name, let count, let collapsed, let template):
+            Section(isExpanded: Binding(get: { !collapsed }, set: { on in if on == collapsed { fold { org.toggleCollapsed(name) } } })) {
+                rows(section)
             } header: {
-                SectionTitle(icon: "folder", title: g.name, count: g.items.count, expanded: !g.collapsed) {
-                    withAnimation(.easeOut(duration: 0.15)) { org.toggleCollapsed(g.name) }
+                SectionTitle(icon: "folder", title: name, count: count, expanded: !collapsed) {
+                    fold { org.toggleCollapsed(name) }
                 } menu: {
-                    groupMenu(g, merged)
+                    groupMenu(name, template: template, order: content.groupNames)
+                }
+            }
+        case .server(let id, let hidden, let expanded):
+            if let conn = store.connection(id) {
+                Section(isExpanded: Binding(get: { expanded }, set: { on in fold { org.setServerCollapsed(id, !on) } })) {
+                    rows(section)
+                } header: {
+                    serverHeader(conn, hidden: hidden, expanded: expanded)
                 }
             }
         }
     }
 
-    /// + on a group: a new session in it, starting from the folder of its latest session.
-    private func newSession(in g: MergedGroup) {
-        nav.newSession(group: g.name, template: g.items.max { $0.node.session.updatedAt < $1.node.session.updatedAt }?.node.ref)
+    /// One view per row, whatever its kind: the list then builds only those
+    /// on screen. The stack is what makes it one: a `switch` alone counts as
+    /// any number of views, and the list builds every row to count them. What
+    /// the list reads off a row (insets, background, separators, swipes) is
+    /// set on the stack, since it doesn't pass through it.
+    private func rows(_ section: ListSection) -> some View {
+        ForEach(section.rows) { row in
+            let style = row.style
+            VStack(alignment: .leading, spacing: 0) { rowView(row) }
+                .listRowInsets(style.insets)
+                .listRowBackground(StatusStripe(state: style.state, live: style.live, background: style.background))
+                .listRowSeparator(style.top ? .visible : .hidden, edges: .top)
+                .listRowSeparator(style.bottom ? .visible : .hidden, edges: .bottom)
+                .listRowSeparatorTint(theme.c.border)
+                .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                    if case .session(let e) = row {
+                        let pinned = org.isPinned(e.node.ref)
+                        Button { org.setPinned([e.node.ref], !pinned) } label: {
+                            Label(pinned ? tr("Unpin") : tr("Pin"), systemImage: pinned ? "pin.slash" : "pin")
+                        }
+                        .tint(theme.c.warning)
+                    }
+                }
+                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                    if case .session(let e) = row {
+                        let archived = org.isArchived(e.node.ref)
+                        Button { org.setArchived([e.node.ref], !archived) } label: {
+                            Label(archived ? tr("Unarchive") : tr("Archive"), systemImage: archived ? "tray.and.arrow.up" : "archivebox")
+                        }
+                        .tint(theme.c.textMuted)
+                    }
+                }
+        }
     }
 
     @ViewBuilder
-    private func groupMenu(_ g: MergedGroup, _ merged: MergedSidebar) -> some View {
-        let order = merged.groupNames
-        let i = order.firstIndex(of: g.name) ?? 0
+    private func groupMenu(_ name: String, template: SessionRef?, order: [String]) -> some View {
+        let i = order.firstIndex(of: name) ?? 0
         let any = store.orderedConnections.first?.id ?? UUID()
-        Button { newSession(in: g) } label: { Label(tr("New Session in Group"), systemImage: "square.and.pencil") }
+        // A new session in the group starts from the folder of its latest one.
+        Button { nav.newSession(group: name, template: template) } label: { Label(tr("New Session in Group"), systemImage: "square.and.pencil") }
         Divider()
-        Button { ask(.renameGroup(any, g.name)) } label: { Label(tr("Rename Group…"), systemImage: "pencil") }
-        Button { reorderGroups(order, g.name, to: i - 1) } label: { Label(tr("Move Up"), systemImage: "arrow.up") }
+        Button { ask(.renameGroup(any, name)) } label: { Label(tr("Rename Group…"), systemImage: "pencil") }
+        Button { reorderGroups(order, name, to: i - 1) } label: { Label(tr("Move Up"), systemImage: "arrow.up") }
             .disabled(i == 0)
-        Button { reorderGroups(order, g.name, to: i + 1) } label: { Label(tr("Move Down"), systemImage: "arrow.down") }
+        Button { reorderGroups(order, name, to: i + 1) } label: { Label(tr("Move Down"), systemImage: "arrow.down") }
             .disabled(i >= order.count - 1)
         Button { orderingGroups = true } label: { Label(tr("Group Order…"), systemImage: "arrow.up.arrow.down") }
         Divider()
         Button { ask(.newGroup(any, [])) } label: { Label(tr("New Group…"), systemImage: "folder.badge.plus") }
-        Button(role: .destructive) { dissolveEverywhere(g.name) } label: { Label(tr("Ungroup"), systemImage: "folder.badge.minus") }
+        Button(role: .destructive) { dissolveEverywhere(name) } label: { Label(tr("Ungroup"), systemImage: "folder.badge.minus") }
     }
 
-    // MARK: Servers
+    private func serverHeader(_ conn: ServerConnection, hidden: Set<String>, expanded: Bool) -> some View {
+        let all = org.visible(store.orderedConnections).map(\.id)
+        return ServerSectionHeader(conn: conn, hidden: hidden, expanded: expanded,
+                                   onPending: { query = ""; agentFilter = nil; activityFilter = activityFilter == [.waiting] ? [] : [.waiting] },
+                                   onToggle: { fold { org.setServerCollapsed(conn.id, expanded) } }) {
+            Button { conn.reconnect() } label: { Label(tr("Reconnect"), systemImage: "arrow.clockwise") }
+            Button { ask(.newGroup(conn.id, [])) } label: { Label(tr("New Group…"), systemImage: "folder.badge.plus") }
+            if all.count > 1 {
+                Divider()
+                Button { fold { org.collapseOthers(conn.id, among: all) } } label: { Label(tr("Collapse Others"), systemImage: "rectangle.compress.vertical") }
+                Button { fold { org.expandAll(all) } } label: { Label(tr("Expand All"), systemImage: "rectangle.expand.vertical") }
+                Divider()
+                Button { org.setServerHidden(conn.id, true, among: store.orderedConnections.map(\.id)) } label: {
+                    Label(tr("Hide from Sidebar"), systemImage: "eye.slash")
+                }
+            }
+        }
+    }
+
+    // MARK: Rows
 
     @ViewBuilder
-    private func serverSection(_ section: SidebarSection, mirrors: MirrorIndex, merged: Bool) -> some View {
-        let conn = section.conn
-        let all = org.visible(store.orderedConnections).map(\.id)
-        let hiddenMirrors = org.showMirrors ? [] : mirrors.hidden(on: conn.id)
-        // Search shows matches even in folded servers, without unfolding them.
-        let expanded = section.flat != nil && (searching || !activityFilter.isEmpty) ? true : !org.isServerCollapsed(conn.id)
-        Section(isExpanded: Binding(get: { expanded }, set: { org.setServerCollapsed(conn.id, !$0) })) {
-            if let flat = section.flat {
-                if flat.isEmpty {
-                    EmptyLine(text: searching || !activityFilter.isEmpty ? tr("No matches") : tr("No archived sessions"))
-                }
-                ForEach(flat) { n in tree(n, conn: conn) }
-            } else {
-                if !merged {
-                    ForEach(section.pinned) { n in tree(n, conn: conn) }
-                    ForEach(section.groups) { g in
-                        ForEach(g.nodes) { n in tree(n, conn: conn) }
-                    }
-                }
-                ForEach(section.projects) { p in projectRows(p, conn: conn) }
-                if !section.otherProjects.isEmpty { otherProjectRows(section, conn: conn) }
-                ForEach(section.ungrouped) { n in tree(n, conn: conn) }
-                if (merged ? section.ungrouped.isEmpty && section.projects.isEmpty && section.otherProjects.isEmpty : section.isEmpty), conn.status == .online,
-                   section.older == 0 || section.showingOlder {
-                    EmptyLine(text: section.filtered ? tr("No matches") : org.filter == .recent ? tr("No activity in the last 3 days") : tr("No sessions"))
-                }
-                if section.older > 0 {
-                    Button { org.setShowingOlder(conn.id, !section.showingOlder) } label: {
-                        Text(section.showingOlder ? tr("Including \(section.older) older · Show less") : tr("\(section.older) older hidden · Show more"))
-                            .font(theme.font(.caption))
-                            .foregroundStyle(theme.c.textFaint)
-                    }
-                    .compactRow()
-                }
+    private func rowView(_ row: ListRow) -> some View {
+        switch row {
+        case .session(let e):
+            sessionRow(e)
+        case .snippet(let session, let snippet, let depth):
+            SnippetListRow(snippet: snippet, query: query, depth: depth) { nav.open(session, at: snippet.uuid) }
+        case .subagent(let session, let info, let depth):
+            SubagentListRow(info: info, depth: depth) {
+                nav.selection = SessionRef(server: session.server, session: session.session, agent: info.id)
             }
-            if !hiddenMirrors.isEmpty {
-                let hosts = Set(hiddenMirrors.compactMap { mirrors.target[conn.id]?[$0] }).compactMap { store.connection($0)?.displayName }.sorted()
-                Button { org.showMirrors = true } label: {
-                    Text(tr("\(hiddenMirrors.count) copies hidden (they run on \(hosts.joined(separator: ", "))) · Show"))
-                        .font(theme.font(.caption))
-                        .foregroundStyle(theme.c.textFaint)
-                }
-                .compactRow()
+            .contextMenu {
+                Button { copy(info.id) } label: { Label(tr("Copy Subagent ID"), systemImage: "doc.on.doc") }
             }
-        } header: {
-            ServerSectionHeader(conn: conn, hidden: hiddenMirrors, expanded: expanded,
-                                onPending: { query = ""; agentFilter = nil; activityFilter = activityFilter == [.waiting] ? [] : [.waiting] }, onToggle: {
-                withAnimation(.easeOut(duration: 0.15)) { org.setServerCollapsed(conn.id, expanded) }
-            }) {
-                Button { conn.reconnect() } label: { Label(tr("Reconnect"), systemImage: "arrow.clockwise") }
-                Button { ask(.newGroup(conn.id, [])) } label: { Label(tr("New Group…"), systemImage: "folder.badge.plus") }
-                if all.count > 1 {
-                    Divider()
-                    Button { org.collapseOthers(conn.id, among: all) } label: { Label(tr("Collapse Others"), systemImage: "rectangle.compress.vertical") }
-                    Button { org.expandAll(all) } label: { Label(tr("Expand All"), systemImage: "rectangle.expand.vertical") }
-                    Divider()
-                    Button { org.setServerHidden(conn.id, true, among: store.orderedConnections.map(\.id)) } label: {
-                        Label(tr("Hide from Sidebar"), systemImage: "eye.slash")
-                    }
-                }
+        case .agentsToggle(let session, let shown, let total, let depth):
+            Button {
+                if shown < total { showAllAgents.insert(session) } else { showAllAgents.remove(session) }
+            } label: {
+                Text(shown < total ? tr("Show all \(total) subagents") : tr("Show only the latest \(SidebarBuilder.agentPreview)"))
+                    .font(theme.font(.caption))
+                    .foregroundStyle(theme.c.focus)
+                    .padding(.leading, SessionListRow.indent(depth) + 4)
+            }
+        case .agentsNote(_, let supported, let depth):
+            Text(supported ? tr("Loading subagents…") : tr("This server can't list subagents"))
+                .font(theme.font(.caption))
+                .foregroundStyle(theme.c.textFaint)
+                .padding(.leading, SessionListRow.indent(depth) + 4)
+        case .project(let p):
+            projectTitle(p)
+        case .otherProjects(let server, let count, let busy, let collapsed):
+            // Projects that aren't starred, folded into one section until wanted.
+            SectionTitle(icon: "folder.badge.questionmark", title: tr("Other Projects"), count: count, expanded: !collapsed, busy: busy) {
+                fold { org.setOtherProjectsCollapsed(server, !collapsed) }
+            }
+        case .note(_, let text):
+            Text(text)
+                .font(theme.font(.caption))
+                .foregroundStyle(theme.c.textFaint)
+        case .projectNote:
+            Text(tr("No sessions"))
+                .font(theme.font(.caption))
+                .foregroundStyle(theme.c.textFaint)
+        case .older(let server, let count, let showing):
+            Button { fold { org.setShowingOlder(server, !showing) } } label: {
+                Text(showing ? tr("Including \(count) older · Show less") : tr("\(count) older hidden · Show more"))
+                    .font(theme.font(.caption))
+                    .foregroundStyle(theme.c.textFaint)
+            }
+        case .mirrors(_, let count, let hosts):
+            Button { org.showMirrors = true } label: {
+                Text(tr("\(count) copies hidden (they run on \(hosts.joined(separator: ", "))) · Show"))
+                    .font(theme.font(.caption))
+                    .foregroundStyle(theme.c.textFaint)
             }
         }
     }
 
     /// A project inside its server's section (lists don't nest sections):
-    /// a folding title row, then its sessions.
-    @ViewBuilder
-    private func projectRows(_ p: ProjectGroup, conn: ServerConnection) -> some View {
-        let toggle = { withAnimation(.easeOut(duration: 0.15)) { org.setProjectCollapsed(p.id, !p.collapsed) } }
-        SectionTitle(icon: "folder", title: p.name, count: p.nodes.count, expanded: !p.collapsed, busy: p.busy, onToggle: toggle) {
-            Button { newSession(in: p, conn: conn) } label: { Label(tr("New Session in Project"), systemImage: "square.and.pencil") }
+    /// a folding title row; its sessions are the rows after it.
+    private func projectTitle(_ entry: ProjectEntry) -> some View {
+        let p = entry.group
+        return SectionTitle(icon: "folder", title: p.name, count: p.nodes.count, expanded: !p.collapsed, busy: p.busy,
+                            onToggle: { fold { org.setProjectCollapsed(p.id, !p.collapsed) } }) {
+            Button { newSession(in: p) } label: { Label(tr("New Session in Project"), systemImage: "square.and.pencil") }
             if p.hasFolder {
-                let starred = projects.project(server: conn.id, section: p.folder)?.starred == true
-                Button { projects.setStarred(server: conn.id, section: p.folder, !starred) } label: {
-                    Label(starred ? tr("Unstar") : tr("Star"), systemImage: starred ? "star.slash" : "star")
+                Button { projects.setStarred(server: p.server, section: p.folder, !entry.starred) } label: {
+                    Label(entry.starred ? tr("Unstar") : tr("Star"), systemImage: entry.starred ? "star.slash" : "star")
                 }
                 Button { copy(p.folder) } label: { Label(tr("Copy Path"), systemImage: "doc.on.doc") }
             }
             Divider()
             Button {
+                guard let conn = store.connection(p.server) else { return }
                 let refs = p.allSessions(on: conn)
                 org.setArchived(refs, true)
                 notice = tr("Archived \(refs.count) sessions of \(p.name). Show → Archived lists them.")
             } label: { Label(tr("Archive Project's Sessions"), systemImage: "archivebox") }
-        }
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
-        if !p.collapsed {
-            if p.nodes.isEmpty {
-                Text(tr("No sessions"))
-                    .font(theme.font(.caption))
-                    .foregroundStyle(theme.c.textFaint)
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-            }
-            ForEach(p.nodes) { n in tree(n, conn: conn) }
-        }
-    }
-
-    /// Projects that aren't starred, folded into one section until wanted.
-    @ViewBuilder
-    private func otherProjectRows(_ section: SidebarSection, conn: ServerConnection) -> some View {
-        let collapsed = section.otherProjectsCollapsed
-        SectionTitle(icon: "folder.badge.questionmark", title: tr("Other Projects"),
-                     count: section.otherProjects.reduce(0) { $0 + $1.nodes.count }, expanded: !collapsed,
-                     busy: section.otherProjects.reduce(0) { $0 + $1.busy }) {
-            withAnimation(.easeOut(duration: 0.15)) { org.setOtherProjectsCollapsed(conn.id, !collapsed) }
-        }
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
-        if !collapsed {
-            ForEach(section.otherProjects) { p in projectRows(p, conn: conn) }
         }
     }
 
     /// A project's New Session: in its folder. A starred project with no
     /// sessions has none to take the server from, so it becomes the place
     /// new sessions start instead.
-    private func newSession(in p: ProjectGroup, conn: ServerConnection) {
+    private func newSession(in p: ProjectGroup) {
         guard let latest = p.nodes.max(by: { $0.session.updatedAt < $1.session.updatedAt })?.ref else {
-            if let saved = projects.project(server: conn.id, section: p.folder) {
-                projects.rememberPlace(StartTarget(server: conn.id, folder: saved.folder, project: saved.id))
+            if let saved = projects.project(server: p.server, section: p.folder) {
+                projects.rememberPlace(StartTarget(server: p.server, folder: saved.folder, project: saved.id))
             }
             nav.newSession()
             return
@@ -358,90 +381,22 @@ struct SessionListView: View {
         nav.newSession(template: latest, folder: p.hasFolder ? p.folder : nil)
     }
 
-    /// Server names on rows only when the list shows more than one server.
-    private func serverTag(_ conn: ServerConnection) -> String? {
-        multipleServers ? conn.displayName : nil
-    }
-
-    // MARK: Rows
-
-    /// A session row plus, when expanded, its child sessions and subagents.
-    private func tree(_ n: SidebarNode, conn: ServerConnection, depth: Int = 0, serverTag: String? = nil) -> AnyView {
-        let expanded = !org.activityView && org.isExpanded(n.ref)
-        let allAgents = conn.subagents[n.session.id] ?? []
-        let agents = SidebarBuilder.shownAgents(allAgents, showAll: showAllAgents.contains(n.ref))
-        let canToggle = allAgents.count > SidebarBuilder.agentPreview + 1
-        let expandable = !org.activityView && (!n.children.isEmpty || (n.session.subagentCount ?? 0) > 0 || !allAgents.isEmpty)
-        return AnyView(Group {
-            SessionListRow(node: n, depth: depth, expandable: expandable, expanded: expanded,
-                           viewOnly: conn.isViewOnly(n.session), serverTag: serverTag,
-                           onOpen: { nav.selection = n.ref },
-                           onToggle: { withAnimation(.easeOut(duration: 0.15)) { org.setExpanded(n.ref, !expanded) } })
-                .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                    let pinned = org.isPinned(n.ref)
-                    Button { org.setPinned([n.ref], !pinned) } label: {
-                        Label(pinned ? tr("Unpin") : tr("Pin"), systemImage: pinned ? "pin.slash" : "pin")
-                    }
-                    .tint(theme.c.warning)
-                }
-                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                    let archived = org.isArchived(n.ref)
-                    Button { org.setArchived([n.ref], !archived) } label: {
-                        Label(archived ? tr("Unarchive") : tr("Archive"), systemImage: archived ? "tray.and.arrow.up" : "archivebox")
-                    }
-                    .tint(theme.c.textMuted)
-                }
-                .contextMenu { sessionMenu(n, conn) }
-                .sessionRow(state: n.session.shownState, live: n.session.live, background: n.session.hasBackgroundWork, bottomSeparator: n.hit == nil)
-                .task(id: expanded && (n.session.subagentCount ?? 0) > 0 ? "\(n.session.id)|\(n.session.updatedAt.timeIntervalSince1970)" : "") {
-                    guard expanded, (n.session.subagentCount ?? 0) > 0 else { return }
-                    await conn.loadSubagents(n.session.id)
-                }
-            if let hit = n.hit {
-                ForEach(hit.snippets.prefix(2), id: \.uuid) { sn in
-                    SnippetListRow(snippet: sn, query: query, depth: depth) { nav.open(n.ref, at: sn.uuid) }
-                        .compactRow()
-                }
+    private func sessionRow(_ e: SessionEntry) -> some View {
+        let n = e.node
+        let subagents = e.expanded && (n.session.subagentCount ?? 0) > 0
+        return SessionListRow(node: n, depth: e.depth, expandable: e.expandable, expanded: e.expanded,
+                              viewOnly: e.viewOnly, serverTag: e.serverTag,
+                              onOpen: { nav.selection = n.ref },
+                              onToggle: { fold { org.setExpanded(n.ref, !e.expanded) } })
+            .contextMenu { sessionMenu(n) }
+            .task(id: subagents ? "\(n.session.id)|\(n.session.updatedAt.timeIntervalSince1970)" : "") {
+                guard subagents else { return }
+                await store.connection(n.ref.server)?.loadSubagents(n.session.id)
             }
-            if expanded && expandable {
-                ForEach(n.children) { c in
-                    tree(c, conn: conn, depth: depth + 1)
-                }
-                ForEach(agents) { a in
-                    SubagentListRow(info: a, depth: depth + 1) {
-                        nav.selection = SessionRef(server: conn.id, session: n.session.id, agent: a.id)
-                    }
-                    .contextMenu {
-                        Button { copy(a.id) } label: { Label(tr("Copy Subagent ID"), systemImage: "doc.on.doc") }
-                    }
-                    .sessionRow(state: a.running == true ? .running : nil)
-                }
-                if canToggle {
-                    Button {
-                        if agents.count < allAgents.count { showAllAgents.insert(n.ref) } else { showAllAgents.remove(n.ref) }
-                    } label: {
-                        Text(agents.count < allAgents.count
-                             ? tr("Show all \(allAgents.count) subagents")
-                             : tr("Show only the latest \(SidebarBuilder.agentPreview)"))
-                            .font(theme.font(.caption))
-                            .foregroundStyle(theme.c.focus)
-                            .padding(.leading, SessionListRow.indent(depth + 1) + 4)
-                    }
-                    .compactRow()
-                }
-                if allAgents.isEmpty && n.children.isEmpty {
-                    Text(conn.supportsSubagents ? tr("Loading subagents…") : tr("This server can't list subagents"))
-                        .font(theme.font(.caption))
-                        .foregroundStyle(theme.c.textFaint)
-                        .padding(.leading, SessionListRow.indent(depth + 1) + 4)
-                        .compactRow()
-                }
-            }
-        })
     }
 
     @ViewBuilder
-    private func sessionMenu(_ n: SidebarNode, _ conn: ServerConnection) -> some View {
+    private func sessionMenu(_ n: SidebarNode) -> some View {
         let s = n.session
         let pinned = org.isPinned(n.ref)
         Button { org.setPinned([n.ref], !pinned) } label: {
@@ -456,7 +411,7 @@ struct SessionListView: View {
                 .disabled(s.group == g)
             }
             if !groups.isEmpty { Divider() }
-            Button(tr("New Group…")) { ask(.newGroup(conn.id, [n.ref])) }
+            Button(tr("New Group…")) { ask(.newGroup(n.ref.server, [n.ref])) }
             if s.group != nil {
                 Button(tr("Remove from Group")) { move([n.ref], to: "") }
             }
@@ -477,7 +432,7 @@ struct SessionListView: View {
             Divider()
             Button(role: .destructive) {
                 Task {
-                    do { try await conn.stop(s.id) } catch { notice = error.localizedDescription }
+                    do { try await store.connection(n.ref.server)?.stop(s.id) } catch { notice = error.localizedDescription }
                 }
             } label: { Label(tr("Stop Process"), systemImage: "stop.circle") }
         }

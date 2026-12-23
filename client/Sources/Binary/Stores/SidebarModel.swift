@@ -1,7 +1,7 @@
 import Foundation
 
 /// One session row, with the sessions started from it nested below.
-struct SidebarNode: Identifiable {
+struct SidebarNode: Identifiable, Equatable {
     let session: SessionSummary
     let ref: SessionRef
     var children: [SidebarNode] = []
@@ -21,7 +21,7 @@ struct SidebarNode: Identifiable {
     }
 }
 
-struct SidebarGroup: Identifiable {
+struct SidebarGroup: Identifiable, Equatable {
     let name: String
     var nodes: [SidebarNode]
     var collapsed: Bool
@@ -30,7 +30,7 @@ struct SidebarGroup: Identifiable {
 
 /// One server's ungrouped sessions in one project folder, when those are
 /// split by project.
-struct ProjectGroup: Identifiable {
+struct ProjectGroup: Identifiable, Equatable {
     let server: UUID
     let folder: String
     /// The folder's name, with its parent when two projects share it.

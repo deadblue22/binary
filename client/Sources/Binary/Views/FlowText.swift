@@ -200,8 +200,17 @@ struct FlowText: UIViewRepresentable {
     /// Links to files open in Binary's preview; web links go to the browser.
     final class LinkRouter: NSObject, UITextViewDelegate {
         var handler: FileLinkHandler?
+        /// What the view was last asked to show, to tell an update that
+        /// changes nothing (most of them) without comparing the texts.
+        var source: NSAttributedString?
+        var highlight = SearchHighlight()
+        var linkColor: UIColor?
         /// The text last given to the view (its own copy gains attributes).
         var applied: NSAttributedString?
+        /// Sizes measured for the text shown, by proposed width: SwiftUI asks
+        /// several times per layout, and each answer lays the text out.
+        var sizes: [CGFloat: CGSize] = [:]
+
         func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
             guard case .link(let url) = textItem.content, let handler else { return defaultAction }
             return UIAction { _ in handler.open(url) }
@@ -220,27 +229,47 @@ struct FlowText: UIViewRepresentable {
         tv.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         tv.linkTextAttributes = [.foregroundColor: linkColor]
         let shown = highlight.apply(text)
-        tv.attributedText = shown
-        context.coordinator.applied = shown
-        context.coordinator.handler = links
-        tv.delegate = context.coordinator
+        Perf.time("flow.make") { tv.attributedText = shown }
+        let c = context.coordinator
+        c.source = text
+        c.highlight = highlight
+        c.linkColor = linkColor
+        c.applied = shown
+        c.handler = links
+        tv.delegate = c
         return tv
     }
 
     func updateUIView(_ tv: UITextView, context: Context) {
-        context.coordinator.handler = links
-        let text = highlight.apply(text)
-        if context.coordinator.applied?.isEqual(to: text) != true {
-            tv.attributedText = text
-            context.coordinator.applied = text
+        let c = context.coordinator
+        c.handler = links
+        if c.source !== text || c.highlight != highlight {
+            c.source = text
+            c.highlight = highlight
+            let shown = highlight.apply(text)
+            if c.applied?.isEqual(to: shown) != true {
+                // Only what changed: a streaming message grows at its end.
+                Perf.time("flow.set") { tv.textStorage.update(to: shown) }
+                c.applied = shown
+                c.sizes = [:]
+            }
         }
-        tv.linkTextAttributes = [.foregroundColor: linkColor]
+        // Setting these lays the text out again, even when they are the same.
+        if c.linkColor != linkColor {
+            c.linkColor = linkColor
+            tv.linkTextAttributes = [.foregroundColor: linkColor]
+        }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView tv: UITextView, context: Context) -> CGSize? {
         var width = proposal.width ?? 10_000
         if !width.isFinite { width = 10_000 }
-        let used = tv.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-        return CGSize(width: proposal.width == nil ? ceil(used.width) : width, height: ceil(used.height))
+        let c = context.coordinator
+        let key = proposal.width == nil ? -1 : width
+        if let size = c.sizes[key] { return size }
+        let used = Perf.time("flow.size") { tv.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)) }
+        let size = CGSize(width: proposal.width == nil ? ceil(used.width) : width, height: ceil(used.height))
+        c.sizes[key] = size
+        return size
     }
 }

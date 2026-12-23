@@ -302,7 +302,7 @@ final class SessionController {
             references = GitHubReferences()
             references.append(entries)
         }
-        items = TranscriptBuilder.items(from: entries)
+        items = Perf.time("items") { TranscriptBuilder.items(from: entries) }
         settleOutgoing(stored: stored, live: fresh != nil)
     }
 

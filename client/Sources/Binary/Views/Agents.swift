@@ -68,7 +68,13 @@ struct AgentPicker: View {
 /// The row under the search field: Activity View, one-click status filters
 /// for the states worth watching, and a menu for agent and other statuses.
 struct AgentFilterBar: View {
-    let sections: [SidebarSection]
+    /// Sessions per agent and per status, each counted before its own filter.
+    let counts: [AgentKind: Int]
+    let states: [SessionActivity: Int]
+    /// Some server runs more than Claude Code.
+    let multi: Bool
+    /// No server is shown: nothing to filter.
+    var hidden = false
     @Binding var selected: AgentKind?
     /// Shown statuses; empty shows all. Each toggles on its own.
     @Binding var activity: Set<SessionActivity>
@@ -79,10 +85,7 @@ struct AgentFilterBar: View {
     private static let quick: [SessionActivity] = [.running, .liveIdle, .background, .waiting]
 
     var body: some View {
-        if !sections.isEmpty {
-            let counts = sections.reduce(into: [AgentKind: Int]()) { $0.merge($1.agentCounts, uniquingKeysWith: +) }
-            let states = sections.reduce(into: [SessionActivity: Int]()) { $0.merge($1.activityCounts, uniquingKeysWith: +) }
-            let multi = sections.contains { $0.conn.info?.agents != nil }
+        if !hidden {
             let others = SessionActivity.allCases.filter { activity.contains($0) && !Self.quick.contains($0) }
             VStack(spacing: 5) {
                 HStack(spacing: 2) {

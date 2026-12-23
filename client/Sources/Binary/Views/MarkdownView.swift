@@ -5,10 +5,13 @@ import SwiftUI
 struct MarkdownView: View {
     let text: String
     var role: TextRole = .body
+    /// The text is still being written: it changes many times a second, so
+    /// its renderings aren't kept (see `MarkdownCache`).
+    var streaming = false
     @Environment(\.theme) private var theme
 
     var body: some View {
-        let segments = MarkdownCache.shared.segments(for: text, theme: theme, role: role)
+        let segments = Perf.time("md.segments") { MarkdownCache.shared.segments(for: text, theme: theme, role: role, streaming: streaming) }
         VStack(alignment: .leading, spacing: theme.size(role) * 0.75) {
             ForEach(Array(segments.enumerated()), id: \.offset) { _, seg in
                 switch seg {
@@ -42,25 +45,60 @@ struct MDListItem: Hashable {
     var checked: Bool?
 }
 
+/// Parsed and styled messages, so a row built again (scrolled back into
+/// view, a list rebuilt) isn't parsed again. Bounded by the size of the
+/// texts kept, not their number: a few long answers weigh as much as
+/// hundreds of short ones.
 @MainActor
 final class MarkdownCache {
     static let shared = MarkdownCache()
-    private var cache: [String: [MDBlock]] = [:]
-    private var order: [String] = []
+    /// UTF-8 bytes of text each cache keeps renderings for.
+    nonisolated static let budget = 1_500_000
+
+    private struct Store<Value> {
+        var values: [String: Value] = [:]
+        /// Least recently added first.
+        var order: [String] = []
+        var bytes = 0
+
+        mutating func add(_ key: String, _ value: Value, bytes cost: Int) {
+            guard cost < MarkdownCache.budget / 8, values.updateValue(value, forKey: key) == nil else { return }
+            order.append(key)
+            bytes += cost
+            var drop = 0
+            while bytes > MarkdownCache.budget, drop < order.count - 1 {
+                values[order[drop]] = nil
+                bytes -= order[drop].utf8.count
+                drop += 1
+            }
+            if drop > 0 { order.removeFirst(drop) }
+        }
+    }
+
+    private var blockCache = Store<[MDBlock]>()
+    private var segmentCache = Store<[MDSegment]>()
     private var inlineCache: [String: AttributedString] = [:]
-    private var segmentCache: [String: [MDSegment]] = [:]
-    private var segmentOrder: [String] = []
+    /// The streaming message as last drawn. Every update of it is a new
+    /// text; kept like the others, a long answer left hundreds of copies of
+    /// itself behind (hundreds of megabytes).
+    private var live: (key: String, segments: [MDSegment])?
 
     /// Blocks grouped into selectable text runs, styled for the theme.
-    func segments(for text: String, theme: Theme, role: TextRole) -> [MDSegment] {
+    func segments(for text: String, theme: Theme, role: TextRole, streaming: Bool = false) -> [MDSegment] {
         let key = "\(theme.style.rawValue)|\(theme.size.rawValue)|\(role)|" + text
-        if let s = segmentCache[key] { return s }
-        let s = MarkdownAttributed.segments(blocks(for: text), theme: theme, role: role)
-        if text.count < 200_000 {
-            segmentCache[key] = s
-            segmentOrder.append(key)
-            if segmentOrder.count > 600 { segmentCache[segmentOrder.removeFirst()] = nil }
+        if let s = segmentCache.values[key] { return s }
+        if let live, live.key == key {
+            // The finished message: kept from here on.
+            if !streaming { segmentCache.add(key, live.segments, bytes: key.utf8.count) }
+            return live.segments
         }
+        if streaming {
+            let s = MarkdownAttributed.segments(MarkdownParser.parse(text), theme: theme, role: role)
+            live = (key, s)
+            return s
+        }
+        let s = MarkdownAttributed.segments(blocks(for: text), theme: theme, role: role)
+        segmentCache.add(key, s, bytes: key.utf8.count)
         return s
     }
 
@@ -70,22 +108,14 @@ final class MarkdownCache {
         if let a = inlineCache[key] { return a }
         let a = MarkdownParser.styled(s, theme: theme, size: size)
         if inlineCache.count > 3000 { inlineCache.removeAll(keepingCapacity: true) }
-        if s.count < 20_000 { inlineCache[key] = a }
+        if s.utf8.count < 20_000 { inlineCache[key] = a }
         return a
     }
 
     func blocks(for text: String) -> [MDBlock] {
-        if let b = cache[text] { return b }
+        if let b = blockCache.values[text] { return b }
         let b = MarkdownParser.parse(text)
-        // Skip huge texts; the cache keeps the latest 400 (streaming text
-        // changes on every update).
-        if text.count < 200_000 {
-            cache[text] = b
-            order.append(text)
-            if order.count > 400 {
-                cache[order.removeFirst()] = nil
-            }
-        }
+        blockCache.add(text, b, bytes: text.utf8.count)
         return b
     }
 }

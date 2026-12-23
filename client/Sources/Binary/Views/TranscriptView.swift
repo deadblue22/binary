@@ -20,9 +20,14 @@ struct TranscriptView<Source: TranscriptSource>: View {
     @State private var viewport: CGFloat = 0
     /// The reader is dragging or flicking the transcript (where the system says so).
     @State private var userScrolling = false
-    /// Rows rendered, counted from the end. Opening a session at the bottom
-    /// makes the list lay out every row above, so start with the latest few.
+    /// Rows rendered when no first row is known, counted from the end.
+    /// Opening a session at the bottom makes the list lay out every row
+    /// above, so start with the latest few.
     @State private var window: Int
+    /// The first row rendered. Named, not counted from the end: counted,
+    /// every row that arrived moved the window down by one, and each row in
+    /// it became another (all of them were built again per new row).
+    @State private var first: String?
     /// Bumped when row heights change everywhere (width, theme), so chunks
     /// drawn as placeholders measure their rows again.
     @State private var measureGeneration = 0
@@ -39,7 +44,24 @@ struct TranscriptView<Source: TranscriptSource>: View {
         self.source = source
         self.jump = jump
         self.onJumped = onJumped
-        _window = State(initialValue: TranscriptWindow.opening(source.items))
+        let items = source.items
+        let window = TranscriptWindow.opening(items)
+        _window = State(initialValue: window)
+        _first = State(initialValue: items.count > window ? items[items.count - window].id : items.first?.id)
+    }
+
+    /// Index of the first row rendered.
+    private func start(_ items: [TranscriptItem]) -> Int {
+        if let first, let i = items.firstIndex(where: { $0.id == first }) { return i }
+        return max(0, items.count - window)
+    }
+
+    /// Names the first row again when it is gone (the transcript was
+    /// replaced) or was never set (it opened empty).
+    private func anchor() {
+        let items = source.items
+        if let first, items.contains(where: { $0.id == first }) { return }
+        first = items.isEmpty ? nil : items[max(0, items.count - window)].id
     }
 
     private var rowGap: CGFloat { 16 * min(theme.scale, 1.2) }
@@ -49,28 +71,36 @@ struct TranscriptView<Source: TranscriptSource>: View {
         isQuiet(prev) && isQuiet(cur) ? 2 : rowGap
     }
 
+    /// The space above `row`, which is at the head of `chunk` or follows another row in it.
+    private func gapAbove(_ row: TranscriptItem, in rows: ArraySlice<TranscriptItem>, chunk: TranscriptChunks.Chunk) -> CGFloat {
+        // Rows of a chunk are few (at most `TranscriptChunks.maximum`).
+        guard let i = rows[chunk.range].firstIndex(where: { $0.id == row.id }), i > rows.startIndex else { return 0 }
+        return gap(rows[i - 1], rows[i])
+    }
+
     @ViewBuilder
-    private func rowsView(_ rows: [TranscriptItem], busy: Bool, viewport: CGFloat) -> some View {
+    private func rowsView(_ rows: ArraySlice<TranscriptItem>, busy: Bool, viewport: CGFloat) -> some View {
         let matchingRows = Set(matches)
         ForEach(TranscriptChunks.split(rows)) { chunk in
             TranscriptChunk(viewport: viewport, generation: measureGeneration) {
-                ForEach(chunk.range, id: \.self) { i in
+                // By id: a row keeps its views as others arrive or load above it.
+                ForEach(rows[chunk.range]) { row in
                     // Rows that didn't change aren't drawn again when the list is rebuilt.
-                    TranscriptRow(item: rows[i], busy: busy, cwd: source.cwd)
+                    TranscriptRow(item: row, busy: busy, cwd: source.cwd)
                         .equatable()
-                        .environment(\.searchHighlight, SearchHighlight(query: searching && matchingRows.contains(rows[i].id) ? query : "",
-                                                                         selected: selectedMatch == rows[i].id))
+                        .environment(\.searchHighlight, SearchHighlight(query: searching && matchingRows.contains(row.id) ? query : "",
+                                                                         selected: selectedMatch == row.id))
                         .background {
-                            if highlighted == rows[i].id || (searching && selectedMatch == rows[i].id) {
+                            if highlighted == row.id || (searching && selectedMatch == row.id) {
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                                     .fill(theme.c.focus.opacity(0.14))
                                     .padding(-6)
                                     .transition(.opacity)
                             }
                         }
-                        .padding(.top, i == 0 ? 0 : gap(rows[i - 1], rows[i]))
-                        .id(rows[i].id)
-                        .environment(\.rowExpansion, RowExpansion(store: expansion, row: rows[i].id))
+                        .padding(.top, gapAbove(row, in: rows, chunk: chunk))
+                        .id(row.id)
+                        .environment(\.rowExpansion, RowExpansion(store: expansion, row: row.id))
                 }
             }
             // Rows of a chunk drawn as empty space have no ids to scroll to; the chunk does.
@@ -80,6 +110,7 @@ struct TranscriptView<Source: TranscriptSource>: View {
 
     var body: some View {
         let busy = source.transcriptBusy
+        Perf.count("transcript.body")
         return GeometryReader { geo in
             ScrollViewReader { proxy in
                 ScrollView {
@@ -88,37 +119,19 @@ struct TranscriptView<Source: TranscriptSource>: View {
                     // stack guessed the height of unbuilt rows, overshot on sessions
                     // with long messages and showed blank space until a scroll.
                     VStack(alignment: .leading, spacing: 0) {
-                        let shown = source.items.suffix(window)
-                        if source.items.count > window || source.hasMore {
+                        let items = source.items
+                        let from = start(items)
+                        if from > 0 || source.hasMore {
                             // Earlier rows load on their own as the reader nears the top.
                             ProgressView().controlSize(.small)
                                 .frame(maxWidth: .infinity)
                                 .padding(.bottom, rowGap)
                         }
-                        if source.items.isEmpty && source.outgoing.isEmpty && source.partial == nil && !busy {
-                            VStack(spacing: 8) {
-                                Image(systemName: "bubble.left.and.bubble.right")
-                                    .font(.system(size: 28))
-                                Text(tr("No messages yet"))
-                            }
-                            .font(theme.font(.callout))
-                            .foregroundStyle(theme.c.textFaint)
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 60)
-                        }
-                        rowsView(Array(shown), busy: busy, viewport: geo.size.height)
-                        ForEach(source.outgoing) { m in
-                            UserMessageView(text: m.text, localImages: m.images, status: m.sent ? tr("Sent") : tr("Sending…"))
-                                .padding(.top, rowGap)
-                                .id(m.id)
-                        }
-                        if let p = source.partial {
-                            PartialView(partial: p)
-                                .padding(.top, rowGap)
-                                .id("partial")
-                        } else if busy, let text = source.activityText {
-                            ActivityRow(text: text, waiting: source.waitingForApproval)
-                                .padding(.top, rowGap)
+                        rowsView(items[from...], busy: busy, viewport: geo.size.height)
+                        // What changes many times a second while a turn runs,
+                        // on its own: the rows above aren't looked at again.
+                        TranscriptTail(source: source, gap: rowGap) {
+                            if atBottom { proxy.scrollTo("bottom", anchor: .bottom) }
                         }
                         // The bottom margin is part of the marker, so scrolling to it
                         // lands where the view opens (at the very end); with the margin
@@ -191,11 +204,9 @@ struct TranscriptView<Source: TranscriptSource>: View {
                     }
                 }
                 .onAppear { if !DebugHooks.scrollTop { scrollToBottom(proxy, delayed: true) } }
-                .onChange(of: source.items.count) { _, _ in
+                .onChange(of: source.items.count, initial: true) { _, _ in
+                    anchor()
                     if atBottom { scrollToBottom(proxy) }
-                }
-                .onChange(of: source.partial) { _, _ in
-                    if atBottom { proxy.scrollTo("bottom", anchor: .bottom) }
                 }
                 .onChange(of: theme) { _, _ in scrollToBottom(proxy, delayed: true) }
                 .task(id: jump?.serial) {
@@ -241,12 +252,11 @@ struct TranscriptView<Source: TranscriptSource>: View {
             if let i = source.items.firstIndex(where: { $0.id == uuid || $0.id.hasPrefix(uuid + "-") }) {
                 let rows = source.items
                 let row = rows[i].id
-                window = max(window, rows.count - i + 4)
+                if i - 4 < start(rows) { first = rows[max(0, i - 4)].id }
                 atBottom = false
                 await sleep(50)
                 // Bring its chunk near, so the row is built, then center the row.
-                let first = rows.count - min(window, rows.count)
-                if let chunk = TranscriptChunks.split(Array(rows[first...])).first(where: { $0.range.contains(i - first) }) {
+                if let chunk = TranscriptChunks.split(rows[start(rows)...]).first(where: { $0.range.contains(i) }) {
                     proxy.scrollTo(TranscriptChunks.scrollID(chunk.id), anchor: .top)
                     await sleep(80)
                 }
@@ -275,12 +285,21 @@ struct TranscriptView<Source: TranscriptSource>: View {
     /// loaded is shown. The view holds its distance to the end until they
     /// are laid out.
     private func showEarlier() {
-        guard !holdingEnd, source.items.count > window || (source.hasMore && !source.loadingOlder) else { return }
-        let fetch = source.items.count <= window
+        let items = source.items
+        let from = start(items)
+        guard !holdingEnd, from > 0 || (source.hasMore && !source.loadingOlder) else { return }
         holdingEnd = true
-        window += TranscriptWindow.step
+        if from > 0 { first = items[max(0, from - TranscriptWindow.step)].id }
         Task {
-            if fetch { await source.loadOlder() }
+            if from == 0 {
+                let top = items.first?.id
+                await source.loadOlder()
+                // The page that came, up to a step of it, above what was the first row.
+                let now = source.items
+                if let i = now.firstIndex(where: { $0.id == top }) ?? (top == nil ? now.count : nil) {
+                    first = now.isEmpty ? nil : now[max(0, min(now.count - 1, i - TranscriptWindow.step))].id
+                }
+            }
             // Text views settle their heights after the first layout pass.
             try? await Task.sleep(nanoseconds: 300_000_000)
             holdingEnd = false
@@ -666,7 +685,7 @@ struct PartialView: View {
     var body: some View {
         switch partial.type {
         case "text":
-            MarkdownView(text: partial.text ?? "")
+            MarkdownView(text: partial.text ?? "", streaming: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
         case "thinking":
             VStack(alignment: .leading, spacing: 6) {
@@ -682,6 +701,47 @@ struct PartialView: View {
         default:
             ActivityRow(text: tr("Preparing \(partial.name ?? tr("tool call"))") + (partial.size > 0 ? tr(" (\(partial.size) bytes)") : "…"), waiting: false)
         }
+    }
+}
+
+/// What follows the rows: messages on their way to the server, the text
+/// being written, or what the turn is doing. Its own view, so that a
+/// streaming update is its alone.
+private struct TranscriptTail<Source: TranscriptSource>: View {
+    let source: Source
+    let gap: CGFloat
+    /// The streaming text grew.
+    let onGrow: () -> Void
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        if source.items.isEmpty && source.outgoing.isEmpty && source.partial == nil && !source.transcriptBusy {
+            VStack(spacing: 8) {
+                Image(systemName: "bubble.left.and.bubble.right")
+                    .font(.system(size: 28))
+                Text(tr("No messages yet"))
+            }
+            .font(theme.font(.callout))
+            .foregroundStyle(theme.c.textFaint)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 60)
+        }
+        ForEach(source.outgoing) { m in
+            UserMessageView(text: m.text, localImages: m.images, status: m.sent ? tr("Sent") : tr("Sending…"))
+                .padding(.top, gap)
+                .id(m.id)
+        }
+        Group {
+            if let p = source.partial {
+                PartialView(partial: p)
+                    .padding(.top, gap)
+                    .id("partial")
+            } else if source.transcriptBusy, let text = source.activityText {
+                ActivityRow(text: text, waiting: source.waitingForApproval)
+                    .padding(.top, gap)
+            }
+        }
+        .onChange(of: source.partial) { _, _ in onGrow() }
     }
 }
 
@@ -815,11 +875,12 @@ enum TranscriptChunks {
 
     static func scrollID(_ chunk: String) -> String { "chunk:" + chunk }
 
-    static func split(_ rows: [TranscriptItem]) -> [Chunk] {
+    /// Ranges are indices of `rows` (a slice keeps its array's).
+    static func split(_ rows: ArraySlice<TranscriptItem>) -> [Chunk] {
         var out: [Chunk] = []
-        var start = 0
+        var start = rows.startIndex
         var sinceNatural = 0
-        for i in rows.indices where i > 0 {
+        for i in rows.indices where i > rows.startIndex {
             sinceNatural += 1
             if hash(rows[i].id) % average == 0 {
                 out.append(Chunk(id: rows[start].id, range: start..<i))
@@ -830,7 +891,7 @@ enum TranscriptChunks {
                 start = i
             }
         }
-        if start < rows.count { out.append(Chunk(id: rows[start].id, range: start..<rows.count)) }
+        if start < rows.endIndex { out.append(Chunk(id: rows[start].id, range: start..<rows.endIndex)) }
         return out
     }
 
@@ -891,9 +952,11 @@ final class ExpansionStore {
 }
 
 /// The disclosure state of the row a view is in.
-struct RowExpansion {
+struct RowExpansion: Equatable {
     let store: ExpansionStore
     let row: String
+
+    static func == (a: RowExpansion, b: RowExpansion) -> Bool { a.store === b.store && a.row == b.row }
 }
 
 extension EnvironmentValues {
