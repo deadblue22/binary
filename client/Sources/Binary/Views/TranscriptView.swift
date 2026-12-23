@@ -71,17 +71,26 @@ struct TranscriptView<Source: TranscriptSource>: View {
         isQuiet(prev) && isQuiet(cur) ? 2 : rowGap
     }
 
-    /// The space above `row`, which is at the head of `chunk` or follows another row in it.
-    private func gapAbove(_ row: TranscriptItem, in rows: ArraySlice<TranscriptItem>, chunk: TranscriptChunks.Chunk) -> CGFloat {
-        // Rows of a chunk are few (at most `TranscriptChunks.maximum`).
-        guard let i = rows[chunk.range].firstIndex(where: { $0.id == row.id }), i > rows.startIndex else { return 0 }
-        return gap(rows[i - 1], rows[i])
+    /// A line and the space above it.
+    private struct PlacedLine: Identifiable {
+        let line: TranscriptLine
+        let gap: CGFloat
+        var id: String { line.id }
+    }
+
+    private func placed(_ lines: [TranscriptLine]) -> [PlacedLine] {
+        lines.indices.map { i in
+            guard i > 0, let prev = lines[i - 1].items.last, let cur = lines[i].items.first else { return PlacedLine(line: lines[i], gap: 0) }
+            return PlacedLine(line: lines[i], gap: gap(prev, cur))
+        }
     }
 
     @ViewBuilder
     private func rowsView(_ rows: ArraySlice<TranscriptItem>, busy: Bool, viewport: CGFloat) -> some View {
         let matchingRows = Set(matches)
-        let chunks = TranscriptChunks.split(rows)
+        // Runs of commands that succeeded fold into one line each.
+        let lines = placed(TranscriptFold.lines(rows))
+        let chunks = TranscriptChunks.split(lines.map(\.id))
         ForEach(chunks) { chunk in
             // The last one stays built: rows arrive in it, and as empty space
             // it kept the height it had without them. When a long answer had
@@ -89,23 +98,24 @@ struct TranscriptView<Source: TranscriptSource>: View {
             // was short by that answer, jumped, and built its rows twice over.
             TranscriptChunk(viewport: viewport, generation: measureGeneration, pinned: chunk.id == chunks.last?.id) {
                 // By id: a row keeps its views as others arrive or load above it.
-                ForEach(rows[chunk.range]) { row in
+                ForEach(lines[chunk.range]) { item in
+                    let line = item.line
+                    let matched = searching && line.items.contains { matchingRows.contains($0.id) }
+                    let selected = line.items.contains { $0.id == selectedMatch }
                     // Rows that didn't change aren't drawn again when the list is rebuilt.
-                    TranscriptRow(item: row, busy: busy, cwd: source.cwd)
+                    TranscriptLineView(line: line, busy: busy, cwd: source.cwd, expansion: expansion)
                         .equatable()
-                        .environment(\.searchHighlight, SearchHighlight(query: searching && matchingRows.contains(row.id) ? query : "",
-                                                                         selected: selectedMatch == row.id))
+                        .environment(\.searchHighlight, SearchHighlight(query: matched ? query : "", selected: selected))
                         .background {
-                            if highlighted == row.id || (searching && selectedMatch == row.id) {
+                            if line.items.contains(where: { $0.id == highlighted }) || (searching && selected) {
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                                     .fill(theme.c.focus.opacity(0.14))
                                     .padding(-6)
                                     .transition(.opacity)
                             }
                         }
-                        .padding(.top, gapAbove(row, in: rows, chunk: chunk))
-                        .id(row.id)
-                        .environment(\.rowExpansion, RowExpansion(store: expansion, row: row.id))
+                        .padding(.top, item.gap)
+                        .id(line.id)
                 }
             }
             // Rows of a chunk drawn as empty space have no ids to scroll to; the chunk does.
@@ -259,9 +269,13 @@ struct TranscriptView<Source: TranscriptSource>: View {
                 let row = rows[i].id
                 if i - 4 < start(rows) { first = rows[max(0, i - 4)].id }
                 atBottom = false
+                let lines = TranscriptFold.lines(rows[start(rows)...])
+                let at = lines.firstIndex { $0.items.contains { $0.id == row } }
+                // A row folded into a run of commands shows once the run is open.
+                if let at, lines[at].isRun { expansion.open[TranscriptFold.openKey(row)] = true }
                 await sleep(50)
                 // Bring its chunk near, so the row is built, then center the row.
-                if let chunk = TranscriptChunks.split(rows[start(rows)...]).first(where: { $0.range.contains(i) }) {
+                if let at, let chunk = TranscriptChunks.split(lines.map(\.id)).first(where: { $0.range.contains(at) }) {
                     proxy.scrollTo(TranscriptChunks.scrollID(chunk.id), anchor: .top)
                     await sleep(80)
                 }
@@ -342,6 +356,77 @@ extension View {
     }
 }
 
+/// One line of the transcript: a row, or a run of commands folded into one.
+struct TranscriptLineView: View, Equatable {
+    let line: TranscriptLine
+    let busy: Bool
+    let cwd: String?
+    let expansion: ExpansionStore
+
+    nonisolated static func == (a: TranscriptLineView, b: TranscriptLineView) -> Bool {
+        a.line == b.line && a.busy == b.busy && a.cwd == b.cwd && a.expansion === b.expansion
+    }
+
+    var body: some View {
+        if line.isRun {
+            CommandRunView(line: line, busy: busy, cwd: cwd, expansion: expansion)
+        } else if let item = line.items.first {
+            TranscriptRow(item: item, busy: busy, cwd: cwd)
+                .environment(\.rowExpansion, RowExpansion(store: expansion, row: item.id))
+        }
+    }
+}
+
+/// A run of commands that succeeded, as one quiet line; opened, the
+/// commands themselves below it.
+struct CommandRunView: View {
+    let line: TranscriptLine
+    let busy: Bool
+    let cwd: String?
+    let expansion: ExpansionStore
+    @Environment(\.theme) private var theme
+
+    /// Open if any of its rows was opened as part of a run: the run may have
+    /// grown, or joined an older page, since.
+    private var open: Bool {
+        line.items.contains { expansion.open[TranscriptFold.openKey($0.id)] == true }
+    }
+
+    var body: some View {
+        let open = open
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Image(systemName: "terminal")
+                    .font(.system(size: theme.size(.caption) - 1))
+                    .foregroundStyle(theme.c.focus.opacity(0.8))
+                    .frame(width: 14)
+                Text(line.renamed ? tr("Ran \(line.commands) commands, renamed chat") : tr("Ran \(line.commands) commands"))
+                    .font(theme.font(.caption).weight(.medium))
+                    .foregroundStyle(theme.c.textMuted)
+                    .lineLimit(1)
+                Chevron(expanded: open)
+                Spacer(minLength: 4)
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 6)
+            .disclosureTap {
+                withAnimation(.easeOut(duration: 0.12)) {
+                    for item in line.items { expansion.open[TranscriptFold.openKey(item.id)] = open ? nil : true }
+                }
+            }
+            if open {
+                ForEach(line.items) { item in
+                    TranscriptRow(item: item, busy: busy, cwd: cwd)
+                        .equatable()
+                        .environment(\.rowExpansion, RowExpansion(store: expansion, row: item.id))
+                        .id(item.id)
+                }
+                .padding(.leading, 10)
+            }
+        }
+    }
+}
+
 struct TranscriptRow: View, Equatable {
     let item: TranscriptItem
     let busy: Bool
@@ -417,7 +502,9 @@ struct UserMessageView: View {
                 }
                 if !text.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
-                        SearchText(long && !expanded ? String(text.prefix(1600)) + "…" : text)
+                        // Addresses written out in the message open like links.
+                        SearchText(long && !expanded ? BareLinks.linked(String(text.prefix(1600)), cutOff: true) + AttributedString("…")
+                                                     : BareLinks.linked(text))
                             .font(theme.font(.body))
                             .lineSpacing(theme.lineSpacing * 0.8)
                             .foregroundStyle(theme.c.userText)
@@ -880,23 +967,23 @@ enum TranscriptChunks {
 
     static func scrollID(_ chunk: String) -> String { "chunk:" + chunk }
 
-    /// Ranges are indices of `rows` (a slice keeps its array's).
-    static func split(_ rows: ArraySlice<TranscriptItem>) -> [Chunk] {
+    /// Ranges are indices of `ids`, the ids of the lines drawn.
+    static func split(_ ids: [String]) -> [Chunk] {
         var out: [Chunk] = []
-        var start = rows.startIndex
+        var start = 0
         var sinceNatural = 0
-        for i in rows.indices where i > rows.startIndex {
+        for i in ids.indices where i > 0 {
             sinceNatural += 1
-            if hash(rows[i].id) % average == 0 {
-                out.append(Chunk(id: rows[start].id, range: start..<i))
+            if hash(ids[i]) % average == 0 {
+                out.append(Chunk(id: ids[start], range: start..<i))
                 start = i
                 sinceNatural = 0
             } else if sinceNatural % maximum == 0 {
-                out.append(Chunk(id: rows[start].id, range: start..<i))
+                out.append(Chunk(id: ids[start], range: start..<i))
                 start = i
             }
         }
-        if start < rows.endIndex { out.append(Chunk(id: rows[start].id, range: start..<rows.endIndex)) }
+        if start < ids.count { out.append(Chunk(id: ids[start], range: start..<ids.count)) }
         return out
     }
 

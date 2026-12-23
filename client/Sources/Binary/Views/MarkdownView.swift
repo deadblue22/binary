@@ -280,7 +280,9 @@ enum MarkdownParser {
 
     static func inline(_ s: String) -> AttributedString {
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: s, options: opts)) ?? AttributedString(s)
+        var parsed = (try? AttributedString(markdown: s, options: opts)) ?? AttributedString(s)
+        BareLinks.trim(&parsed)
+        return parsed
     }
 
     static func styled(_ s: String, theme: Theme, size: CGFloat) -> AttributedString {

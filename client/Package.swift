@@ -21,6 +21,7 @@ let package = Package(
                 "Network",
                 "Stores",
                 "App/DebugHooks.swift",
+                "Views/BareLinks.swift",
                 "Views/ComposerBuffer.swift",
                 "Views/Format.swift",
                 "Views/ModelLadder.swift",
