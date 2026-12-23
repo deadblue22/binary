@@ -49,7 +49,7 @@ function arcClass(w: UsageArc['window']) {
 function Ring({ agent, arcs }: { agent: AgentId; arcs: UsageArc[] }) {
   return (
     <>
-      <svg class="uf-dial" width="40" height="40" viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="3.25" stroke-linecap="round" aria-hidden="true">
+      <svg class="uf-dial" width="26" height="26" viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="3.25" stroke-linecap="round" aria-hidden="true">
         {arcs.map(({ window: w, start, sweep }) => {
           const fraction = barFraction(w.percent);
           return (
@@ -60,7 +60,7 @@ function Ring({ agent, arcs }: { agent: AgentId; arcs: UsageArc[] }) {
           );
         })}
       </svg>
-      <AgentIcon kind={agent} size={20} />
+      <AgentIcon kind={agent} size={14} />
     </>
   );
 }

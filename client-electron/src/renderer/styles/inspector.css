@@ -97,16 +97,17 @@
 .pw-pct { flex: none; min-width: 4ch; text-align: right; font-size: var(--caption); font-variant-numeric: tabular-nums; color: var(--text); white-space: nowrap; }
 .pw-pct.warn { color: var(--warning); }
 .pw-reset { padding-left: 56px; font-size: var(--small); color: var(--text-faint); }
-.usage-footer { position: relative; flex: none; display: flex; align-items: center; gap: 4px; padding: 6px 10px; background: var(--sidebar); border-top: 1px solid var(--border); }
-.uf-rings { display: flex; flex: 1; justify-content: space-evenly; }
-.uf-ring { display: grid; place-items: center; padding: 2px; border: 0; border-radius: 50%; color: var(--text); background: transparent; }
+.usage-footer { position: relative; flex: none; display: flex; align-items: center; gap: 4px; padding: 5px 10px; background: var(--sidebar); border-top: 1px solid var(--border); }
+.uf-rings { display: flex; flex: 1; align-items: center; gap: 6px; }
+.uf-rings:not(:empty)::before { content: ""; width: 1px; height: 14px; margin: 0 2px 0 6px; background: var(--border); }
+.uf-ring { display: grid; place-items: center; padding: 3px; border: 0; border-radius: 50%; color: var(--text); background: transparent; }
 .uf-ring:is(:hover, :focus-visible) { background: var(--hover); color: var(--heading); }
 .uf-ring:focus-visible { outline: 2px solid var(--focus); }
 .uf-ring > * { grid-area: 1 / 1; pointer-events: none; }
 .uf-five { color: color-mix(in srgb, var(--success) 50%, var(--heading)); }
 .uf-week { color: var(--focus); }
 .uf-dial .warn, .uf-tip-row.warn { color: var(--warning); }
-.usage-footer .uf-tip { position: absolute; bottom: 100%; left: 50%; translate: -50% 0; width: min(310px, 100% - 16px); padding: 10px 12px; pointer-events: none; font-size: var(--caption); font-variant-numeric: tabular-nums; }
+.usage-footer .uf-tip { position: absolute; bottom: 100%; left: 8px; width: min(260px, 100% - 16px); padding: 10px 12px; pointer-events: none; font-size: var(--caption); font-variant-numeric: tabular-nums; }
 .uf-tip-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-weight: 600; white-space: nowrap; }
 .uf-tip-head span { color: var(--text-muted); font-weight: 400; overflow: hidden; text-overflow: ellipsis; }
 .uf-tip-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; margin-top: 7px; font-weight: 500; overflow-wrap: anywhere; }

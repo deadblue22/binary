@@ -298,16 +298,30 @@ exports.run = async ({ win, evaluate }) => {
   const reset = new Date(Date.now() + 72 * 60 * 1000).toISOString();
   await js(`B.inspector.feedUsage({ t: 'global', server: ${S(server)}, ev: { type: 'usage', usage: { available: true, at: ${S(at)}, plan: 'max', windows: [{ kind: 'five_hour', percent: 62, resetsAt: ${S(reset)} }, { kind: 'seven_day', percent: 85 }] } } }); return true`);
   await until('split usage ring', `return document.querySelector('.uf-ring .uf-week.warn') && document.querySelector('.uf-ring .uf-five:not(.warn)') !== null`);
+  const originalStyle = await js(`const root = document.documentElement, style = root.dataset.style; root.dataset.style = 'primary';
+    document.querySelector('.app').style.setProperty('--sidebar-w', '460px'); return style`);
+  const ringPositions = `[...document.querySelectorAll('.uf-dial')].map(d => d.getBoundingClientRect().left)`;
+  const firstLeft = await js(`return ${ringPositions}[0]`);
   await js(`B.inspector.feedUsage({ t: 'global', server: ${S(server)}, ev: { type: 'agentUsage', agent: 'codex', usage: { available: true, at: ${S(at)}, windows: [{ kind: 'seven_day', percent: 32 }, { kind: 'five_hour', percent: 38 }] } } });
-    B.inspector.feedUsage({ t: 'global', server: ${S(server)}, ev: { type: 'agentUsage', agent: 'agy', usage: { available: true, at: ${S(at)}, windows: [{ kind: 'seven_day', percent: 54 }] } } });
+    return true`);
+  const pair = await until('compact pair at 460px', `const f = document.querySelector('.usage-footer'), x = ${ringPositions};
+    return f.clientWidth === 460 && f.offsetHeight <= 44 && x.length === 2 &&
+      x[0] === ${firstLeft} && x[0] < 70 && x[1] - x[0] <= 40 && x`);
+  // Allow Chromium to present the resized sidebar before capturing or sending pointer input.
+  const painted = () => js(`return new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))`);
+  await painted();
+  await shot('5-rings-wide');
+  await js(`B.inspector.feedUsage({ t: 'global', server: ${S(server)}, ev: { type: 'agentUsage', agent: 'agy', usage: { available: true, at: ${S(at)}, windows: [{ kind: 'seven_day', percent: 54 }] } } });
     document.querySelector('.app').style.setProperty('--sidebar-w', '240px'); return true`);
   await until('three rings at 240px', `const f = document.querySelector('.usage-footer');
+    const x = ${ringPositions};
     return f.clientWidth === 240 && f.scrollWidth === 240 && !f.textContent.trim() &&
+      x[0] === ${pair[0]} && x[1] === ${pair[1]} && x[2] - x[1] === x[1] - x[0] &&
       [...f.querySelectorAll('.uf-dial')].map(d => d.querySelectorAll('g').length).join() === '2,2,1' &&
       f.querySelector('.uf-ring:last-child circle').getAttribute('stroke-dasharray') === '360 360' &&
       f.querySelector('.uf-five circle').pathLength.baseVal === 360`);
+  await painted();
   await shot('5-rings');
-  const originalStyle = await js(`const root = document.documentElement, style = root.dataset.style; root.dataset.style = 'primary'; return style`);
   const ring = await js(`const r = document.querySelector('.uf-ring').getBoundingClientRect(); return { x: Math.round(r.left + r.width/2), y: Math.round(r.top + r.height/2) }`);
   wc.sendInputEvent({ type: 'mouseMove', ...ring });
   await until('usage tooltip', `const t = document.querySelector('.uf-tip');
