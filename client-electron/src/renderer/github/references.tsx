@@ -26,7 +26,7 @@ import { GitHubIssueCache, issueLoader, PREVIEW_COUNT, referenceId, referencesHe
 import { stateIconHtml } from './state-icon.ts';
 
 /** How long rows wait after a change before the list asks for its references again. */
-const DEBOUNCE_MS = 500;
+const REFRESH_MS = 500;
 /** The hover card shows after the pointer rests this long. */
 const HOVER_MS = 220;
 
@@ -66,46 +66,70 @@ interface Known {
 
 export function GitHubReferences({ session, card }: GitHubReferencesProps) {
   const [known, setKnown] = useState<Known>({ references: [], needsHistory: false });
-  const [failed, setFailed] = useState(false);
+  const [readFailed, setReadFailed] = useState(false);
+  const [scanFailed, setScanFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const version = session.rowsVersion.value;
   const connected = session.connected.value;
   const cache = issueCache(session.server);
-  const [, setTick] = useState(0);
 
   // Another session: start empty.
   useEffect(() => {
     setKnown({ references: [], needsHistory: false });
-    setFailed(false);
+    setReadFailed(false);
   }, [session]);
 
-  // The references, asked again a moment after the rows change.
+  // Read the first available tail right away. While a turn is streaming,
+  // coalesce changes without continually postponing the next read.
   useEffect(() => {
     let live = true;
-    const t = setTimeout(() => {
-      const sub = session.stream;
-      if (!sub) return;
-      net.call.githubReferences(sub).then(
-        (k) => live && setKnown(k),
-        () => {},
-      );
-    }, version === 0 ? 0 : DEBOUNCE_MS);
+    let dirty = false;
+    let busy = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const read = async () => {
+      timer = undefined;
+      if (!live || !session.stream) return;
+      busy = true;
+      dirty = false;
+      try {
+        const k = await net.call.githubReferences(session.stream);
+        if (live) {
+          setReadFailed(false);
+          setKnown(k);
+        }
+      } catch {
+        if (live) setReadFailed(true);
+      } finally {
+        busy = false;
+        if (live && dirty) timer = setTimeout(read, REFRESH_MS);
+      }
+    };
+    let first = true;
+    const unsubscribe = session.rowsVersion.subscribe(() => {
+      if (!session.stream) return;
+      dirty = true;
+      if (busy || timer !== undefined) return;
+      if (first) {
+        first = false;
+        void read();
+      } else timer = setTimeout(read, REFRESH_MS);
+    });
     return () => {
       live = false;
-      clearTimeout(t);
+      unsubscribe();
+      clearTimeout(timer);
     };
-  }, [session, version]);
+  }, [session, attempt]);
 
   // The earlier history: once per generation and connection, and on Retry.
   const scanKey = `${session.generation}|${connected}|${attempt}`;
   useEffect(() => {
-    setFailed(false);
+    setScanFailed(false);
     const sub = session.stream;
     if (!sub || !connected || !session.generation || !known.needsHistory) return;
     let live = true;
     net.call.scanReferenceHistory(sub).then(
       () => {},
-      () => live && setFailed(true),
+      () => live && setScanFailed(true),
     );
     return () => {
       live = false;
@@ -116,7 +140,6 @@ export function GitHubReferences({ session, card }: GitHubReferencesProps) {
   // Details: refreshed as they expire, while shown.
   const rows = known.references;
   const ids = rows.map(referenceId).join(',');
-  useEffect(() => cache.onChange(() => setTick((n) => n + 1)), [cache]);
   useEffect(() => {
     if (!rows.length) return;
     let stop = false;
@@ -135,8 +158,9 @@ export function GitHubReferences({ session, card }: GitHubReferencesProps) {
     };
   }, [cache, ids]);
 
+  const failed = readFailed || scanFailed;
   const hasEarlier = known.needsHistory;
-  if (!rows.length && !hasEarlier) return null;
+  if (!rows.length && !hasEarlier && !failed) return null;
   const details = (r: GitHubReference) => cache.details(r);
   const body = (
     <div class="gh-refs">
@@ -157,7 +181,7 @@ function ReferenceList({ rows, cache }: { rows: GitHubReference[]; cache: GitHub
   return (
     <div class="gh-list">
       {visible.map((r) => (
-        <ReferenceRow key={referenceId(r)} row={r} lookup={cache.lookups.get(referenceId(r))} />
+        <ReferenceRow key={referenceId(r)} row={r} lookup={cache.lookup(r)} />
       ))}
       {rows.length > PREVIEW_COUNT && (
         <Button kind="ghost" compact class="gh-more" onClick={() => setExpanded(!expanded)}>

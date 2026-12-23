@@ -6,6 +6,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { GitHubReferences } from '../src/shared/github-refs.ts';
 import { parseIssue, validReference } from '../src/shared/github-issue.ts';
+import type { ApiClient } from '../src/net/api.ts';
+import { SessionStream } from '../src/net/session-stream.ts';
 import { TranscriptState } from '../src/net/transcript-state.ts';
 import type { Entry, EntriesPage, Summary } from '../src/shared/wire.ts';
 
@@ -85,6 +87,35 @@ test('references: loaded rows first, then the scanned history; needsHistory unti
   const cur = s.current()!;
   assert.equal(cur.referenceHistory!.before, null);
   assert.deepEqual(ids(cur.referenceHistory!.references), ['c/c#8', 'a/a#10', 'd/d#9', 'e/e#7']);
+});
+
+test('returning to a parked stream starts a fresh scan even with an old page in flight', async () => {
+  const pages: ((page: EntriesPage) => void)[] = [];
+  const api = {
+    stream: () => new Promise<void>(() => {}),
+    get: () => new Promise<EntriesPage>(resolve => pages.push(resolve)),
+  } as unknown as ApiClient;
+  const events: string[] = [];
+  const stream = new SessionStream(api, 's', 60, undefined);
+  stream.start();
+  try {
+    stream.handle(JSON.stringify(snap('g1', [text(10, 'a/a#10')], true)));
+    const stale = stream.scanReferences();
+    stream.background();
+    stream.foreground(ev => events.push(ev.type), 60);
+    const current = stream.scanReferences();
+    assert.equal(pages.length, 2);
+    pages[0]({ gen: 'g1', entries: [text(8, 'old/repo#1')], hasMore: false });
+    await stale;
+    assert.equal(stream.scanReferences(), current, 'the old request must not clear the new scan');
+    pages[1]({ gen: 'g1', entries: [text(8, 'new/repo#2')], hasMore: false });
+    await current;
+    assert.deepEqual(ids(stream.state.references()), ['a/a#10', 'new/repo#2']);
+    assert.deepEqual(events, ['snapshot', 'references']);
+    assert.equal(stream.state.needsHistory(), false);
+  } finally {
+    stream.stop();
+  }
 });
 
 test('history scan: stops when the cursor does not move, on another generation, and when the rows were replaced; a failing page rejects', async () => {

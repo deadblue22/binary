@@ -34,7 +34,7 @@ export class SessionStream {
   private attempt: AbortController | undefined;
   private wake: AbortController | undefined;
   private started = false;
-  private scanning: Promise<void> | null = null;
+  private scanning?: { epoch: number; promise: Promise<void> };
 
   private readonly api: ApiClient;
   private readonly tail: number;
@@ -253,7 +253,10 @@ export class SessionStream {
    * transcript after each page, and views hear `references`.
    */
   scanReferences(): Promise<void> {
-    if (this.scanning) return this.scanning;
+    // A parked stream can be reopened before its last page returns. That
+    // scan belongs to the old view and will drop the page on its epoch check.
+    const epoch = this.state.epoch;
+    if (this.scanning?.epoch === epoch) return this.scanning.promise;
     const path = `/sessions/${encodeURIComponent(this.session)}/entries`;
     const p = this.state
       .scanHistory(
@@ -265,9 +268,9 @@ export class SessionStream {
         () => !!this.ctl,
       )
       .finally(() => {
-        this.scanning = null;
+        if (this.scanning?.promise === p) this.scanning = undefined;
       });
-    this.scanning = p;
+    this.scanning = { epoch, promise: p };
     return p;
   }
 }

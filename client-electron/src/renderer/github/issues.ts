@@ -11,6 +11,7 @@
 //   - a 5-minute cache, failures included.
 // Also the list's order (GitHubReference.visible) and its heading.
 
+import { signal } from '@preact/signals';
 import { tr } from '../../shared/i18n.ts';
 import { parseIssue, STATUS_RANK, type GitHubIssueDetails } from '../../shared/github-issue.ts';
 import type { GitHubReference } from '../../shared/github-refs.ts';
@@ -101,9 +102,9 @@ export interface Lookup {
 
 /** Looked-up details by reference id, each kept 5 minutes (GitHubIssueCache). */
 export class GitHubIssueCache {
-  readonly lookups = new Map<string, Lookup>();
+  private readonly lookups = new Map<string, Lookup>();
   private loading = new Set<string>();
-  private listeners = new Set<() => void>();
+  private readonly revision = signal(0);
   private readonly load: Loader;
   private readonly now: () => number;
 
@@ -112,14 +113,15 @@ export class GitHubIssueCache {
     this.now = now;
   }
 
-  /** Called after every new lookup. Returns an unsubscribe function. */
-  onChange(fn: () => void): () => void {
-    this.listeners.add(fn);
-    return () => this.listeners.delete(fn);
+  lookup(r: GitHubReference): Lookup | undefined {
+    // Subscribe the heading and the list themselves, including when the
+    // lookup began in a different session before this view was mounted.
+    void this.revision.value;
+    return this.lookups.get(referenceId(r));
   }
 
   details(r: GitHubReference): GitHubIssueDetails | null | undefined {
-    return this.lookups.get(referenceId(r))?.details;
+    return this.lookup(r)?.details;
   }
 
   /** Looks up the rows not loading and not fresh; forgets expired lookups of rows no longer shown. */
@@ -133,11 +135,20 @@ export class GitHubIssueCache {
     for (const r of pending) this.loading.add(referenceId(r));
     const visible = new Set(rows.map(referenceId));
     for (const [id, l] of this.lookups) if (l.expiresAt <= date && !visible.has(id) && !this.loading.has(id)) this.lookups.delete(id);
-    await this.load(pending, (id, details) => {
+    const receive = (id: string, details: GitHubIssueDetails | null) => {
       this.lookups.set(id, { details, expiresAt: this.now() + LIFETIME_MS });
       this.loading.delete(id);
-      for (const fn of this.listeners) fn();
-    });
+      this.revision.value = this.revision.peek() + 1;
+    };
+    try {
+      await this.load(pending, receive);
+    } catch {
+      // A failed batch must not leave its remaining rows marked in flight.
+      for (const r of pending) {
+        const id = referenceId(r);
+        if (this.loading.has(id)) receive(id, null);
+      }
+    }
   }
 
   /** How long until the first of the rows' lookups expires (ms). */

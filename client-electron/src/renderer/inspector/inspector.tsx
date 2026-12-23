@@ -10,7 +10,7 @@
 // streaming never reach it. The cards stay mounted while sessions are
 // switched (fold state is kept, as the Swift panel's).
 
-import { computed, signal, useComputed, useSignalEffect, type ReadonlySignal } from '@preact/signals';
+import { computed, signal, useComputed, useSignal, useSignalEffect, type ReadonlySignal } from '@preact/signals';
 import { useRef } from 'preact/hooks';
 import { tr } from '../../shared/i18n.ts';
 import type { AgentId, SessionState, Summary } from '../../shared/wire.ts';
@@ -57,7 +57,7 @@ const sessionKey = computed(() => {
 const subagentKey = computed(() => {
   const s = inspected.value;
   if (!s?.subagentCount && !s?.swarm) return '';
-  return JSON.stringify([sessionKey.value, s.subagentCount, s.swarm, s.agent === 'agy' && s.live]);
+  return JSON.stringify([sessionKey.value, s.subagentCount, s.swarm, s.agent === 'agy' && s.live, serverOf.value?.status.kind]);
 });
 
 const serverOf = computed(() => {
@@ -159,19 +159,6 @@ function Column() {
 
 function SessionInspector() {
   const exists = useComputed(() => !!inspected.value);
-  // Refresh the open list when membership or worker activity changes.
-  useSignalEffect(() => {
-    if (!subagentKey.value) return;
-    const r = ref();
-    if (!r) return;
-    const refresh = () => void loadSubagents(r.server, r.session);
-    refresh();
-    const s = inspected.peek();
-    if (s?.agent === 'agy' && s.live && !s.swarm) {
-      const timer = setInterval(refresh, 5000);
-      return () => clearInterval(timer);
-    }
-  });
   if (!exists.value) return <div class="inspector-gone">{tr('This session is no longer on the server.')}</div>;
   return (
     <>
@@ -456,6 +443,37 @@ function UsageCard() {
 
 function SubtasksCard() {
   counted('subtasks');
+  const retry = useSignal(0);
+  const unavailable = useSignal(false);
+  useSignalEffect(() => {
+    unavailable.value = false;
+    if (!subagentKey.value) return;
+    void retry.value;
+    const r = ref();
+    const s = inspected.peek();
+    if (!r || !s) return;
+    const poll = s.agent === 'agy' && s.live && !s.swarm;
+    // The summary can arrive before the roster, even on a successful GET.
+    // Retry only while this selection still needs it, then offer a manual retry.
+    const delays = [500, 1500, 3000];
+    let failures = 0;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const refresh = async () => {
+      await loadSubagents(r.server, r.session);
+      if (stopped || !list.server(r.server)?.supportsSubagents) return;
+      const missing = !!s.subagentCount && !list.subagents(r.server, r.session)?.length;
+      if (!missing) failures = 0;
+      unavailable.value = missing && failures >= delays.length;
+      if (missing && failures < delays.length) timer = setTimeout(refresh, delays[failures++]);
+      else if (poll) timer = setTimeout(refresh, 5000);
+    };
+    void refresh();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  });
   const children = useStable(() => {
     void listVersion.value;
     const r = selection.value;
@@ -490,7 +508,10 @@ function SubtasksCard() {
       {v.toggle && (
         <button type="button" class="ishow-all" onClick={() => (showAllAgents.value = v.shown.length < v.total)}>{v.toggle}</button>
       )}
-      {v.placeholder && <div class="ifaint">{v.placeholder}</div>}
+      {v.placeholder && (unavailable.value && supportsSubagents(r.server)
+        ? <><div class="ifaint">{tr('Details unavailable')}</div>
+            <Button compact onClick={() => retry.value++}>{tr('Refresh')}</Button></>
+        : <div class="ifaint">{v.placeholder}</div>)}
       {r.agent && <Button kind="secondary" compact icon="arrow.turn.left.up" onClick={() => select({ server: r.server, session: r.session })}>{tr('Back to Parent Session')}</Button>}
     </InspectorCard>
   );

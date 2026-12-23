@@ -2,6 +2,7 @@
 // the main process's api.github.com reader (main/github.ts), with fake
 // fetchers and a fake credential: nothing reaches GitHub or runs `gh`.
 
+import { effect } from '@preact/signals';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { GitHubIssueDetails } from '../src/shared/github-issue.ts';
@@ -86,13 +87,14 @@ test('cache: fresh lookups (failures too) are kept 5 minutes, then read again; r
       receive(r.repository.toLowerCase() + '#' + r.number, r.number === '2' ? null : det());
     }
   }, () => now);
-  let changes = 0;
-  cache.onChange(() => changes++);
   const rows = [ref('A/a', '1'), ref('a/a', '2')];
+  const ready: number[] = [];
+  const stop = effect(() => { ready.push(rows.filter(r => cache.lookup(r)).length); });
   assert.equal(cache.refreshDelay(rows), LIFETIME_MS);
   await cache.refresh(rows);
   assert.deepEqual(reads, ['1', '2']);
-  assert.equal(changes, 2);
+  stop();
+  assert.deepEqual(ready, [0, 1, 2]);
   assert.equal(cache.details(rows[1]), null);
   assert.ok(cache.details(rows[0]));
   now += 60_000;
@@ -118,6 +120,22 @@ test('cache: a row already loading is not read twice', async () => {
   for (const r of releases) r();
   await Promise.all([a, b]);
   assert.ok(cache.details(ref('a/a', '1')) && cache.details(ref('a/a', '2')));
+});
+
+test('cache: a failed batch releases unresolved rows and preserves completed lookups', async () => {
+  const rows = [ref('a/a', '1'), ref('a/a', '2')];
+  let now = 0;
+  const cache = new GitHubIssueCache(async (refs, receive) => {
+    receive('a/a#' + refs[0].number, det());
+    if (!now) throw new Error('connection lost');
+    receive('a/a#2', det());
+  }, () => now);
+  await cache.refresh(rows);
+  assert.ok(cache.details(rows[0]));
+  assert.equal(cache.details(rows[1]), null);
+  now += LIFETIME_MS;
+  await cache.refresh(rows);
+  assert.ok(cache.details(rows[1]));
 });
 
 test('visible: the 5 most recently updated, then by status (open, draft, merged, closed, unknown)', () => {

@@ -130,6 +130,58 @@ exports.run = async ({ win, evaluate }) => {
   if (Math.abs(w2 - w1) > 1) throw new Error('width not kept: ' + w2);
   log(`divider: ${Math.round(w0)} -> ${Math.round(w1)} px, saved and kept`);
 
+  // Switch with shared GitHub lookups still in flight. The returning session
+  // also has a positive subagent count before its roster becomes available.
+  await js(`const net = window.__binaryNet, invoke = net.invoke.bind(net);
+    const p = window.__panels = { attempts: 0, issues: 0, count: 30, restore: () => net.invoke = invoke };
+    const gate = new Promise(resolve => p.release = resolve);
+    net.invoke = async (method, args) => {
+      if (method === 'githubReferences') return { needsHistory: false, references: Array.from({ length: p.count },
+        (_, i) => ({ repository: 'test/inspector', number: String(i + 1), kind: 'Issue' })) };
+      if (method === 'githubIssue') {
+        p.issues++;
+        await gate;
+        return { title: 'Resolved ' + args[2], state: 'open', updated_at: new Date().toISOString() };
+      }
+      if (method === 'subagents' && args[1] === ${S(agents)}) {
+        p.attempts++;
+        if (p.attempts === 1) throw new Error('temporary network failure');
+        if (p.attempts === 2 || p.empty) return [];
+      }
+      return invoke(method, args);
+    };
+    B.select({ server: ${S(server)}, session: ${S(process.env.E2E_ROWS)} });
+    return true`);
+  await until('first lookup batch', `return window.__panels.issues === 4`);
+  await js(`B.list.server(${S(server)}).subagents.delete(${S(agents)});
+    B.select({ server: ${S(server)}, session: ${S(agents)} });
+    return true`);
+  await until('pending rows after switch', `return window.__panels.attempts && document.querySelectorAll('.gh-row').length === 5`);
+  await js(`window.__panels.release(); return true`);
+  await until('resolved GitHub titles after switch', `return window.__panels.issues === 30 &&
+    [...document.querySelectorAll('.gh-title')].filter(e => e.textContent.startsWith('Resolved ')).length === 5`, 5000);
+  log('all 30 shared lookups resolved without folding the card');
+  await js(`window.__panels.count++;
+    window.__panels.updates = setInterval(() => B.session().rowsVersion.value++, 80);
+    return true`);
+  await until('new reference during continuous updates', `return window.__panels.issues === 31 &&
+    document.querySelector('.gh-refs')?.closest('.icard').querySelector('.icard-count')?.textContent === '31'`, 3000);
+  await js(`clearInterval(window.__panels.updates); return true`);
+  log('new references appear during continuous transcript updates');
+  await until('subtasks recovered without toggling', `return !!document.querySelector('.inspector .itask-title')`, 8000);
+  log('subtasks recovered from a failed request and an empty roster');
+  await js(`window.__panels.empty = true;
+    B.select({ server: ${S(server)}, session: ${S(process.env.E2E_ROWS)} }); return true`);
+  await until('left the roster', `return !${titles}.includes('Subtasks')`);
+  await js(`B.list.server(${S(server)}).subagents.delete(${S(agents)});
+    B.select({ server: ${S(server)}, session: ${S(agents)} }); return true`);
+  const retry = `${card('Subtasks')}?.querySelector('.k-btn')`;
+  await until('retry after persistent empty results', `return ${retry}?.textContent === 'Refresh'`, 9000);
+  await js(`window.__panels.restore(); delete window.__panels; return true`);
+  await click(retry);
+  await until('manual roster refresh', `return !!document.querySelector('.inspector .itask-title')`);
+  log('persistent empty results offer a working Refresh button');
+
   // 4. A subagent of the synthetic transcript, from Subtasks: its conversation, the Subagent inspector, Refresh.
   const agentId = process.env.E2E_AGENT;
   await until('subagent in Subtasks', `return [...document.querySelectorAll('.inspector .itask-title')].some((e) => e.textContent.length > 0) && B.inspector.subagentsOf(${S(server)}, ${S(agents)})?.length === 1`);
