@@ -1,6 +1,6 @@
 // Plan usage views (Views/UsageViews.swift): the sidebar footer (one
 // server's usage rings, one per agent; a menu to pin a server
-// or follow the selected session; a button for every server's detail), the
+// or follow the selected session), the
 // window row, and the detail popover with Refresh per server.
 
 import { computed, useComputed, useSignal } from '@preact/signals';
@@ -100,7 +100,7 @@ export function UsageFooter() {
   };
   return (
     <div class="usage-footer" ref={anchor}>
-      {id && (
+      {id ? (
         <MenuButton iconOnly icon="server.rack" help={server + ' · ' + tr("Plan usage of this server's agent accounts")}
           items={() => [
             { id: '', label: tr('Follow Selected Session') },
@@ -108,6 +108,8 @@ export function UsageFooter() {
             ...withUsage.peek().map((s) => ({ id: 's:' + s, label: nameOf(s), checked: s === shown.peek() })),
           ]}
           onPick={(x) => pinUsageServer(x.startsWith('s:') ? x.slice(2) : '')} />
+      ) : (
+        <IconButton icon="server.rack" help={tr('Plan usage')} aria-haspopup="dialog" onClick={toggle} />
       )}
       <div class="uf-rings">
         {rings.map(({ agent, arcs }) => (
@@ -121,7 +123,6 @@ export function UsageFooter() {
           </button>
         ))}
       </div>
-      <IconButton icon="chart.bar.xaxis" help={id ? tr('All servers') : tr('Plan usage')} onClick={toggle} />
       {active && <RingTip server={server} agent={active.agent} arcs={active.arcs} />}
       {popover}
     </div>

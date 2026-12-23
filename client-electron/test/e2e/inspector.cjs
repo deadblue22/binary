@@ -316,6 +316,7 @@ exports.run = async ({ win, evaluate }) => {
   await until('three rings at 240px', `const f = document.querySelector('.usage-footer');
     const x = ${ringPositions};
     return f.clientWidth === 240 && f.scrollWidth === 240 && !f.textContent.trim() &&
+      f.querySelectorAll('button').length === 4 &&
       x[0] === ${pair[0]} && x[1] === ${pair[1]} && x[2] - x[1] === x[1] - x[0] &&
       [...f.querySelectorAll('.uf-dial')].map(d => d.querySelectorAll('g').length).join() === '2,2,1' &&
       f.querySelector('.uf-ring:last-child circle').getAttribute('stroke-dasharray') === '360 360' &&
@@ -347,13 +348,27 @@ exports.run = async ({ win, evaluate }) => {
   await until('usage details closed', `return !document.querySelector('.usage-detail')`);
   await click(`document.querySelector('.usage-footer [aria-haspopup="menu"]')`);
   if (!lastMenu?.some(m => m.label === 'Follow Selected Session')) throw new Error('missing usage server selector');
-  await click(`document.querySelector('.usage-footer [aria-label="All servers"]')`);
-  await until('usage popover', `return !!document.querySelector('.usage-detail .ud-name')`);
+  await click(`document.querySelectorAll('.uf-ring')[1]`);
+  await until('usage popover', `return document.querySelectorAll('.usage-detail .ud-agent-head').length === 3`);
   const headers = await js(`return [...document.querySelectorAll('.usage-detail .ud-agent-head')].map((e) => e.textContent)`);
+  await shot('5-usage');
+  key('Escape');
+  await until('details dismissed', `return !document.querySelector('.usage-detail')`);
+
+  // Without rings, the left server icon still provides access to Refresh.
+  await js(`const usage = { available: false, at: ${S(at)}, windows: [] };
+    for (const agent of ['claude', 'codex', 'agy']) {
+      const ev = agent === 'claude' ? { type: 'usage', usage } : { type: 'agentUsage', agent, usage };
+      B.inspector.feedUsage({ t: 'global', server: ${S(server)}, ev });
+    }
+    return true`);
+  await until('empty usage footer', `const f = document.querySelector('.usage-footer');
+    return f.querySelectorAll('button').length === 1 && f.querySelector('button')?.ariaLabel === 'Plan usage'`);
+  await click(`document.querySelector('.usage-footer button')`);
+  await until('empty usage details', `return !!document.querySelector('.usage-detail .ud-empty')`);
   await click(`document.querySelector('.usage-detail [aria-label="Refresh"]')`);
   await until('refresh done', `return !document.querySelector('.usage-detail [aria-label="Refreshing…"]')`, 20000);
   log('usage: split and weekly rings, hover, focus, server menu, popover headers', headers.join(' | '), ', Refresh');
-  await shot('5-usage');
   key('Escape');
 
   // Simulate an idle coordinator with parked workers, including one older than the preview.
