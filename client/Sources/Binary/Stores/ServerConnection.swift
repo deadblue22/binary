@@ -133,8 +133,11 @@ final class ServerConnection: Identifiable {
                             try? await Task.sleep(nanoseconds: 300_000_000_000)
                         }
                     }
-                    delay = 1
                     for try await data in api.events("/events") {
+                        // Only an event says the stream works: with /info
+                        // answering and /events failing, starting over here
+                        // retried every second for good.
+                        delay = 1
                         self.handle(data)
                     }
                 } catch is CancellationError {

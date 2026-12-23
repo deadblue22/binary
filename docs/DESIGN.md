@@ -202,7 +202,7 @@ client/
   Sources/Binary/   code the iOS app compiles from here
     App/            DebugHooks (development environment variables the shared code reads)
     Models/         Codable types for the wire protocol, JSONValue, title statuses, GitHub references
-    Network/        APIClient (REST), SSE (auto-reconnect, resumes by since/gen), GitHub issue lookups
+    Network/        APIClient (REST), SSE (auto-reconnect, resumes by since/gen; `SSEParser` ends lines at line feeds only, since JSON carries U+2028 and the like unescaped), GitHub issue lookups
     Stores/         ServerStore (server list), ServerConnection, SessionController, organizer, projects, sidebar model, local cache, drafts
     Views/          conversation, tool cards, Markdown, composer, permission and question cards, new session, info panel, file preview, theme
   iOS/              the app: project.yml (XcodeGen) and its own Sources/ (below)

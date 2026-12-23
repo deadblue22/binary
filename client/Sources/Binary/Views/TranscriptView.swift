@@ -81,8 +81,13 @@ struct TranscriptView<Source: TranscriptSource>: View {
     @ViewBuilder
     private func rowsView(_ rows: ArraySlice<TranscriptItem>, busy: Bool, viewport: CGFloat) -> some View {
         let matchingRows = Set(matches)
-        ForEach(TranscriptChunks.split(rows)) { chunk in
-            TranscriptChunk(viewport: viewport, generation: measureGeneration) {
+        let chunks = TranscriptChunks.split(rows)
+        ForEach(chunks) { chunk in
+            // The last one stays built: rows arrive in it, and as empty space
+            // it kept the height it had without them. When a long answer had
+            // scrolled it away and then became a row of it, the transcript
+            // was short by that answer, jumped, and built its rows twice over.
+            TranscriptChunk(viewport: viewport, generation: measureGeneration, pinned: chunk.id == chunks.last?.id) {
                 // By id: a row keeps its views as others arrive or load above it.
                 ForEach(rows[chunk.range]) { row in
                     // Rows that didn't change aren't drawn again when the list is rebuilt.
@@ -911,13 +916,15 @@ private struct TranscriptChunk<Content: View>: View {
     let viewport: CGFloat
     /// Changes when the measured height no longer holds (width, theme).
     let generation: Int
+    /// Built wherever it is.
+    var pinned = false
     @ViewBuilder let content: () -> Content
     @State private var height: CGFloat?
     @State private var near = true
 
     var body: some View {
         Group {
-            if near || height == nil {
+            if near || pinned || height == nil {
                 VStack(alignment: .leading, spacing: 0, content: content)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
             } else {

@@ -165,7 +165,7 @@ Requirements: Xcode with the iOS SDK, and [XcodeGen](https://github.com/yonaskol
 
 ```bash
 make ios                                # simulator build
-client/scripts/build-ios.sh --device    # build, install and launch on the connected iPhone
+client/scripts/build-ios.sh --device    # build (optimized), install and launch on the connected iPhone
 ```
 
 To install on a device, sign in to Xcode with an Apple ID first (Xcode → Settings → Accounts; a free Personal Team works, but what it signs runs for 7 days, then install again), turn on Developer Mode on the phone (Settings → Privacy & Security), and the first time, trust the developer under Settings → General → VPN & Device Management. The script uses the first team Xcode knows and the first paired device; `BINARY_TEAM=<team id>`, `BINARY_IOS_BUNDLE_ID=<bundle id>` (default `dev.binary.ios.<team id>`) and a UDID after `--device` override them.

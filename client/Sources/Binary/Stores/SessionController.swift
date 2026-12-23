@@ -577,6 +577,9 @@ final class SessionController {
         do {
             let _: OK = try await conn.requireAPI().send("POST", "/sessions/\(id)/permissions/\(req.id)", body: d)
             permissions.removeAll { $0.id == req.id }
+        } catch let e as APIError where e.status == 409 {
+            // Another client answered it first: nothing went wrong here.
+            permissions.removeAll { $0.id == req.id }
         } catch {
             notice = error.localizedDescription
         }

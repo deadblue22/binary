@@ -246,10 +246,12 @@ struct ComposerView: View {
         Task {
             if fork {
                 if let forked = await controller.fork(msg, images: sent.map(\.wire)) {
-                    nav.selection = SessionRef(server: controller.conn.id, session: forked.id)
+                    // Not when the reader has gone elsewhere in the meantime.
+                    if nav.selection?.sessionOnly == controller.ref {
+                        nav.selection = SessionRef(server: controller.conn.id, session: forked.id)
+                    }
                 } else {
-                    buffer.replace(with: msg)
-                    images = sent
+                    restore(msg, sent)
                 }
             } else {
                 switch await controller.send(msg, images: sent.map(\.wire), previews: sent.compactMap(\.thumbnail), fileNames: sent.compactMap(\.name), steer: steerNow) {
@@ -259,12 +261,23 @@ struct ComposerView: View {
                     drafts[id] = (msg, sent)
                     showQueued(QueuedMessage(id: id, text: String(msg.prefix(200)), images: sent.count))
                 case .failed:
-                    buffer.replace(with: msg)
-                    images = sent
+                    restore(msg, sent)
                 }
             }
             sending = false
         }
+    }
+
+    /// Puts back a message that could not be sent, ahead of what was typed
+    /// or attached while it was on its way. Goes to the session's draft as
+    /// well: the answer can come after the reader left this screen.
+    private func restore(_ msg: String, _ sent: [PendingImage]) {
+        let typed = buffer.text
+        buffer.replace(with: typed.isEmpty ? msg : msg.isEmpty ? typed : msg + "\n" + typed)
+        let drafts = ComposerDrafts.shared
+        let all = sent + drafts.images(for: controller.ref).filter { !sent.contains($0) }
+        images = all
+        drafts.setImages(all, for: controller.ref)
     }
 
     private func showQueued(_ q: QueuedMessage) {

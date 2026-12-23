@@ -7,6 +7,10 @@
 # Accounts first (a free Personal Team works; its builds run for 7 days, then
 # install again). On the iPhone, turn on Developer Mode, and the first time,
 # trust the developer under Settings → General → VPN & Device Management.
+# The phone gets an optimized (Release) build: unoptimized, the session list
+# and transcripts take several times as long to build their rows. The
+# simulator build stays Debug, which compiles faster.
+#   BINARY_IOS_CONFIG=<config>   Debug or Release, for either build
 #   BINARY_TEAM=<team id>        signing team (default: the first team Xcode has)
 #   BINARY_IOS_BUNDLE_ID=<id>    bundle ID (default: dev.binary.ios.<team id>;
 #                                a bundle ID can belong to only one team)
@@ -17,9 +21,10 @@ xcodegen generate --quiet
 BUILD=${BUILD_DIR:-$PWD/build}
 
 if [[ "${1:-}" != "--device" ]]; then
-  xcodebuild -quiet -project Binary.xcodeproj -scheme Binary -configuration Debug \
+  CONFIG=${BINARY_IOS_CONFIG:-Debug}
+  xcodebuild -quiet -project Binary.xcodeproj -scheme Binary -configuration "$CONFIG" \
     -destination 'generic/platform=iOS Simulator' -derivedDataPath "$BUILD" build
-  echo "built $BUILD/Build/Products/Debug-iphonesimulator/Binary.app"
+  echo "built $BUILD/Build/Products/$CONFIG-iphonesimulator/Binary.app"
   exit 0
 fi
 
@@ -56,11 +61,12 @@ for t in p.get("IDEProvisioningTeams", {}).values():
 LOWER_TEAM=$(echo "$TEAM" | tr '[:upper:]' '[:lower:]')
 BUNDLE_ID=${BINARY_IOS_BUNDLE_ID:-dev.binary.ios.$LOWER_TEAM}
 
-xcodebuild -quiet -project Binary.xcodeproj -scheme Binary -configuration Debug \
+CONFIG=${BINARY_IOS_CONFIG:-Release}
+xcodebuild -quiet -project Binary.xcodeproj -scheme Binary -configuration "$CONFIG" \
   -destination "id=$UDID" -derivedDataPath "$BUILD" \
   -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
   DEVELOPMENT_TEAM="$TEAM" PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" build
-APP="$BUILD/Build/Products/Debug-iphoneos/Binary.app"
+APP="$BUILD/Build/Products/$CONFIG-iphoneos/Binary.app"
 xcrun devicectl device install app --device "$UDID" "$APP"
 xcrun devicectl device process launch --device "$UDID" "$BUNDLE_ID" \
   || echo "installed; if it didn't open, trust the developer on the phone: Settings → General → VPN & Device Management"

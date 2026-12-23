@@ -113,10 +113,9 @@ final class APIClient: Sendable {
                     guard status == 200 else {
                         throw APIError(message: status == 401 ? tr("Invalid token") : "HTTP \(status)", status: status)
                     }
-                    for try await line in bytes.lines {
-                        if line.hasPrefix("data: ") {
-                            continuation.yield(Data(line.dropFirst(6).utf8))
-                        }
+                    var parser = SSEParser()
+                    for try await byte in bytes {
+                        if let payload = parser.feed(byte) { continuation.yield(payload) }
                     }
                     continuation.finish(throwing: APIError(message: tr("Connection closed")))
                 } catch {
