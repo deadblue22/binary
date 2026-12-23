@@ -292,20 +292,53 @@ exports.run = async ({ win, evaluate }) => {
   log('Stop: POST tasks/{task}/stop; the row went');
 
   // 10. Plan usage: the sandbox's own (the fake agent's /usage), then fake events, the popover and Refresh.
-  const real = await until('usage footer from the server', `return document.querySelector('.usage-footer .pw') && [...document.querySelectorAll('.usage-footer .pw-label')].map((e) => e.textContent).join()`, 20000).catch(() => null);
+  const real = await until('usage footer from the server', `return document.querySelector('.uf-ring')?.ariaLabel`, 20000).catch(() => null);
   log('usage footer from the sandbox:', real ?? '(none read)');
   const at = new Date().toISOString();
-  await js(`B.inspector.feedUsage({ t: 'global', server: ${S(server)}, ev: { type: 'usage', usage: { available: true, at: ${S(at)}, plan: 'max', windows: [{ kind: 'five_hour', percent: 12 }, { kind: 'seven_day', percent: 85 }] } } }); return true`);
-  await until('footer rows', `return [...document.querySelectorAll('.usage-footer .pw-label')].map((e) => e.textContent).join() === 'Week,5 hours'`);
-  if (!(await js(`return document.querySelector('.usage-footer .pw-pct').classList.contains('warn')`))) throw new Error('85% not in the warning color');
-  await js(`B.inspector.feedUsage({ t: 'global', server: ${S(server)}, ev: { type: 'agentUsage', agent: 'codex', usage: { available: true, at: ${S(at)}, windows: [{ kind: 'seven_day', percent: 40 }] } } }); return true`);
-  await until('two agents: weeks only', `return [...document.querySelectorAll('.usage-footer .pw-label')].map((e) => e.textContent).join() === 'Week,Week'`);
+  const reset = new Date(Date.now() + 72 * 60 * 1000).toISOString();
+  await js(`B.inspector.feedUsage({ t: 'global', server: ${S(server)}, ev: { type: 'usage', usage: { available: true, at: ${S(at)}, plan: 'max', windows: [{ kind: 'five_hour', percent: 62, resetsAt: ${S(reset)} }, { kind: 'seven_day', percent: 85 }] } } }); return true`);
+  await until('split usage ring', `return document.querySelector('.uf-ring .uf-week.warn') && document.querySelector('.uf-ring .uf-five:not(.warn)') !== null`);
+  await js(`B.inspector.feedUsage({ t: 'global', server: ${S(server)}, ev: { type: 'agentUsage', agent: 'codex', usage: { available: true, at: ${S(at)}, windows: [{ kind: 'seven_day', percent: 32 }, { kind: 'five_hour', percent: 38 }] } } });
+    B.inspector.feedUsage({ t: 'global', server: ${S(server)}, ev: { type: 'agentUsage', agent: 'agy', usage: { available: true, at: ${S(at)}, windows: [{ kind: 'seven_day', percent: 54 }] } } });
+    document.querySelector('.app').style.setProperty('--sidebar-w', '240px'); return true`);
+  await until('three rings at 240px', `const f = document.querySelector('.usage-footer');
+    return f.clientWidth === 240 && f.scrollWidth === 240 && !f.textContent.trim() &&
+      [...f.querySelectorAll('.uf-dial')].map(d => d.querySelectorAll('g').length).join() === '2,2,1' &&
+      f.querySelector('.uf-ring:last-child circle').getAttribute('stroke-dasharray') === '360 360' &&
+      f.querySelector('.uf-five circle').pathLength.baseVal === 360`);
+  await shot('5-rings');
+  const originalStyle = await js(`const root = document.documentElement, style = root.dataset.style; root.dataset.style = 'primary'; return style`);
+  const ring = await js(`const r = document.querySelector('.uf-ring').getBoundingClientRect(); return { x: Math.round(r.left + r.width/2), y: Math.round(r.top + r.height/2) }`);
+  wc.sendInputEvent({ type: 'mouseMove', ...ring });
+  await until('usage tooltip', `const t = document.querySelector('.uf-tip');
+    return t && ['Claude Code','5 hours','62% used','resets','Week','85% used'].every(v => t.textContent.includes(v)) &&
+      t.getBoundingClientRect().left >= 0 && t.getBoundingClientRect().right <= 240 && t.scrollWidth <= t.clientWidth`);
+  await sleep(180);
+  await shot('5-usage-hover');
+  await js(`document.documentElement.dataset.style = ${S(originalStyle)}; return true`);
+  wc.sendInputEvent({ type: 'mouseMove', x: 500, y: 100 });
+  await until('usage tooltip gone', `return !document.querySelector('.uf-tip')`);
+  // The sandbox window stays in the background. Chromium withholds focus events until activation.
+  await js(`const btn = document.querySelectorAll('.uf-ring')[2];
+    btn.focus();
+    if (document.activeElement !== btn) throw new Error('ring is not focusable');
+    if (!document.hasFocus()) btn.dispatchEvent(new FocusEvent('focus'));
+    return true`);
+  await until('usage focus', `const t = document.querySelector('.uf-tip'); return t?.textContent.includes('Antigravity') && t.textContent.includes('54%') && !t.textContent.includes('5 hours')`);
+  await js(`if (!document.hasFocus()) document.activeElement.dispatchEvent(new FocusEvent('blur'));
+    document.activeElement.blur(); document.querySelector('.app').style.setProperty('--sidebar-w', '320px'); return true`);
+  await click(`document.querySelector('.uf-ring')`);
+  await until('ring opens usage details', `return !document.querySelector('.uf-tip') && !!document.querySelector('.usage-detail .ud-name')`);
+  key('Escape');
+  await until('usage details closed', `return !document.querySelector('.usage-detail')`);
+  await click(`document.querySelector('.usage-footer [aria-haspopup="menu"]')`);
+  if (!lastMenu?.some(m => m.label === 'Follow Selected Session')) throw new Error('missing usage server selector');
   await click(`document.querySelector('.usage-footer [aria-label="All servers"]')`);
   await until('usage popover', `return !!document.querySelector('.usage-detail .ud-name')`);
   const headers = await js(`return [...document.querySelectorAll('.usage-detail .ud-agent-head')].map((e) => e.textContent)`);
   await click(`document.querySelector('.usage-detail [aria-label="Refresh"]')`);
   await until('refresh done', `return !document.querySelector('.usage-detail [aria-label="Refreshing…"]')`, 20000);
-  log('usage: footer from fake events (Week, 5 hours; then Week per agent), popover headers', headers.join(' | '), ', Refresh');
+  log('usage: split and weekly rings, hover, focus, server menu, popover headers', headers.join(' | '), ', Refresh');
   await shot('5-usage');
   key('Escape');
 

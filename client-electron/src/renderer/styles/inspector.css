@@ -92,20 +92,27 @@
 /* ---- plan usage: window rows, the sidebar footer, the popover ---- */
 .pw { display: flex; flex-direction: column; gap: 3px; }
 .pw-line { display: flex; align-items: center; gap: 8px; }
-.pw-agent { flex: none; width: 14px; display: inline-flex; justify-content: center; }
 .pw-label { flex: none; width: 48px; font-size: var(--caption); color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Room for "100%" at any size, so the bars line up. */
 .pw-pct { flex: none; min-width: 4ch; text-align: right; font-size: var(--caption); font-variant-numeric: tabular-nums; color: var(--text); white-space: nowrap; }
 .pw-pct.warn { color: var(--warning); }
 .pw-reset { padding-left: 56px; font-size: var(--small); color: var(--text-faint); }
-.pw.with-agent .pw-reset { padding-left: 78px; }
-.usage-footer { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 9px 12px; background: var(--sidebar); border-top: 1px solid var(--border); }
-.uf-head { display: flex; align-items: center; gap: 4px; }
-.uf-server { font-size: var(--caption); font-weight: 600; color: var(--text-muted); padding-left: 0; }
-.uf-server.single .k-menu-chevron { display: none; }
-.uf-head .k-icon-btn { color: var(--text-faint); }
-.usage-footer.empty { padding: 0; gap: 0; }
-.uf-empty { display: flex; align-items: center; gap: 6px; width: 100%; padding: 9px 12px; border-radius: 0; font-size: var(--caption); font-weight: 500; color: var(--text-muted); text-align: left; }
+.usage-footer { position: relative; flex: none; display: flex; align-items: center; gap: 4px; padding: 6px 10px; background: var(--sidebar); border-top: 1px solid var(--border); }
+.uf-rings { display: flex; flex: 1; justify-content: space-evenly; }
+.uf-ring { display: grid; place-items: center; padding: 2px; border: 0; border-radius: 50%; color: var(--text); background: transparent; }
+.uf-ring:is(:hover, :focus-visible) { background: var(--hover); color: var(--heading); }
+.uf-ring:focus-visible { outline: 2px solid var(--focus); }
+.uf-ring > * { grid-area: 1 / 1; pointer-events: none; }
+.uf-five { color: color-mix(in srgb, var(--success) 50%, var(--heading)); }
+.uf-week { color: var(--focus); }
+.uf-dial .warn, .uf-tip-row.warn { color: var(--warning); }
+.usage-footer .uf-tip { position: absolute; bottom: 100%; left: 50%; translate: -50% 0; width: min(310px, 100% - 16px); padding: 10px 12px; pointer-events: none; font-size: var(--caption); font-variant-numeric: tabular-nums; }
+.uf-tip-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-weight: 600; white-space: nowrap; }
+.uf-tip-head span { color: var(--text-muted); font-weight: 400; overflow: hidden; text-overflow: ellipsis; }
+.uf-tip-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; margin-top: 7px; font-weight: 500; overflow-wrap: anywhere; }
+.uf-tip-row > span:not(.uf-reset) { color: color-mix(in srgb, currentColor 80%, var(--heading)); }
+.uf-tip-row .uf-reset { grid-column: 1 / -1; font-size: var(--small); color: var(--text-muted); font-weight: 400; }
+.uf-reset:empty { display: none; }
 .usage-detail { padding: 16px; display: flex; flex-direction: column; gap: 14px; box-sizing: border-box; }
 .ud-server { display: flex; flex-direction: column; gap: 7px; }
 .ud-head { display: flex; align-items: center; gap: 6px; }

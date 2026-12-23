@@ -33,6 +33,7 @@
   "Use Ctrl with a letter, number, symbol or arrow.": "请用 Ctrl 加字母、数字、符号或方向键。",
   "Use Ctrl+arrows as shortcuts": "将 Ctrl+方向键用作快捷键",
   "Window": "窗口",
+  "{0} used": "已用 {0}",
   "{0} could not be read ({1}).": "无法读取 {0}（{1}）。",
   "{0} is not a server list.": "{0} 不是服务器列表。"
 }

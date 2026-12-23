@@ -45,22 +45,25 @@ export function footerServer(withUsage: readonly string[], pinned: string, selec
   return withUsage[0];
 }
 
-export interface FooterRow {
-  agent: AgentId;
-  label: string;
+/** Angles are clockwise from 12 o'clock. Leave room for round caps at the two joins. */
+export interface UsageArc {
   window: PlanUsage['windows'][number];
+  start: number;
+  sweep: number;
 }
 
-/** The footer's rows: each agent's week; the 5-hour window too when there is one agent. */
-export function footerRows(list: readonly AgentUsage[]): FooterRow[] {
-  const rows: FooterRow[] = [];
-  for (const { agent, usage } of list) {
-    const week = usage.windows.find((w) => w.kind === 'seven_day');
-    if (week) rows.push({ agent, label: tr('Week'), window: week });
-    const five = list.length === 1 ? usage.windows.find((w) => w.kind === 'five_hour') : undefined;
-    if (five) rows.push({ agent, label: tr('5 hours'), window: five });
+export function usageArcs(usage: PlanUsage): UsageArc[] {
+  const five = usage.windows.find(w => w.kind === 'five_hour');
+  const week = usage.windows.find(w => w.kind === 'seven_day');
+  if (five && week) {
+    const inset = 10;
+    return [
+      { window: five, start: -60 + inset, sweep: 120 - 2 * inset },
+      { window: week, start: 60 + inset, sweep: 240 - 2 * inset },
+    ];
   }
-  return rows;
+  const single = week ?? five ?? usage.windows[0];
+  return single ? [{ window: single, start: 0, sweep: 360 }] : [];
 }
 
 /** The popover's agent header: shown with several agents, or one that isn't Claude. */

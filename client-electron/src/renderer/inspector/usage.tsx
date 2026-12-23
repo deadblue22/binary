@@ -1,5 +1,5 @@
 // Plan usage views (Views/UsageViews.swift): the sidebar footer (one
-// server's windows, each row marked with its agent; a menu to pin a server
+// server's usage rings, one per agent; a menu to pin a server
 // or follow the selected session; a button for every server's detail), the
 // window row, and the detail popover with Refresh per server.
 
@@ -12,9 +12,9 @@ import { selection } from '../state/navigation.ts';
 import { servers } from '../state/servers.ts';
 import { pinnedUsageServer, pinUsageServer, refreshingUsage, refreshUsage, usageByServer } from '../state/usage.ts';
 import { planReset, planWindow, planWindowName, relative } from '../ui/format.ts';
-import { AgentIcon, Button, cx, Icon, IconButton, MenuButton, Popover } from '../ui/kit.ts';
+import { AgentIcon, cx, IconButton, MenuButton, Popover } from '../ui/kit.ts';
 import { UsageBar } from './pieces.tsx';
-import { footerRows, footerServer, noUsageText, percentText, planName, showsAgentHeader, usageAt, usages, usageWarns } from './usage-model.ts';
+import { barFraction, footerServer, noUsageText, percentText, planName, showsAgentHeader, usageArcs, usageAt, type UsageArc, usages, usageWarns } from './usage-model.ts';
 
 const nameOf = (id: string) => {
   const s = servers.peek().find((x) => x.view.id === id);
@@ -27,18 +27,55 @@ const withUsage = computed(() => {
   return servers.value.map((s) => s.view.id).filter((id) => usages(by.get(id)).length > 0);
 });
 
-/** "Week ▓▓▓░░ 60%" for one plan window; `showReset` adds "resets … · in …" under it. */
-export function PlanWindowRow({ label, window: w, showReset, agent }: { label: string; window: PlanUsage['windows'][number]; showReset?: boolean; agent?: AgentId }) {
-  const reset = showReset ? planReset(w) : undefined;
+/** The detail popover retains the full breakdown, including model-specific windows. */
+function PlanWindowRow({ window: w }: { window: PlanUsage['windows'][number] }) {
+  const reset = planReset(w);
   return (
-    <div class={cx('pw', !!agent && 'with-agent')} title={planWindow(w)}>
+    <div class="pw" title={planWindow(w)}>
       <div class="pw-line">
-        {agent && <AgentIcon kind={agent} size={12} class="pw-agent" />}
-        <span class="pw-label">{label}</span>
+        <span class="pw-label">{planWindowName(w.kind)}</span>
         <UsageBar percent={w.percent} />
         <span class={cx('pw-pct', usageWarns(w.percent) && 'warn')}>{percentText(w.percent)}</span>
       </div>
       {reset && <div class="pw-reset">{reset}</div>}
+    </div>
+  );
+}
+
+function arcClass(w: UsageArc['window']) {
+  return cx(w.kind === 'five_hour' ? 'uf-five' : 'uf-week', usageWarns(w.percent) && 'warn');
+}
+
+function Ring({ agent, arcs }: { agent: AgentId; arcs: UsageArc[] }) {
+  return (
+    <>
+      <svg class="uf-dial" width="40" height="40" viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="3.25" stroke-linecap="round" aria-hidden="true">
+        {arcs.map(({ window: w, start, sweep }) => {
+          const fraction = barFraction(w.percent);
+          return (
+            <g key={w.kind} class={arcClass(w)} transform={`rotate(${start - 90} 20 20)`}>
+              <circle cx="20" cy="20" r="17.5" pathLength="360" opacity="0.2" stroke-dasharray={`${sweep} 360`} />
+              {fraction > 0 && <circle cx="20" cy="20" r="17.5" pathLength="360" stroke-dasharray={`${sweep * fraction} 360`} />}
+            </g>
+          );
+        })}
+      </svg>
+      <AgentIcon kind={agent} size={20} />
+    </>
+  );
+}
+
+function RingTip({ server, agent, arcs }: { server: string; agent: AgentId; arcs: UsageArc[] }) {
+  return (
+    <div id="uf-tip" class="uf-tip k-popover" role="tooltip" data-side="above">
+      <div class="uf-tip-head">{agentName(agent)}<span>{server}</span></div>
+      {arcs.map(({ window: w }) => (
+        <div key={w.kind} class={cx('uf-tip-row', arcClass(w))}>
+          <span>{planWindowName(w.kind)}</span>
+          <span>{tr('{0} used', percentText(w.percent))}</span>
+          <span class="uf-reset">{planReset(w)}</span>
+        </div>
+      ))}
     </div>
   );
 }
@@ -52,36 +89,40 @@ export function UsageFooter() {
   const list = id ? usages(usageByServer.value.get(id)) : [];
   const any = servers.value.length > 0;
   const popover = <Popover anchor={anchor.current} open={open.value} onClose={() => (open.value = false)} width={340}><UsageDetail /></Popover>;
-  if (id && list.length) {
-    const several = withUsage.value.length > 1;
-    return (
-      <div class="usage-footer" ref={anchor}>
-        <div class="uf-head">
-          <MenuButton class={cx('uf-server', !several && 'single')} help={tr("Plan usage of this server's agent accounts")}
-            items={() => [
-              { id: '', label: tr('Follow Selected Session') },
-              { type: 'separator' },
-              ...withUsage.peek().map((s) => ({ id: 's:' + s, label: nameOf(s), checked: s === shown.peek() })),
-            ]}
-            onPick={(x) => pinUsageServer(x.startsWith('s:') ? x.slice(2) : '')}>
-            {nameOf(id)}
-          </MenuButton>
-          <span class="uf-spacer" />
-          <IconButton icon="chart.bar.xaxis" size={20} iconSize={11} help={tr('All servers')} onClick={() => (open.value = !open.value)} />
-        </div>
-        {footerRows(list).map((r) => <PlanWindowRow key={r.agent + r.label} label={r.label} window={r.window} agent={r.agent} />)}
-        {popover}
-      </div>
-    );
-  }
+  const preview = useSignal<AgentId | null>(null);
   if (!any) return null;
+  const server = id ? nameOf(id) : '';
+  const rings = list.map(({ agent, usage }) => ({ agent, arcs: usageArcs(usage) }));
+  const active = !open.value && rings.find(r => r.agent === preview.value);
+  const toggle = () => {
+    preview.value = null;
+    open.value = !open.value;
+  };
   return (
-    <div class="usage-footer empty" ref={anchor}>
-      <Button kind="ghost" class="uf-empty" onClick={() => (open.value = !open.value)}>
-        <Icon name="chart.bar.xaxis" />
-        <span class="uf-spacer">{tr('Plan usage')}</span>
-        <Icon name="chevron.up" />
-      </Button>
+    <div class="usage-footer" ref={anchor}>
+      {id && (
+        <MenuButton iconOnly icon="server.rack" help={server + ' · ' + tr("Plan usage of this server's agent accounts")}
+          items={() => [
+            { id: '', label: tr('Follow Selected Session') },
+            { type: 'separator' },
+            ...withUsage.peek().map((s) => ({ id: 's:' + s, label: nameOf(s), checked: s === shown.peek() })),
+          ]}
+          onPick={(x) => pinUsageServer(x.startsWith('s:') ? x.slice(2) : '')} />
+      )}
+      <div class="uf-rings">
+        {rings.map(({ agent, arcs }) => (
+          <button type="button" key={agent} class="uf-ring" aria-haspopup="dialog"
+            aria-label={[server, agentName(agent), tr('Usage'), ...arcs.map(({ window: w }) => planWindowName(w.kind) + ' ' + percentText(w.percent))].join(' · ')}
+            aria-describedby={active && active.agent === agent ? 'uf-tip' : undefined}
+            onMouseEnter={() => (preview.value = agent)} onMouseLeave={() => (preview.value = null)}
+            onFocus={() => (preview.value = agent)} onBlur={() => (preview.value = null)}
+            onKeyDown={(e) => { if (e.key === 'Escape') preview.value = null; }} onClick={toggle}>
+            <Ring agent={agent} arcs={arcs} />
+          </button>
+        ))}
+      </div>
+      <IconButton icon="chart.bar.xaxis" help={id ? tr('All servers') : tr('Plan usage')} onClick={toggle} />
+      {active && <RingTip server={server} agent={active.agent} arcs={active.arcs} />}
       {popover}
     </div>
   );
@@ -117,7 +158,7 @@ export function UsageDetail() {
                     {item.usage.plan && <span class="ud-plan">{planName(item.usage.plan)}</span>}
                   </div>
                 )}
-                {item.usage.windows.map((w) => <PlanWindowRow key={w.kind} label={planWindowName(w.kind)} window={w} showReset />)}
+                {item.usage.windows.map((w) => <PlanWindowRow key={w.kind} window={w} />)}
               </div>
             )) : <div class="ud-empty">{noUsageText()}</div>}
           </div>

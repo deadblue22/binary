@@ -752,8 +752,8 @@ Conventions:
 - `done` Sidebar footer:
   - `done` Server: the pinned server (`@AppStorage usageServer`), else the selected session's server, else the first with usage.
   - `done` A menu with "Follow Selected Session" and the servers.
-  - `done` Rows: `seven_day` per agent; `five_hour` only when there is one agent.
-  - `done` A chart button that opens the detail popover. With no data: a "Plan usage" button.
+  - `diff` The Mac footer has one icon per agent. A split ring shows `five_hour` above and `seven_day` below. A single window takes the entire ring. Hover or focus for the server, percentages and reset times. The Mac tooltip adds `{0} used` to distinguish usage from the remaining allowance.
+  - `done` The chart button opens the detail popover and stays available without usage data.
 - `done` `PlanWindowRow`: label 48 wide, bar, percent (warning color at 80% or more), "resets HH:mm" (or "M/d HH:mm") · "in X".
 - `done` `UsageDetail` popover (340 wide): per server, "as of <relative>", Refresh with a spinner, an agent header with the plan, the windows. Empty text: "No plan usage (API key, or not read yet)".
 

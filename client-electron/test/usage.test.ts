@@ -34,13 +34,25 @@ test('footer server: the pinned one, else the selected session\'s, else the firs
   assert.equal(U.footerServer([], '', 'a'), undefined);
 });
 
-test('footer rows: the week per agent; the 5-hour window only with one agent', () => {
-  const one = U.usages({ usage: plan(), agentUsage: {} });
-  assert.deepEqual(U.footerRows(one).map((r) => `${r.agent} ${r.label} ${r.window.percent}`), ['claude Week 85.4', 'claude 5 hours 12']);
-  const two = U.usages({ usage: plan(), agentUsage: { codex: plan() } });
-  assert.deepEqual(U.footerRows(two).map((r) => `${r.agent} ${r.label}`), ['claude Week', 'codex Week']);
-  const noWeek = U.usages({ usage: plan({ windows: [{ kind: 'five_hour', percent: 3 }] }), agentUsage: {} });
-  assert.deepEqual(U.footerRows(noWeek).map((r) => r.label), ['5 hours']);
+test('each footer ring includes both limits when multiple agents are present', () => {
+  const agents = U.usages({ usage: plan(), agentUsage: { codex: plan(), agy: plan({ windows: [{ kind: 'seven_day', percent: 0 }] }) } });
+  const rings = agents.map(a => U.usageArcs(a.usage));
+  assert.deepEqual(rings[0], rings[1]);
+  assert.deepEqual(rings[0].map(a => [a.window.kind, a.window.percent, a.start, a.sweep]), [
+    ['five_hour', 12, -50, 100], ['seven_day', 85.4, 70, 220],
+  ]);
+  assert.deepEqual(rings[2], [{ window: { kind: 'seven_day', percent: 0 }, start: 0, sweep: 360 }]);
+});
+
+test('single windows use the entire ring and additional model limits stay in details', () => {
+  const five = { kind: 'five_hour', percent: 100 };
+  const other = { kind: 'seven_day_opus', percent: 7 };
+  for (const window of [five, other]) {
+    assert.deepEqual(U.usageArcs(plan({ windows: [window] })), [{ window, start: 0, sweep: 360 }]);
+  }
+  const mixed = plan({ windows: [other, ...plan().windows.reverse()] });
+  assert.deepEqual(U.usageArcs(mixed).map(a => a.window.kind), ['five_hour', 'seven_day']);
+  assert.deepEqual(U.usageArcs(plan({ windows: [] })), []);
 });
 
 test('popover: agent headers with several agents or one that is not Claude; plan names; "as of"', () => {
