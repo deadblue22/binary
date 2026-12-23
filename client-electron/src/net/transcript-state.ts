@@ -131,7 +131,12 @@ export class TranscriptState {
       }
       const after = this.entries.length - 1 - i;
       // Usually the saved copy ends at the anchor or holds a prefix of what came: rows only get added.
-      let prefix = after <= ev.entries.length;
+      // Older servers sometimes treated the compact summary as the start.
+      // If the new log has more rows before this anchor, re-enable paging
+      // and reset the view's loading row even when no new text arrived.
+      const recovered = !this.hasMore && this.entries[0].subtype === 'compact_summary' && ev.anchorSeq > i + 1;
+      if (recovered) this.hasMore = true;
+      let prefix = !recovered && after <= ev.entries.length;
       for (let k = 0; prefix && k < after; k++) if (this.entries[i + 1 + k].uuid !== ev.entries[k].uuid) prefix = false;
       this.entries = this.entries.slice(0, i + 1).concat(ev.entries);
       // Seqs of the kept entries still hold if the log is the same generation.

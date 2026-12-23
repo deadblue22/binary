@@ -237,6 +237,8 @@ final class SessionController {
             let before = entries
             if let i = entries.lastIndex(where: { $0.uuid == ev.anchor }) {
                 if (gen ?? cachedGen) != ev.gen { referenceHistory = nil }
+                // The server may have recovered history before a cached compaction summary.
+                if entries.first?.subtype == "compact_summary", ev.anchorSeq > Int64(i + 1) { hasMore = true }
                 entries = Array(entries[...i]) + ev.entries
                 // Seqs of the kept entries still hold if the log is the same generation.
                 olderBySeq = cachedSeqsMatch && cachedGen == ev.gen

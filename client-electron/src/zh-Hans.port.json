@@ -22,8 +22,6 @@
   "Quit {0} first": "请先退出 {0}",
   "Ran": "已运行",
   "Renamed chat": "已重命名会话",
-  "Ran {0} commands": "已运行 {0} 条命令",
-  "Ran {0} commands, renamed chat": "已运行 {0} 条命令，已重命名会话",
   "Show Log in Finder": "在 Finder 中显示日志",
   "The backup has no saved servers ({0} is missing).": "备份里没有保存的服务器（找不到 {0}）。",
   "The backup has no servers to import": "备份里没有可导入的服务器",

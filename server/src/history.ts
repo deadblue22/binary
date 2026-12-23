@@ -61,37 +61,43 @@ export async function earlierMessages(file: string, first: RawMessage): Promise<
     } catch {
       continue;
     }
-    if (!m.uuid) continue;
+    // Compaction can append another copy of a preserved message with
+    // its parent rewritten to the summary. Keep its original ancestry.
+    if (!m.uuid || byUuid.has(m.uuid)) continue;
     byUuid.set(m.uuid, m);
     at.set(m.uuid, order.push(m) - 1);
   }
+  const isBoundary = (m: Line) => m.subtype === 'compact_boundary' || m.logicalParentUuid !== undefined;
   const resolve = (b: Line): Line | undefined => {
-    const direct = b.logicalParentUuid ? byUuid.get(b.logicalParentUuid) : undefined;
-    if (direct) return direct;
-    for (let i = (at.get(b.uuid ?? '') ?? 0) - 1; i >= 0; i--) {
-      if (order[i].type === 'user' || order[i].type === 'assistant' || order[i].type === 'system') return order[i];
+    const index = at.get(b.uuid!)!;
+    // A preserved tail can be written *after* the boundary with the summary
+    // as its parent. Following that link would loop back into this segment.
+    if (b.logicalParentUuid && (at.get(b.logicalParentUuid) ?? Infinity) < index) {
+      return byUuid.get(b.logicalParentUuid);
+    }
+    for (let i = index - 1; i >= 0; i--) {
+      const m = order[i];
+      if (!m.isSidechain && (m.type === 'user' || m.type === 'assistant' || m.type === 'system')) return m;
     }
     return undefined;
   };
-  const segments: RawMessage[][] = [];
+
+  // Claude can insert several attachments between a boundary and its
+  // summary. Follow their parent links, never a neighbouring branch.
   const seen = new Set<string>();
-  // The summary hangs below the boundary; the boundary points at the previous segment's last message.
-  let boundary = byUuid.get((byUuid.get(first.uuid ?? '') as Line | undefined)?.parentUuid ?? '');
-  let m = boundary?.logicalParentUuid !== undefined && boundary ? resolve(boundary) : undefined;
-  while (m && m.uuid && !seen.has(m.uuid)) {
-    const seg: RawMessage[] = [];
-    boundary = undefined;
-    while (m && m.uuid && !seen.has(m.uuid)) {
-      seen.add(m.uuid);
-      if ((m.type === 'user' || m.type === 'assistant') && !m.isSidechain) seg.push(m);
-      if (m.logicalParentUuid !== undefined) {
-        boundary = m; // this segment's own boundary
-        break;
-      }
-      m = m.parentUuid ? byUuid.get(m.parentUuid) : undefined;
-    }
-    segments.push(seg.reverse());
-    m = boundary ? resolve(boundary) : undefined;
+  let m = byUuid.get(first.uuid ?? '');
+  while (m?.uuid && !isBoundary(m)) {
+    if (seen.has(m.uuid) || m.isSidechain) return [];
+    seen.add(m.uuid);
+    m = m.parentUuid ? byUuid.get(m.parentUuid) : undefined;
+    if (m?.type === 'user' || m?.type === 'assistant') return [];
   }
-  return segments.reverse().flat();
+
+  const earlier: RawMessage[] = [];
+  while (m?.uuid && !seen.has(m.uuid)) {
+    seen.add(m.uuid);
+    if ((m.type === 'user' || m.type === 'assistant') && !m.isSidechain) earlier.push(m);
+    m = isBoundary(m) ? resolve(m) : m.parentUuid ? byUuid.get(m.parentUuid) : undefined;
+  }
+  return earlier.reverse();
 }

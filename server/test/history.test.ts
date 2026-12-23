@@ -33,3 +33,39 @@ test('earlierMessages is empty when the history was never compacted', async () =
   assert.deepEqual(await earlierMessages('/nonexistent', { type: 'user', uuid: 'x' }), []);
   assert.deepEqual(await earlierMessages('/nonexistent', { type: 'user', uuid: 'x', isCompactSummary: true }), []);
 });
+
+test('attachments between a compact boundary and summary do not hide earlier messages', async () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'hist-')), 's.jsonl');
+  writeFileSync(file, [
+    msg('question', null, 'user'),
+    msg('answer', 'question', 'assistant'),
+    boundary('b1', 'answer'),
+    msg('s1', 'b1', 'user', { isCompactSummary: true }),
+    msg('more', 's1', 'user'),
+    msg('branch', 's1', 'assistant'),
+    boundary('b2', 'more'),
+    line({ uuid: 'a', type: 'attachment', parentUuid: 'b2' }),
+    line({ uuid: 'b', type: 'attachment', parentUuid: 'a' }),
+    msg('s2', 'b', 'user', { isCompactSummary: true }),
+    // Preserved messages can reappear with their parent rewritten.
+    msg('more', 's2', 'user'),
+  ].join('\n'));
+  const got = await earlierMessages(file, { type: 'user', uuid: 's2', isCompactSummary: true });
+  assert.deepEqual(got.map(m => m.uuid), ['question', 'answer', 's1', 'more']);
+});
+
+test('a preserved tail pointing back to the summary must not loop or include a sidechain', async () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'hist-')), 's.jsonl');
+  writeFileSync(file, [
+    msg('old', null, 'user'),
+    msg('side', 'old', 'assistant', { isSidechain: true }),
+    boundary('b', 'tail'),
+    msg('summary', 'b', 'user', { isCompactSummary: true }),
+    msg('tail', 'summary', 'assistant'),
+    line({ uuid: 'loop', parentUuid: 'loop', type: 'attachment' }),
+    msg('broken', 'loop', 'user', { isCompactSummary: true }),
+  ].join('\n'));
+  const read = (uuid: string) => earlierMessages(file, { type: 'user', uuid, isCompactSummary: true });
+  assert.deepEqual((await read('summary')).map(m => m.uuid), ['old']);
+  assert.deepEqual(await read('broken'), []);
+});

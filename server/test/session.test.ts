@@ -410,3 +410,26 @@ test('background tasks are listed, keep the process open and can be stopped', as
     await h.close();
   }
 });
+
+test('a compacted session pages back from the SDK summary to the original search text', async t => {
+  const h = await harness();
+  t.after(() => h.close());
+  const [id, prompt, reply, boundary, attachment, summary, latest] = Array.from({ length: 7 }, () => randomUUID());
+  writeTranscript(h.configDir, h.cwd, id, [
+    transcriptLine(id, h.cwd, prompt, null, 'user', 'before-compact-needle'),
+    transcriptLine(id, h.cwd, reply, prompt, 'assistant', 'old reply'),
+    { type: 'system', subtype: 'compact_boundary', uuid: boundary, sessionId: id, parentUuid: null, logicalParentUuid: reply },
+    { type: 'attachment', uuid: attachment, sessionId: id, parentUuid: boundary, attachment: { type: 'file' } },
+    { ...transcriptLine(id, h.cwd, summary, attachment, 'user', 'new summary'), isCompactSummary: true },
+    transcriptLine(id, h.cwd, latest, summary, 'user', 'recent question'),
+  ]);
+  await h.manager.refreshList();
+  const s = h.manager.session(id)!;
+  const tail = await s.entriesPage(0, 2);
+  assert.deepEqual(tail.entries.map(e => e.uuid), [summary, latest]);
+  assert.equal(tail.hasMore, true);
+  const page = await s.entriesPage(0, 2, summary);
+  assert.deepEqual(page.entries.map(e => e.uuid), [prompt, reply]);
+  assert.equal(page.entries[0].blocks?.[0].text, 'before-compact-needle');
+  assert.equal(page.hasMore, false);
+});

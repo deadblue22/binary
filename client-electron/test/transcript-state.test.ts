@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { TranscriptModel } from '../src/renderer/transcript/items.ts';
 import { TranscriptState } from '../src/net/transcript-state.ts';
 import { LIMITS } from '../src/net/cache.ts';
 import { OutgoingSettler } from '../src/renderer/state/outgoing.ts';
@@ -171,4 +172,19 @@ test('outgoing: a new row with the same text settles it; else the oldest sent; r
   o.markSent('3');
   assert.deepEqual(o.settle([{ id: 'n2', text: 'reworded' }, { id: 'n1', text: 'second' }]), [], 'rows that were already there');
   assert.equal(o.remove('3'), true);
+});
+
+test('find reaches messages before a compact summary after a stale cache gets an empty delta', () => {
+  const state = new TranscriptState();
+  const entries = [{ ...e(1, 'system'), subtype: 'compact_summary', text: 'context' }, e(2, 'user')];
+  state.showSaved({ gen: 'old', entries, lastSeq: 2, hasMore: false });
+  const result = state.delta(delta('new', 'u2', 502, []));
+  assert.ok(result.mode === 'replace' && result.hasMore);
+  const model = new TranscriptModel();
+  model.reset(result.entries, result.hasMore);
+  assert.deepEqual(state.pageQuery(300), { beforeUuid: 'u1', limit: 300 });
+  const page = state.page({ gen: 'new', entries: [e(201, 'user', 'early needle')], hasMore: true })!;
+  model.prepend(page.entries, page.hasMore);
+  assert.deepEqual(state.pageQuery(300), { before: 201, limit: 300 });
+  assert.deepEqual(model.find('needle', { tools: false, thinking: false }), ['u201']);
 });
