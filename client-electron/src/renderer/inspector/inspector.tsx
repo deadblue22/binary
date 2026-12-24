@@ -220,7 +220,7 @@ function PillRow() {
   if (!pill.value) return null;
   return (
     <div class="ipill no-drag" title={activity.value || idle.value}>
-      <span dangerouslySetInnerHTML={{ __html: pill.value }} />
+      <span class="ipill-status" dangerouslySetInnerHTML={{ __html: pill.value }} />
       {activity.value && <span class="iactivity">{activity.value}</span>}
       {pid.value && <span class="ipid">{pid.value}</span>}
     </div>
@@ -422,6 +422,7 @@ function UsageCard() {
 
 function SubtasksCard() {
   counted('subtasks');
+  const previewScroll = useRef(0);
   const retry = useSignal(0);
   const unavailable = useSignal(false);
   useSignalEffect(() => {
@@ -476,29 +477,41 @@ function SubtasksCard() {
   const v = view.value;
   const r = selection.value;
   if (!v || !r || v.count === 0) return null;
+  const expanded = v.shown.length > v.previewCount;
+  const renderAgents = (agents: typeof v.shown) => agentRuns(agents).map(run => {
+    const shared = run.length > 1 ? agentDetail(run[0]) : undefined;
+    const rows = run.map(a => (
+      <TaskRow key={a.id} icon={a.running ? undefined : 'person.2.fill'} state="running" live title={swarmName(a) ?? agentTitle(a)}
+        detail={shared ? undefined : agentDetail(a)} selected={r.agent === a.id}
+        onClick={() => select({ server: r.server, session: r.session, agent: a.id })} />
+    ));
+    return shared ? (
+      <div key={run[0].id} class="itask-group" role="group" aria-label={shared}>
+        <div class="inote">{shared} · {run.length}</div>
+        {rows}
+      </div>
+    ) : rows[0];
+  });
   return (
     <InspectorCard section="subtasks" title={tr('Subtasks')} inlineCount={v.count}>
       {children.value.map((c) => (
         <TaskRow key={c.id} state={c.state} live={c.live} title={c.title} detail={relative(c.updatedAt, Date.now(), true)} selected={false}
           onClick={() => select({ server: r.server, session: c.id })} />
       ))}
-      {agentRuns(v.shown).map(run => {
-        const shared = run.length > 1 ? agentDetail(run[0]) : undefined;
-        const rows = run.map(a => (
-          <TaskRow key={a.id} icon={a.running ? undefined : 'person.2.fill'} state="running" live title={swarmName(a) ?? agentTitle(a)}
-            detail={shared ? undefined : agentDetail(a)} selected={r.agent === a.id}
-            onClick={() => select({ server: r.server, session: r.session, agent: a.id })} />
-        ));
-        return shared ? (
-          <div key={run[0].id} class="itask-group" role="group" aria-label={shared}>
-            <div class="inote">{shared} · {run.length}</div>
-            {rows}
-          </div>
-        ) : rows[0];
-      })}
+      {renderAgents(v.shown.slice(0, v.previewCount))}
       {v.toggle && (
-        <button type="button" class="ishow-all" onClick={() => (showAllAgents.value = v.shown.length < v.total)}>{v.toggle}</button>
+        <button type="button" class="ishow-all" aria-expanded={expanded} onClick={e => {
+          const panel = e.currentTarget.closest<HTMLElement>('.inspector-scroll');
+          if (panel) {
+            if (!expanded) previewScroll.current = panel.scrollTop;
+            else panel.scrollTop = previewScroll.current;
+          }
+          showAllAgents.value = !expanded;
+        }}>
+          {v.toggle}<Icon name={expanded ? 'chevron.up' : 'chevron.down'} />
+        </button>
       )}
+      {expanded && renderAgents(v.shown.slice(v.previewCount))}
       {v.placeholder && (unavailable.value && supportsSubagents(r.server)
         ? <><div class="ifaint">{tr('Details unavailable')}</div>
             <Button compact onClick={() => retry.value++}>{tr('Refresh')}</Button></>

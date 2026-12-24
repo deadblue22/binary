@@ -42,7 +42,7 @@ exports.run = async ({ win, evaluate }) => {
     }
   }
   async function click(selectorCode, o = {}) {
-    const r = await js(`const el = ${selectorCode}; if (!el) return null; el.scrollIntoView({ block: 'nearest' }); const b = el.getBoundingClientRect(); return { x: Math.round(b.left + Math.min(b.width / 2, 60)), y: Math.round(b.top + b.height / 2) };`);
+    const r = await js(`const el = ${selectorCode}; if (!el) return null; if (${o.scroll !== false}) el.scrollIntoView({ block: 'nearest' }); const b = el.getBoundingClientRect(); return { x: Math.round(b.left + Math.min(b.width / 2, 60)), y: Math.round(b.top + b.height / 2) };`);
     if (!r) throw new Error('nothing to click: ' + selectorCode);
     wc.sendInputEvent({ type: 'mouseMove', x: r.x, y: r.y });
     wc.sendInputEvent({ type: 'mouseDown', x: r.x, y: r.y, button: 'left', clickCount: 1 });
@@ -503,23 +503,48 @@ exports.run = async ({ win, evaluate }) => {
   await until('refresh restores ring', `return document.querySelector('.uf-ring')?.ariaLabel.includes('37%')`, 20000);
   log('usage: split and weekly rings, hover refresh, focus, Escape, server menu, empty state');
 
-  // Simulate an idle coordinator with parked workers, including one older than the preview.
+  // A long swarm roster and a simultaneous activity label.
   await js(`const s = B.inspector.inspected.value;
-    B.list.upsert(${S(server)}, { ...s, live: true, state: 'idle', subagentCount: 38,
-      swarm: { running: 0, waiting: 10, stopped: 28, idle: 0, waitSince: 2026, boardSeq: 227, lastReadSeq: 220 } });
+    const net = window.__binaryNet, invoke = net.invoke.bind(net);
+    const workers = Array.from({ length: 359 }, (_, i) => ({
+      id: 'worker-' + i, title: 'Swarm Worker (worker-' + i + ')', entries: 4, swarmState: i < 10 ? 'waiting' : 'stopped'
+    }));
+    net.invoke = (method, args) => method === 'subagents' && args[1] === s.id ? Promise.resolve(workers) : invoke(method, args);
+    B.list.upsert(${S(server)}, { ...s, live: true, state: 'running', activity: 'Thinking...', subagentCount: 359,
+      swarm: { running: 0, waiting: 10, stopped: 349, idle: 0, waitSince: 2026, boardSeq: 227, lastReadSeq: 220 } });
     B.scheduleList(); return true`);
   await until('Swarm process notice', `return document.querySelector('.iswarm')?.textContent.includes('10 waiting') &&
     document.querySelector('.inspector .ierror')?.textContent.includes('#2026')`);
-  // The swarm notice triggers an asynchronous fetch. Let the sandbox's
-  // empty result arrive before injecting the synthetic worker list.
-  await until('initial subagent fetch', `return B.inspector.subagentsOf(${S(server)}, ${S(chat)}) !== undefined`);
-  await js(`const s = B.inspector.inspected.value;
-    B.list.setSubagents(${S(server)}, s.id, Array.from({ length: 38 }, (_, i) => ({
-      id: 'worker-' + i, title: 'Swarm Worker (worker-' + i + ')', entries: 4, swarmState: i < 10 ? 'waiting' : 'stopped'
-    })), s.updatedAt); B.scheduleList(); return true`);
   await until('10 parked workers share one status', `const group = document.querySelector('.itask-group');
     return group?.querySelector('.inote')?.textContent === 'Waiting for messages · 10' &&
       group.querySelectorAll('.itask').length === 10 && !group.querySelector('.itask-detail')`);
   await js(`document.querySelector('.iswarm').scrollIntoView(); return true`);
   await shot('6-swarm');
+  const alignment = await js(`const status = document.querySelector('.ipill .status-pill');
+    const activity = document.querySelector('.ipill .iactivity');
+    const mid = el => { const b = el.getBoundingClientRect(); return b.top + b.height / 2; };
+    return { text: status.textContent, activity: activity.textContent,
+      centers: [mid(status.firstElementChild), mid(status.lastElementChild), mid(activity)] };`);
+  if (alignment.text !== 'Running' || alignment.activity !== 'Thinking...' ||
+      Math.max(...alignment.centers) - Math.min(...alignment.centers) > 0.5)
+    throw new Error('status alignment ' + JSON.stringify(alignment));
+  log('status and activity aligned', alignment.centers);
+  const more = `document.querySelector('.inspector .ishow-all')`;
+  const initial = await js(`const b = ${more}; b.scrollIntoView({ block: 'nearest' }); return b.getBoundingClientRect().top`);
+  await click(more);
+  await until('359 subagents expanded in place', `const b = ${more}; return b.ariaExpanded === 'true' &&
+    Math.abs(b.getBoundingClientRect().top - ${initial}) <= 1 &&
+    b.closest('.icard').querySelectorAll('.itask').length === 359`);
+  await js(`document.querySelectorAll('.inspector .itask')[199].scrollIntoView({ block: 'center' });
+    return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))));`);
+  await until('sticky collapse control', `const b = ${more}, box = b.getBoundingClientRect();
+    const panel = b.closest('.inspector-scroll');
+    return panel.scrollTop > 3000 && Math.abs(box.top - panel.getBoundingClientRect().top) <= 1 &&
+      b.contains(document.elementFromPoint(box.left + 40, box.top + box.height / 2));`);
+  await shot('7-collapse');
+  await click(more, { scroll: false });
+  await until('returned to 10 parked workers', `const b = ${more}; return b.ariaExpanded === 'false' &&
+    Math.abs(b.getBoundingClientRect().top - ${initial}) <= 1 &&
+    b.closest('.icard').querySelectorAll('.itask').length === 10`);
+  log('359 subagents: expand in place, scroll deep, collapse and restore preview');
 };

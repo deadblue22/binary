@@ -150,6 +150,11 @@ test('Swarm keeps parked workers visible without counting them as running', () =
   const base = { children: 0, showAll: false, supported: true, agents: list };
   assert.equal(M.subtasks(base).shown.length, 10);
   assert.equal(M.subtasks({ ...base, showAll: true }).shown.length, 38);
+  const shuffled = [list[10], list[0], list[11], list[1]];
+  const preview = M.subtasks({ ...base, agents: shuffled });
+  const expanded = M.subtasks({ ...base, agents: shuffled, showAll: true });
+  assert.deepEqual(expanded.shown.slice(0, expanded.previewCount), preview.shown);
+  assert.deepEqual(expanded.shown.slice(expanded.previewCount), [list[10], list[11]]);
   assert.deepEqual(M.agentRuns(list).map(r => r.length), [10, 28]);
   const mixed = [...list.slice(0, 2), ...agents(2), list[2], list[10]];
   assert.deepEqual(M.agentRuns(mixed).map(r => r.length), [2, 1, 1, 1, 1]);
@@ -171,6 +176,7 @@ test('Subtasks: the latest 5 unless there are no more than 6, the list is opened
   assert.equal(seven.toggle, 'Show all 7 subagents');
   const all = M.subtasks({ ...base, agents: agents(7), showAll: true });
   assert.equal(all.shown.length, 7);
+  assert.equal(all.previewCount, 5);
   assert.equal(all.toggle, 'Show only the latest 5');
   assert.equal(M.subtasks({ ...base, agents: agents(7), current: 'a6' }).shown.length, 7, 'the open subagent is older than the preview');
   assert.equal(M.subtasks({ ...base, agents: agents(7), current: 'a2' }).shown.length, 5);

@@ -263,8 +263,8 @@ export interface SubtaskView {
   count: number;
   /** Subagent rows shown (running first, then newest, as listed). */
   shown: SubagentInfo[];
-  /** How many subagents are listed. */
-  total: number;
+  /** Rows that stay above the disclosure in either state. */
+  previewCount: number;
   /** The "Show all {0} subagents" / "Show only the latest {0}" toggle's text, when there is one. */
   toggle?: string;
   /** What shows while the list is not there yet. */
@@ -283,9 +283,12 @@ export function subtasks(o: { children: number; agents: SubagentInfo[]; subagent
   const hasRoster = roster.some(a => a.swarmState);
   const preview = hasRoster ? roster : shownAgents(agents, false);
   const olderOpen = !!o.current && !preview.some(a => a.id === o.current);
-  const shown = o.showAll || olderOpen ? agents : preview;
+  const expanded = o.showAll || olderOpen;
+  const shown = !expanded ? preview : hasRoster
+    ? [...preview, ...agents.filter(a => a.swarmState === 'stopped')]
+    : agents;
   const count = o.children + Math.max(agents.length, o.subagentCount ?? 0);
-  const view: SubtaskView = { count, shown, total: agents.length };
+  const view: SubtaskView = { count, shown, previewCount: preview.length };
   if (agents.length > preview.length) {
     view.toggle = shown.length < agents.length ? tr('Show all {0} subagents', agents.length)
       : hasRoster ? tr('Hide stopped workers') : tr('Show only the latest {0}', AGENT_PREVIEW);

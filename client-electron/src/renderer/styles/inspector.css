@@ -43,7 +43,9 @@
 .irow-field { font-size: var(--callout); color: var(--text); white-space: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; user-select: text; cursor: text; }
 .irow-field::-webkit-scrollbar { display: none; }
 .ipill { display: flex; align-items: center; min-width: 0; gap: 8px; }
-.ipill .status-pill { padding: 0; background: none; }
+/* Avoid an inline baseline from the outer span shifting the status below the activity. */
+.ipill-status { display: contents; }
+.ipill .status-pill { flex: none; padding: 0; background: none; }
 .ipill .iactivity { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--caption); color: var(--text-muted); }
 .ipid { font-family: var(--font-mono); font-size: var(--small); color: var(--text-faint); }
 .ierror { font-size: var(--caption); color: var(--danger); user-select: text; overflow-wrap: anywhere; }
@@ -72,7 +74,12 @@
 .itask.sel .itask-title { color: var(--selection-text); }
 .itask-detail { flex: none; margin-left: 4px; font-size: var(--caption); color: var(--text-faint); white-space: nowrap; }
 .itask.sel .itask-detail { color: color-mix(in srgb, var(--selection-text) 75%, transparent); }
-.ishow-all { padding: 2px 0; border: 0; background: none; text-align: left; font-size: var(--caption); font-weight: 500; color: var(--text-muted); cursor: default; }
+.ishow-all {
+  display: flex; align-items: center; gap: 5px; padding: 5px 6px; margin: 0 -6px; border: 0;
+  background: var(--background); color: var(--link); text-align: left; font-size: var(--caption); font-weight: 500; cursor: pointer;
+}
+.ishow-all[aria-expanded=true] { position: sticky; top: 0; z-index: 1; }
+.ishow-all:is(:hover, :focus-visible) { color: var(--heading); }
 
 /* Background tasks (Process). */
 .ibg { display: flex; align-items: flex-start; gap: 8px; padding: 3px 0; }
