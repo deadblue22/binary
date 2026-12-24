@@ -16,6 +16,7 @@ import type { Decision, McpResponse, PartialBlock, PermissionRequest, SettingsUp
 import { tr } from '../../shared/i18n.ts';
 import type { FindOptions } from '../transcript/items.ts';
 import { closeWorkerView, findInWorker, openWorkerView, postToWorker, type TranscriptSource } from '../transcript/source.ts';
+import type { PendingImage } from '../composer/attachments.ts';
 import type { Transcript } from '../transcript/transcript.ts';
 import type { FromWorker, ToWorker } from '../transcript/worker-protocol.ts';
 import { isBusy, isUnseen, stateLabel, status } from '../ui/status.ts';
@@ -47,8 +48,8 @@ export interface Outgoing {
   text: string;
   /** The server took it. */
   sent: boolean;
-  /** Its images' thumbnails (data: URLs), to show with it. */
-  images?: string[];
+  /** Thumbnails plus the upload bytes for the viewer until the server copy arrives. */
+  images?: PendingImage[];
 }
 
 export class SessionController {
@@ -152,6 +153,9 @@ export class SessionController {
     return {
       get hasMore() {
         return self.hasMore.peek();
+      },
+      get canPrefetch() {
+        return self.connected.peek() && !self.refreshing.peek() && !self.closed;
       },
       get loadingOlder() {
         return self.loadingOlder.peek();
@@ -417,7 +421,7 @@ export class SessionController {
    * lines above the text, as the server's copy does. A queued or failed
    * message leaves the transcript (queued ones show in the queue).
    */
-  async send(text: string, opts: { images?: WireImage[]; steer?: boolean; fileNames?: string[]; previews?: string[] } = {}): Promise<SendOutcome> {
+  async send(text: string, opts: { images?: WireImage[]; steer?: boolean; fileNames?: string[]; previews?: PendingImage[] } = {}): Promise<SendOutcome> {
     const shown = [...(opts.fileNames ?? []).map((n) => `📎 ${n}`), text.trim()].filter(Boolean).join('\n\n');
     const id = this.showOutgoing({ text: shown, sent: false, images: opts.previews });
     let queued: string | undefined;

@@ -7,6 +7,7 @@ import { render } from 'preact';
 import { tr } from '../../shared/i18n.ts';
 import type { Bridge } from '../../shared/bridge.ts';
 import { Button, Sheet, SheetButtons } from '../ui/kit.ts';
+import type { PendingAttachment } from '../composer/attachments.ts';
 import type { LoadedImage } from './images.ts';
 
 const bridge = (): Bridge | undefined => (window as unknown as { binary?: Bridge }).binary;
@@ -41,7 +42,7 @@ function Viewer({ img, onClose }: { img: LoadedImage; onClose: () => void }) {
   const s = Math.min(1, 1100 / img.width, 780 / img.height);
   const w = Math.round(img.width * s);
   return (
-    <Sheet open onCancel={onClose} onDefault={onClose} width={w + 32} class="image-viewer" dismissOnBackdrop>
+    <Sheet open onCancel={onClose} onDefault={onClose} width={Math.max(460, w + 40)} class="image-viewer" dismissOnBackdrop>
       <div class="iv-img"><img src={img.url} alt="" style={{ width: `${w}px`, aspectRatio: `${img.width} / ${img.height}` }} /></div>
       <SheetButtons leading={<span class="iv-size">{img.width} × {img.height}</span>}>
         <Button onClick={() => void copyImage(img).catch(() => {})}>{tr('Copy')}</Button>
@@ -53,6 +54,22 @@ function Viewer({ img, onClose }: { img: LoadedImage; onClose: () => void }) {
 }
 
 let host: HTMLElement | null = null;
+let request = 0;
+
+// Use the actual upload bytes. The strip thumbnail is only 240 px, and
+// the page's connect-src policy does not allow fetch(data:...) for Copy.
+export async function showPendingImage({ mediaType, data }: PendingAttachment): Promise<void> {
+  const ticket = ++request;
+  const image = new Image();
+  const url = 'data:' + mediaType + ';base64,' + data;
+  image.src = url;
+  try { await image.decode(); } catch { return; }
+  if (ticket !== request) return;
+  showImageViewer({
+    url, width: image.naturalWidth, height: image.naturalHeight,
+    blob: async () => new Blob([Uint8Array.from(atob(data), c => c.charCodeAt(0))], { type: mediaType }),
+  });
+}
 
 export function showImageViewer(img: LoadedImage): void {
   closeImageViewer();
@@ -62,6 +79,7 @@ export function showImageViewer(img: LoadedImage): void {
 }
 
 export function closeImageViewer(): void {
+  request++;
   if (!host) return;
   render(null, host);
   host.remove();

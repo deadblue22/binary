@@ -124,10 +124,27 @@ exports.run = async ({ win, evaluate }) => {
   const group = `B.transcript().column.querySelector('.commands')`;
   await until('folded commands', `return ${group}?.textContent === 'Ran 3 commands, renamed chat' &&
     !B.transcript().column.querySelector('.command-row .tool') && !!B.transcript().items().find(r => r.meta.tool === 'Bash' && r.el?.querySelector('.st.err'))`);
+  // At the live edge, a disclosure grows down from the same click target.
+  await js('B.transcript().toBottom(); return B.transcript().settled()');
+  await until('at latest', 'return B.transcript().atBottom && B.transcript().follow');
+  const lastTool = `[...document.querySelectorAll('.row.tool:not(.card)')].at(-1)`;
+  const header = `${lastTool}.querySelector('.hdr.line')`;
+  const measureHeader = () => js(`const h=${header},t=B.transcript(); return {top:h.getBoundingClientRect().top,text:h.textContent,scroll:t.scroller.scrollTop,model:t.top,max:t.maxTop(),follow:t.follow}`);
+  const anchor = await measureHeader();
+  await click(header);
+  await until('tool opened downwards', `return !!${lastTool}.querySelector('.cbody')`);
+  await shot('tool-inline');
+  const sameHeader = `const h=${header};return h.textContent === ${JSON.stringify(anchor.text)} && Math.abs(h.getBoundingClientRect().top - ${anchor.top}) <= 1`;
+  if (!await js(sameHeader)) throw new Error('tool header moved or changed on open ' + JSON.stringify([anchor, await measureHeader()]));
+  await click(header);
+  await until('same tool collapsed', `return !${lastTool}.querySelector('.cbody') && B.transcript().follow`);
+  if (!await js(sameHeader)) throw new Error('tool header moved or changed on collapse');
+  const groupY = await js(`return ${group}.getBoundingClientRect().top`);
   await shot('commands-folded');
   await click(group);
   await until('command group open', `return ${group}?.ariaExpanded === 'true' &&
     B.transcript().column.querySelectorAll('.command-row .tool').length === 4`);
+  if (!await js(`return Math.abs(${group}.getBoundingClientRect().top - ${groupY}) <= 1`)) throw new Error('command header moved');
   await shot('commands-open');
   await click(`B.transcript().column.querySelectorAll('.command-row .hdr.line')[1]`);
   await until('nested card', `return B.transcript().column.querySelector('.command-row .cbody')?.textContent.includes('clean')`);
@@ -171,7 +188,8 @@ exports.run = async ({ win, evaluate }) => {
     const c = await js(`const el = B.transcript().rowById(${JSON.stringify(rid)}).el;
       const q = (s) => el.querySelector(s);
       return {
-        title: q('.ttl')?.textContent, summary: q('.csum')?.textContent, mono: !!q('.csum.mono'), icon: q('.tile .sym')?.className ?? '',
+        title: q('.nm')?.textContent, summary: q('.hdr.line')?.textContent.slice(q('.nm').textContent.length).trim(),
+        mono: el.classList.contains('mono'), icon: q('.hdr .ti')?.className ?? '',
         box: [...el.querySelectorAll('.detail pre.box')].filter((b) => !b.closest('.dresult')).map((b) => b.textContent),
         tints: [...el.querySelectorAll('.detail pre.box')].filter((b) => !b.closest('.dresult')).map((b) => b.classList.contains('danger') ? 'danger' : b.classList.contains('success') ? 'success' : 'plain'),
         path: q('.dpath')?.textContent, diffs: el.querySelectorAll('.diff').length, label: (() => { const l = [...el.querySelectorAll('.detail .dlabel')].find((x) => !x.closest('.dresult')); return l ? getComputedStyle(l).textTransform === 'uppercase' && l.textContent.toUpperCase() : null; })(),

@@ -25,7 +25,8 @@
 import { tr } from '../../shared/i18n.ts';
 import { SlotTree } from './fenwick.ts';
 import { fillThumb, loadImage } from './images.ts';
-import { closeImageViewer, showImageViewer } from './image-viewer.tsx';
+import type { PendingImage } from '../composer/attachments.ts';
+import { closeImageViewer, showImageViewer, showPendingImage } from './image-viewer.tsx';
 import { KIND, ST, type Kind, type RowMeta, type ToolBody } from './prep.ts';
 import { groupCommands, type CommandGroup } from './commands.ts';
 import { activityHtml, buildRowEl, commandRow, installIconStyles, emptyHtml, fillUserText, highlight, isLineMeta, loadingHtml, partialLabel, skipsHighlight, toolLineHtml, userHtml } from './rows.ts';
@@ -48,7 +49,7 @@ type RowEl = HTMLElement & { _row?: Row; _thinkingFade?: StreamFade };
 export type Extra =
   | { t: 'loading' }
   | { t: 'empty' }
-  | { t: 'outgoing'; id: string; text: string; sent: boolean; images?: string[] }
+  | { t: 'outgoing'; id: string; text: string; sent: boolean; images?: PendingImage[] }
   | { t: 'partial'; kind: StreamKind; text: string; name?: string; size: number; msg?: string }
   | { t: 'activity'; text: string; waiting: boolean };
 
@@ -106,6 +107,7 @@ export interface Marks {
 export interface Pager {
   readonly hasMore: boolean;
   readonly loadingOlder: boolean;
+  readonly canPrefetch?: boolean;
   loadOlder(): Promise<void>;
 }
 
@@ -164,6 +166,9 @@ export class Transcript {
   onAtBottom: ((atBottom: boolean) => void) | null = null;
   /** Rows came from the worker (find re-runs on them). */
   onItemsChanged: (() => void) | null = null;
+  /** The turn rail indexes new batches once and follows the settled viewport. */
+  onBatch: ((op: PackedOp) => void) | null = null;
+  onViewport: (() => void) | null = null;
   clickHook: ((row: Row, e: MouseEvent) => void) | null = null;
   /** Collapsed line height and the gap between rows, from the stylesheet (Theme sizes). */
   lineH = 21;
@@ -217,7 +222,7 @@ export class Transcript {
   private marks: Marks = { query: '', matches: new Set(), selected: null };
   private flashId: string | null = null;
   private flashTimer: ReturnType<typeof setTimeout> | null = null;
-  private reveal: { row: Row } | null = null;
+  private reveal: { row: Row; alignTop: boolean } | null = null;
   private itemsChanged = false;
   /** A wheel glide's target, taken by the next frame as a user scroll. */
   private glideTarget: number | null = null;
@@ -426,7 +431,7 @@ export class Transcript {
   }
 
   /** Messages sent from here that the transcript does not show yet ("Sending…", "Sent"). */
-  setOutgoing(list: { id: string; text: string; sent: boolean; images?: string[] }[]): void {
+  setOutgoing(list: { id: string; text: string; sent: boolean; images?: PendingImage[] }[]): void {
     // Follow a new send immediately, but never override a reader's scroll
     // just because an acknowledgement arrived.
     if (list.length > this.outgoing.length) this.toBottom();
@@ -614,11 +619,11 @@ export class Transcript {
         break;
       case 'outgoing':
         el.className = 'row user outgoing';
-        el.innerHTML = userHtml(x.text.trim(), x.images, undefined, x.sent ? tr('Sent') : tr('Sending…'), this.expansion.get('outgoing:' + x.id) ?? false);
+        el.innerHTML = userHtml(x.text.trim(), x.images?.map(image => image.thumb), undefined, x.sent ? tr('Sent') : tr('Sending…'), this.expansion.get('outgoing:' + x.id) ?? false);
         fillUserText(el, x.text.trim(), this.expansion.get('outgoing:' + x.id) ?? false);
         if (x.images) {
           el.querySelectorAll<HTMLElement>('.thumb').forEach((t, i) => {
-            const url = x.images![i];
+            const url = x.images![i].thumb;
             const img = new Image();
             img.src = url;
             void img.decode().then(() => fillThumb(t, { url, width: img.naturalWidth, height: img.naturalHeight, blob: () => fetch(url).then((r) => r.blob()) }), () => fillThumb(t, null));
@@ -735,7 +740,10 @@ export class Transcript {
     r.el = el;
     r.y = NaN;
     this.mounted.add(r);
+    const control = old.contains(document.activeElement) ? document.activeElement : null;
+    const selector = control?.matches('.commands') ? '.commands' : control?.matches('button[data-t]') ? 'button[data-t]' : null;
     old.replaceWith(el);
+    if (selector) el.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
   }
 
   // ---- input ------------------------------------------------------------------------------------
@@ -757,8 +765,6 @@ export class Transcript {
     const selecting = !!sel && !sel.isCollapsed && rowEl!.contains(sel.anchorNode);
     const act = (target.closest('[data-act]') as HTMLElement | null)?.dataset.act;
     if (act === 'commands' && r.group) {
-      // For a long run, keep the disclosure in view instead of jumping past it.
-      if (!r.group.open && (r.group.last - r.pos + 2) * (this.lineH + 2) > this.vh) this.follow = false;
       this.setGroupOpen(r.group, !r.group.open);
       return;
     }
@@ -798,11 +804,8 @@ export class Transcript {
 
   private openImage(r: Row, i: number): void {
     if (r.extra?.t === 'outgoing') {
-      const url = r.extra.images?.[i];
-      if (!url) return;
-      const img = new Image();
-      img.src = url;
-      void img.decode().then(() => showImageViewer({ url, width: img.naturalWidth, height: img.naturalHeight, blob: () => fetch(url).then((r) => r.blob()) }));
+      const image = r.extra.images?.[i];
+      if (image) void showPendingImage(image);
       return;
     }
     const key = r.meta.images?.[i];
@@ -855,12 +858,12 @@ export class Transcript {
   // ---- jump to a row -------------------------------------------------------------------------------
 
   /** Centers a row in the next frame, measured (TableTranscript.reveal); stops following the end. */
-  center(r: Row): void {
+  center(r: Row, alignTop = false): void {
     if (r.group && !r.group.open) this.setGroupOpen(r.group, true);
     this.glide?.drop();
     this.follow = false;
     this.pinNow = false;
-    this.reveal = { row: r };
+    this.reveal = { row: r, alignTop };
     this.request();
   }
 
@@ -903,7 +906,7 @@ export class Transcript {
    * queued, the jump waits for them rather than giving up (it did when that
    * was the last page, and the match was then never shown).
    */
-  async jump(uuid: string, opts: { open?: boolean; flash?: boolean; isCurrent?: () => boolean } = {}): Promise<boolean> {
+  async jump(uuid: string, opts: { open?: boolean; alignTop?: boolean; flash?: boolean; isCurrent?: () => boolean } = {}): Promise<boolean> {
     const alive = opts.isCurrent ?? (() => true);
     let pages = 0;
     for (;;) {
@@ -913,10 +916,10 @@ export class Transcript {
         await sleep(50);
         if (!alive() || !this.present(r)) return false;
         if (opts.open && r.meta.open && !r.expanded) this.toggle(r, true);
-        this.center(r);
+        this.center(r, opts.alignTop);
         if (opts.flash !== false) this.flash(r.meta.id);
         await sleep(150);
-        if (alive() && this.present(r)) this.center(r);
+        if (alive() && this.present(r)) this.center(r, opts.alignTop);
         return true;
       }
       const p = this.pager;
@@ -924,8 +927,10 @@ export class Transcript {
       else if (p?.loadingOlder) await sleep(100);
       else if (p?.hasMore && pages < 40) {
         pages++;
+        const first = this.firstItemId();
         await p.loadOlder();
         await this.settled();
+        if (this.firstItemId() === first && !this.queued.length) return false;
       } else return false;
     }
   }
@@ -996,6 +1001,7 @@ export class Transcript {
   private applyQueued(changed: Set<Row>): void {
     for (const { ops, buf } of this.queued) {
       for (const op of ops) {
+        this.onBatch?.(op);
         switch (op.op) {
           case 'reset': {
             this.glide?.drop();
@@ -1232,6 +1238,11 @@ export class Transcript {
     }
     top = Math.min(Math.max(0, top), this.maxTop());
 
+    // A disclosure changes the height below the pointer. Following the end
+    // during this frame would move its header up by exactly that height.
+    const disclosure = !this.reveal && this.toggled.some(r => isQuietKind(r.meta.k));
+    if (disclosure) this.follow = false;
+
     // Anchor: the row at the top of the view, by identity. Rows above a toggled row stay put.
     let anchorIdx = this.rowAt(top);
     for (const r of this.toggled) {
@@ -1275,6 +1286,7 @@ export class Transcript {
     const targetTop = (): number => {
       if (this.reveal && this.present(this.reveal.row)) {
         const r = this.reveal.row;
+        if (this.reveal.alignTop) return this.topOf(r) - TOP;
         return this.topOf(r) + r.h / 2 - this.vh / 2;
       }
       if (this.follow) {
@@ -1369,6 +1381,7 @@ export class Transcript {
     this.top = top;
     this.toggled.length = 0;
     const atBottom = this.maxTopWritten - top <= AT_BOTTOM;
+    if (disclosure && this.maxTopWritten - top <= 1) this.follow = true;
     if (atBottom !== this.atBottomShown) {
       this.atBottomShown = atBottom;
       this.onAtBottom?.(atBottom);
@@ -1379,6 +1392,7 @@ export class Transcript {
       this.itemsChanged = false;
       this.onItemsChanged?.();
     }
+    this.onViewport?.();
     st.ms = performance.now() - t0;
     return st;
   }

@@ -63,6 +63,8 @@ export interface RowMeta {
   /** Stable id (entry uuid, or uuid-blockIndex). */
   id: string;
   est: number;
+  /** Bounded plain text for the turn navigator, including unmounted rows. */
+  preview?: string;
   /** Tools: the summary; system: a notification's summary; result: the text. */
   line?: string;
   /** Tools: the tool's name as sent (the card registry's key), title, icon (SF Symbol name), tint, status. */
@@ -172,6 +174,13 @@ export function pillIcon(subtype: string): string {
   }
 }
 
+function replyPreview(text: string): string {
+  return text.slice(0, 512)
+    .replace(/^\s*(?:#{1,6}|>|[-*])\s+/gm, '')
+    .replace(/!?\[([^\]]*)\]\([^)]+\)/g, '$1')
+    .replace(/\*\*|~~|`+/g, '').replace(/\s+/g, ' ').trim().slice(0, 280);
+}
+
 /** Prepares one item for the view. `cwd` and `home` shorten paths in summaries. */
 export function prepareItem(it: Item, colWidth: number, ctx: { cwd?: string; home?: string } = {}): PreparedRow {
   switch (it.kind) {
@@ -179,7 +188,7 @@ export function prepareItem(it: Item, colWidth: number, ctx: { cwd?: string; hom
       const text = it.text.trim();
       return {
         meta: {
-          k: KIND.user, id: it.id, est: estimateUser(text, colWidth, !!it.time, it.images.length),
+          k: KIND.user, id: it.id, preview: text.slice(0, 160), est: estimateUser(text, colWidth, !!it.time, it.images.length),
           time: it.time, images: it.images.length ? it.images : undefined, long: text.length > LONG_TEXT || undefined,
         },
         body: text,
@@ -187,7 +196,7 @@ export function prepareItem(it: Item, colWidth: number, ctx: { cwd?: string; hom
     }
     case 'assistant': {
       const tokens = parseMarkdown(it.text);
-      return { meta: { k: KIND.assistant, id: it.id, est: estimateMarkdown(tokens, colWidth), msg: it.messageId }, body: renderTokens(tokens) };
+      return { meta: { k: KIND.assistant, id: it.id, preview: replyPreview(it.text), est: estimateMarkdown(tokens, colWidth), msg: it.messageId }, body: renderTokens(tokens) };
     }
     case 'thinking':
       return { meta: { k: KIND.thinking, id: it.id, est: L.lineRow, open: true, msg: it.messageId }, body: it.text.trim() };

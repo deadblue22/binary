@@ -80,7 +80,7 @@ export function SessionView() {
       const home = servers.peek().find((s) => s.view.id === ref.server)?.info?.home;
       if (ref.agent) {
         const a = new SubagentController({ server: ref.server, session: ref.session, agent: ref.agent }, tr0, { home });
-        p.setSource(a.source);
+        p.setSource(a.source, ref);
         prevSub = a;
         current = null;
         openSession.value = null;
@@ -93,7 +93,7 @@ export function SessionView() {
       const c = new SessionController(ref.server, ref.session, tr0, { home });
       const first = takeFirstMessage(ref);
       if (first) c.showOutgoing(first);
-      p.setSource(c.source);
+      p.setSource(c.source, ref);
       prev = c;
       current = c;
       openSession.value = c;

@@ -19,7 +19,7 @@ import { isBusy, status } from '../ui/status.ts';
 import { exposeForTests } from '../ui/bridge.ts';
 import { cx, Icon, IconButton, RoundButton, showMenu } from '../ui/kit.ts';
 import { banner, holdOf, holdShortName, placeholder, provider, queuedPreview, sendHelp } from './format.ts';
-import { toWire, type PendingAttachment } from './attachments.ts';
+import { hasThumbnail, toWire, type PendingAttachment } from './attachments.ts';
 import { Attachments, setClipboardFiles } from './attach-state.ts';
 import { ComposerBuffer, draftKey, drafts, flushDrafts } from './drafts.ts';
 import { AttachmentStrip, keepKeyboard, MessageBox } from './input.tsx';
@@ -133,7 +133,7 @@ export function Composer({ ctl, attachments }: { ctl: SessionController; attachm
         }
         const r = await ctl.send(msg, {
           images: wires, steer,
-          previews: files.filter((f) => f.thumb).map((f) => f.thumb!),
+          previews: files.filter(hasThumbnail),
           fileNames: files.filter((f) => f.name !== undefined).map((f) => f.name!),
         });
         if (!r.ok) restore(msg, files);

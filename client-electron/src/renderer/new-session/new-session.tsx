@@ -20,7 +20,8 @@ import { tildePath } from '../ui/format.ts';
 import { ComposerBuffer, draftKey, drafts, NEW_SESSION } from '../composer/drafts.ts';
 import { Attachments } from '../composer/attach-state.ts';
 import type { Outgoing } from '../state/session.ts';
-import { toWire } from '../composer/attachments.ts';
+import { showPendingImage } from '../transcript/image-viewer.tsx';
+import { hasThumbnail, toWire } from '../composer/attachments.ts';
 import { AttachmentStrip, MessageBox } from '../composer/input.tsx';
 import { ControlLabel, ControlsBar, type ControlsModel } from '../composer/controls.tsx';
 import { StepHudView } from '../composer/effort.tsx';
@@ -278,7 +279,7 @@ export class NewSessionModel {
     });
     const first = {
       text: [...sentImages.filter((a) => a.name).map((a) => `📎 ${a.name}`), sentText.trim()].filter(Boolean).join('\n\n'),
-      images: sentImages.flatMap((a) => a.thumb ? [a.thumb] : []),
+      images: sentImages.filter(hasThumbnail),
       sent: false,
     };
     this.pending.value = first;
@@ -412,7 +413,11 @@ export function NewSessionView({ draft }: { draft: NewSessionDraft }) {
         <div class="transcript ns-pending">
           <div class="column">
             <div class="row user">
-              {!!first.images?.length && <div class="strip">{first.images.map((src) => <img src={src} alt="" />)}</div>}
+              {!!first.images?.length && <div class="strip">{first.images.map((image) => (
+                <button type="button" key={image.id} class="pending-image" aria-label={tr('Click to enlarge')} onClick={() => void showPendingImage(image)}>
+                  <img src={image.thumb} alt="" />
+                </button>
+              ))}</div>}
               {first.text && <div class="bubble"><div class="utext">{first.text}</div></div>}
             </div>
             <span class="activity" role="status"><span class="atext shimmer">{tr('Preparing {0}', agentName(m.agent.value))}…</span></span>

@@ -19,6 +19,7 @@ import { tr } from '../../shared/i18n.ts';
 import type { SlashCommand } from '../../shared/wire.ts';
 import { cx, Icon, IconButton, RoundButton } from '../ui/kit.ts';
 import type { ComposerBuffer } from './drafts.ts';
+import { showPendingImage } from '../transcript/image-viewer.tsx';
 import type { Attachments } from './attach-state.ts';
 import { acceptCommand, matchCommands, MCP_POLL, mcpSettling, slashKey, SlashSuggestions, type SlashAction } from './slash.ts';
 import { McpMenu, McpModel, SlashMenu } from './slash-menu.tsx';
@@ -283,7 +284,11 @@ export function AttachmentStrip({ attachments }: { attachments: Attachments }) {
         <div class="strip">
           {list.map((a) => (
             <div key={a.id} class={cx('strip-item continuous', !a.thumb && 'doc')} title={`${a.name ?? a.mediaType} · ${fileSize(a.size)}`}>
-              {a.thumb ? <img src={a.thumb} alt="" draggable={false} /> : (
+              {a.thumb ? (
+                <button type="button" class="pending-image" aria-label={tr('Click to enlarge')} onClick={() => void showPendingImage(a)}>
+                  <img src={a.thumb} alt="" draggable={false} />
+                </button>
+              ) : (
                 <>
                   <Icon name={a.mediaType === 'application/pdf' ? 'doc.richtext' : 'doc.text'} size={20} />
                   <span class="strip-name">{a.name ?? ''}</span>

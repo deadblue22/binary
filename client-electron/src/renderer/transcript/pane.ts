@@ -19,7 +19,8 @@ import { WheelGlide } from './glide.ts';
 import { appearance, theme } from '../state/appearance.ts';
 import { signal } from '@preact/signals';
 import { registerAction } from '../state/actions.ts';
-import { draft } from '../state/navigation.ts';
+import { TurnRail } from './turn-rail.tsx';
+import { draft, type SessionRef } from '../state/navigation.ts';
 import { PerformanceHud } from '../app/performance-hud.ts';
 import { bridge, hasBridge } from '../ui/bridge.ts';
 
@@ -27,6 +28,7 @@ export class TranscriptPane {
   readonly el: HTMLElement;
   readonly transcript: Transcript;
   readonly find: FindBar;
+  private rail: TurnRail;
   private readonly latest: HTMLButtonElement;
   private readonly cleanup: (() => void)[] = [];
   private source: TranscriptSource | null = null;
@@ -40,6 +42,7 @@ export class TranscriptPane {
     const scroller = host.querySelector('.transcript') as HTMLElement;
     const t = new Transcript(scroller);
     this.transcript = t;
+    this.rail = new TurnRail(t);
     this.find = new FindBar(t);
     host.insertBefore(this.find.el, scroller);
     const latest = document.createElement('button');
@@ -121,10 +124,11 @@ export class TranscriptPane {
   }
 
   /** The rows' source (find, jumps, older pages); null when no session is shown. */
-  setSource(src: TranscriptSource | null): void {
+  setSource(src: TranscriptSource | null, ref: SessionRef | null = null): void {
     if (src === this.source) return;
     this.find.close();
     closeImageViewer();
+    this.rail.reset(ref);
     this.source = src;
     this.hasSource.value = !!src;
     this.find.source = src;
@@ -133,6 +137,7 @@ export class TranscriptPane {
   }
 
   destroy(): void {
+    this.rail.destroy();
     for (const f of this.cleanup) f();
   }
 }

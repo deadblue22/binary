@@ -75,6 +75,23 @@ exports.run = async ({ win, evaluate, openSettings }) => {
   // Paging kept the rows in view where they were (anchor): the view is not at the top any more.
   const top = await js(`return B.transcript().top`);
   if (!(top > 0)) throw new Error('view not anchored after paging');
+  // Hover a real rail stop, bookmark it, then navigate by message identity.
+  const mark = await until('turn rail after paging', `const ticks = document.querySelectorAll('.turn-tick');
+    if (!ticks.length || ticks.length > 64 || ticks[0].getBoundingClientRect().height < 10) return false;
+    const el = ticks[Math.floor(ticks.length / 2)]; if (!el) return false;
+    const b = el.getBoundingClientRect(); return { id: el.dataset.turn, x: Math.round(b.left+12), y: Math.round(b.top+b.height/2) }`);
+  wc.sendInputEvent({ type: 'mouseMove', x: mark.x, y: mark.y });
+  await until('turn preview', `return document.querySelector('.turn-card strong')?.textContent === document.querySelector('.turn-tick.peek')?.getAttribute('aria-label') && !!document.querySelector('.turn-pin')`);
+  await sleep(200);
+  await shot('2b-turn');
+  await click(`document.querySelector('.turn-pin')`);
+  await until('bookmarked turn', `return document.querySelector('.turn-tick.saved')?.dataset.turn === ${JSON.stringify(mark.id)}`);
+  await click(`document.querySelector('.turn-jump')`);
+  await until('jump to user prompt', `const t=B.transcript(), r=t.rowById(${JSON.stringify(mark.id)});
+    return !!r?.el && r.el.classList.contains('flash') && !t.follow && Math.abs(t.rowTop(t.indexOf(r))-t.top) < 30`);
+  wc.sendInputEvent({type:'mouseMove', x: 45, y: 120});
+  await until('turn preview dismissed', `return !document.querySelector('.turn-card')`);
+  log('turn rail: hover, bookmark and jump to a paged user message');
   // Open a tool card by clicking its line.
   // Depending on how many pages were prefetched, the anchor may be in a
   // long text block. Bring a mounted tool into view before the real click.
@@ -117,12 +134,17 @@ exports.run = async ({ win, evaluate, openSettings }) => {
   const early = await js(`const t = B.transcript(); for (let i = 20; i < t.total; i++) { const r = t.row(i); if (r.meta.k === 0) return r.meta.id; } return null`);
   await click(`[...document.querySelectorAll('.lrow.session')].find((e) => e._row && e._row.node.s.id === ${JSON.stringify(process.env.E2E_CHAT)})`);
   await until('chat open', `return B.selection.value?.session === ${JSON.stringify(process.env.E2E_CHAT)} && B.session()?.loaded.value`);
+  if (await js(`return !!document.querySelector('.turn-edge.bookmarks')`)) throw new Error('bookmarks leaked to a different session');
   await click(rowEl(long));
   await until('long session reopened', `return B.selection.value?.session === ${JSON.stringify(long)} && B.session()?.loaded.value && B.transcript().count > 0 && !B.transcript().rowById(${JSON.stringify(early)})`);
   await js(`B.sidebar.jump.value = { ref: B.selection.value, uuid: ${JSON.stringify(early)}, serial: 1000 }; return 1`);
   await until('jumped: row centered and flashing', `const t = B.transcript(); const r = t.rowById(${JSON.stringify(early)}); if (!r || !r.el) return false; const b = r.el.getBoundingClientRect(), v = t.scroller.getBoundingClientRect(); const mid = (b.top + Math.min(b.bottom, b.top + v.height)) / 2; return r.el.classList.contains('flash') && Math.abs(mid - (v.top + v.height / 2)) < v.height / 2 && !t.follow`, 30000);
   log('jumped to an early message: older pages loaded, the row centered and flashed');
   await shot('3c-jump');
+  await sleep(200);
+  await click(`document.querySelector('.turn-edge.bookmarks')`);
+  await until('bookmarked prompt restored', `return !!B.transcript().rowById(${JSON.stringify(mark.id)})?.el?.classList.contains('flash')`);
+  await sleep(200);
 
   // 4. The short chat: send a message to the fake agent, watch the reply stream in.
   const chat = process.env.E2E_CHAT;

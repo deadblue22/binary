@@ -92,24 +92,31 @@ function cardSummary(summary: string, mono: boolean): string {
   return `<span class="csum${mono ? ' mono' : ''}"><span class="a">${esc(head)}</span>${tail ? `<span class="b">${esc(tail)}</span>` : ''}</span>`;
 }
 
-/** A collapsed tool call (NativeLineCell / ToolCallView.compactLine); the chevron is drawn on hover by CSS. */
-export function toolLineHtml(m: RowMeta, streaming = false): string {
-  return `<div class="hdr line" data-t="1">${sym(m.icon ?? 'wrench.and.screwdriver', 'ti t-' + (m.tint ?? 'muted'))}${lineLabel(m.name ?? '', m.line ?? '')}${toolStatus(m.status, streaming)}</div>`;
+/** The same disclosure line stays above the detail in both states. */
+export function toolLineHtml(m: RowMeta, streaming = false, expanded = false, grouped = false): string {
+  const rename = m.name === 'set_thread_title';
+  const icon = grouped ? (rename ? 'pencil.line' : 'terminal') : m.icon ?? 'wrench.and.screwdriver';
+  const name = grouped ? (rename ? tr('Renamed chat') : tr('Ran')) : m.name ?? '';
+  const summary = m.line ?? '';
+  const line = grouped ? summary.replace(/^\/bin\/(?:zsh|bash|sh) -lc (['"])(.*)\1$/, '$2') : summary;
+  const contents = sym(icon, grouped ? 'ti' : 'ti t-' + (m.tint ?? 'muted')) + lineLabel(name, line) +
+    (grouped ? '' : toolStatus(m.status, streaming));
+  if (streaming) return `<div class="hdr line">${contents}</div>`;
+  return `<button type="button" class="hdr line" data-t="1" aria-expanded="${expanded}">${contents}${chevron(expanded)}</button>`;
 }
 
-/** An open tool call, or TodoWrite (never collapsed): header, then its body. */
-function toolCardHtml(m: RowMeta, ctx: BuildContext): string {
+function toolDetails(m: RowMeta, ctx: BuildContext): string {
   let tb: ToolBody;
   try {
     tb = JSON.parse(ctx.body) as ToolBody;
   } catch {
     tb = { result: null };
   }
-  const hdr = `<div class="hdr ch" data-t="1"><span class="tile t-${m.tint ?? 'muted'}">${sym(m.icon ?? 'wrench.and.screwdriver')}</span>` +
+  const hdr = m.card ? `<div class="hdr ch" data-t="1"><span class="tile t-${m.tint ?? 'muted'}">${sym(m.icon ?? 'wrench.and.screwdriver')}</span>` +
     `<span class="ttl">${esc(m.name ?? '')}</span>${cardSummary(toolHeaderSummary(m.line ?? ''), !!m.mono)}<span class="sp"></span>` +
-    `${toolStatus(m.status)}${chevron(ctx.expanded)}</div>`;
+    `${toolStatus(m.status)}${chevron(ctx.expanded)}</div><div class="sep"></div>` : '';
   const name = m.tool ?? m.name ?? '';
-  return hdr + '<div class="sep"></div>' + toolCardBodyHtml(name, tb, { expanded: ctx.expanded, cwd: ctx.cwd, home: ctx.home, subagent: ctx.subagent });
+  return hdr + toolCardBodyHtml(name, tb, { expanded: ctx.expanded, cwd: ctx.cwd, home: ctx.home, subagent: ctx.subagent });
 }
 
 /** A single disclosure above the first command. Its children remain virtualized. */
@@ -196,7 +203,7 @@ export function buildRowEl(m: RowMeta, ctx: BuildContext): HTMLElement {
       break;
     case KIND.thinking:
       el.className = 'row thinking' + (ctx.expanded ? ' open' : '');
-      el.innerHTML = `<div class="hdr think" data-t="1">${sym('sparkle')}<span>${esc(tr('Thinking'))}</span>${chevron(ctx.expanded)}</div>`;
+      el.innerHTML = `<button type="button" class="hdr think" data-t="1" aria-expanded="${ctx.expanded}">${sym('sparkle')}<span>${esc(tr('Thinking'))}</span>${chevron(ctx.expanded)}</button>`;
       if (ctx.expanded) {
         const t = document.createElement('div');
         t.className = 'think-text';
@@ -205,18 +212,10 @@ export function buildRowEl(m: RowMeta, ctx: BuildContext): HTMLElement {
       }
       break;
     case KIND.tool:
-      if (ctx.expanded || m.card) {
-        el.className = 'row tool card' + (ctx.expanded ? ' open' : '') + (m.status === ST.err ? ' err' : '');
-        el.innerHTML = toolCardHtml(m, ctx);
-      } else {
-        el.className = 'row tool' + (m.mono ? ' mono' : '');
-        if (ctx.grouped) {
-          const rename = m.name === 'set_thread_title';
-          const line = (m.line ?? '').replace(/^\/bin\/(?:zsh|bash|sh) -lc (['"])(.*)\1$/, '$2');
-          const label = rename ? tr('Renamed chat') : tr('Ran');
-          el.innerHTML = `<div class="hdr line" data-t="1">${sym(rename ? 'pencil.line' : 'terminal', 'ti')}${lineLabel(label, line)}</div>`;
-        } else el.innerHTML = toolLineHtml(m);
-      }
+      el.className = 'row tool' + (m.card ? ' card' : m.mono ? ' mono' : '') +
+        (ctx.expanded ? ' open' : '') + (m.status === ST.err ? ' err' : '');
+      el.innerHTML = (m.card ? '' : toolLineHtml(m, false, ctx.expanded, ctx.grouped)) +
+        (ctx.expanded || m.card ? toolDetails(m, ctx) : '');
       break;
     case KIND.system:
       if (m.v === 'pill') {
@@ -285,7 +284,7 @@ export function highlight(el: HTMLElement, query: string, selected: boolean): vo
   if (!query) return;
   const q = query.toLowerCase();
   const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
-    acceptNode: (n) => ((n.parentElement?.closest('.sym, .chev, button, .btn, .code-hdr') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)),
+    acceptNode: (n) => ((n.parentElement?.closest('.sym, .chev, button:not(.line), .btn, .code-hdr') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)),
   });
   const nodes: Text[] = [];
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {

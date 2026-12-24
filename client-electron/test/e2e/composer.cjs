@@ -254,10 +254,27 @@ exports.run = async ({ win, evaluate }) => {
 
   // 4. Send with the image and the document: the outgoing row carries the preview; the server's copy has the image.
   await js(`window.__out = []; const t = B.transcript(); const o = t.setOutgoing.bind(t); t.setOutgoing = (l) => { window.__out.push(l.map((x) => (x.images || []).length)); return o(l); }; return true`);
+  await js(`const net = window.__binaryNet, invoke = net.invoke.bind(net);
+    net.invoke = (method, args) => method !== 'send' ? invoke(method, args) : new Promise(resolve => {
+      window.__releaseImage = () => { net.invoke = invoke; resolve(invoke(method, args)); };
+    }); return true`);
   await type('what about these');
   key('Return');
   await until('box cleared at once', `return ${box}.value === '' && !document.querySelector('.strip-item')`, 2000);
+  await until('pending thumb', `return window.__releaseImage && !!document.querySelector('.outgoing .thumb.loaded')`);
+  await click(`document.querySelector('.outgoing .thumb.loaded')`);
+  await until('full local upload preview', `return document.querySelector('.image-viewer .iv-size')?.textContent === '300 × 200'`);
+  await sleep(230);
+  await shot('g4-upload');
+  if (!await js(`const v = document.querySelector('.image-viewer');
+    return v.scrollWidth <= v.clientWidth && [...v.querySelectorAll('button')].every(b =>
+      b.getBoundingClientRect().left >= v.getBoundingClientRect().left && b.getBoundingClientRect().right <= v.getBoundingClientRect().right)`))
+    throw new Error('preview actions clipped');
+  await js(`window.__releaseImage(); return true`);
   await until('reply', `return [...document.querySelectorAll('.transcript .row.md')].some((e) => e.textContent.includes('echo: what about these'))`, 25000);
+  if (!await js(`return !!document.querySelector('.image-viewer')`)) throw new Error('viewer lost when upload finished');
+  key('Escape');
+  await until('upload preview closed', `return !document.querySelector('.image-viewer')`);
   const out = await js(`return window.__out`);
   if (!out.some((l) => l[0] === 1)) throw new Error('outgoing preview not passed: ' + JSON.stringify(out));
   const imgs = await until('image in the sent row', `const r = B.transcript().items().reverse().find((x) => x.meta.k === 0 && x.meta.images); return r && r.meta.images.length`, 10000);

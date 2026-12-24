@@ -29,6 +29,9 @@ export interface PendingAttachment {
   thumb?: string;
 }
 
+export type PendingImage = PendingAttachment & { thumb: string };
+export const hasThumbnail = (a: PendingAttachment): a is PendingImage => !!a.thumb;
+
 export const toWire = (a: PendingAttachment): WireImage => (a.name !== undefined ? { mediaType: a.mediaType, data: a.data, name: a.name } : { mediaType: a.mediaType, data: a.data });
 
 // ---- kinds -------------------------------------------------------------------

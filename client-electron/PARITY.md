@@ -342,12 +342,12 @@ Conventions:
 - `done` **TodoWrite is never collapsed.**
 
 **Open tool card** (`ToolCallView.swift:4-132`)
-- `done` Header: icon tile at 22 × min(scale, 1.25), semibold title, summary, status, chevron.
-- `done` Body on `surfaceAlt` at 55%, padding 12:
+- `diff` Opening a tool keeps its compact header anchored and reveals details below. TodoWrite keeps its tile and checklist.
+- `diff` Details use an indented vertical guide.
   - `done` "Open Subagent Conversation" for Task / Agent calls;
   - `done` the input detail;
   - `done` a RESULT or ERROR label with `MonoBox(text + "\n… (truncated)")`, maximum height 320.
-- `done` An error result gives the card a danger stroke at 45%.
+- `diff` An error result tints the guide with the danger color.
 - `done` Tool cards have no copy buttons.
 
 **Per-tool table** (`ToolInfo` `:186-258`; detail views `ToolInputView` `:282-335`)

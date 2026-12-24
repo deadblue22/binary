@@ -83,10 +83,18 @@ html:not(.inactive) .transcript .btn.ghost:hover { background: var(--hover); col
 .transcript .st.err { --icon: var(--i-err); color: var(--danger); }
 .transcript .st.pend { --icon: var(--i-dashed); color: var(--text-faint); }
 .transcript .hdr.line .st { margin-left: auto; }
-.transcript .hdr.line::after { content: ""; flex: none; width: 10px; height: 10px; background: var(--text-muted); -webkit-mask: var(--i-chev) center / contain no-repeat; visibility: hidden; }
+.transcript button.hdr { background: none; border: 0; cursor: pointer; text-align: left; }
+.transcript button.hdr.line { width: 100%; }
+.transcript .hdr.line .chev { visibility: hidden; color: var(--text-muted); }
+.transcript .hdr.line[aria-expanded=true] .chev { visibility: visible; }
+.transcript .tool:not(.card) > .cbody {
+  margin: 5px 0 8px 12px; padding: 4px 0 4px 13px; background: transparent;
+  border-left: 1px solid var(--quote-bar);
+}
+.transcript .tool.err:not(.card) > .cbody { border-left-color: color-mix(in srgb, var(--danger) 55%, transparent); }
 html:not(.inactive) .transcript .hdr.line:hover { background: color-mix(in srgb, var(--hover) 60%, transparent); }
 html:not(.inactive) .transcript .hdr.line:hover :is(.a, .b) { color: var(--text-muted); }
-html:not(.inactive) .transcript .hdr.line:hover::after { visibility: visible; }
+html:not(.inactive) .transcript .hdr.line:hover .chev { visibility: visible; }
 
 /* A folded run occupies one normal line. The guide continues across the 2px row gaps. */
 .transcript .hdr.commands { border: 0; background: none; font-family: inherit; max-width: 100%; color: var(--text-muted); cursor: pointer; }
@@ -97,7 +105,7 @@ html:not(.inactive) .transcript .hdr.commands:hover { background: var(--hover); 
 .transcript .command-row > .tool { margin-left: 22px; }
 .transcript .command-row .hdr.line { color: var(--text-muted); }
 .transcript .command-row .hdr.line .nm { font-weight: inherit; }
-.transcript .command-row .hdr.line::after { margin-left: auto; }
+.transcript .command-row .hdr.line .chev { margin-left: auto; }
 .transcript .command-row::before { content: ""; position: absolute; left: 12px; top: -2px; bottom: 0; width: 1px; background: var(--border); }
 .transcript .command-row:has(.commands)::before { top: calc(var(--line-row) + 2px); }
 .transcript .command-row:has(.commands[aria-expanded=false])::before { display: none; }
@@ -311,11 +319,15 @@ html:not(.inactive) .find-bar .ib:hover:not(:disabled) { background: var(--hover
 
 .sheet-backdrop { position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.25); }
 .sheet { max-width: calc(100vw - 40px); max-height: calc(100vh - 40px); display: flex; flex-direction: column; border-radius: var(--card-radius); background: var(--background); box-shadow: 0 12px 40px var(--shadow), 0 0 0 1px var(--border); overflow: hidden; }
-.image-viewer .iv-img { padding: 16px; min-height: 0; display: flex; justify-content: center; }
-.image-viewer .iv-img img { max-width: min(1100px, calc(100vw - 72px)); max-height: min(780px, calc(100vh - 130px)); height: auto; object-fit: contain; }
-.image-viewer .iv-bar { display: flex; align-items: center; gap: 8px; padding: 0 16px 14px; }
-.image-viewer .iv-size { font-size: var(--caption); color: var(--text-muted); }
-.image-viewer .sp { flex: 1 1 auto; }
+.pending-image { display: block; padding: 0; border: 0; background: none; border-radius: inherit; cursor: zoom-in; }
+.strip-item .pending-image { width: 100%; height: 100%; }
+.transcript .thumb.loaded { cursor: zoom-in; }
+.k-sheet-backdrop:has(> .image-viewer) { align-items: center; padding-top: 0; }
+.image-viewer .iv-img { min-height: 0; display: flex; justify-content: center; }
+.image-viewer .iv-img img { min-width: 0; max-width: 100%; max-height: calc(100vh - 180px); object-fit: contain; }
+.image-viewer .k-sheet-buttons { flex: none; flex-wrap: wrap; }
+.image-viewer .iv-size { font-size: var(--caption); color: var(--text-muted); white-space: nowrap; }
+
 
 /* ---- Markdown (transcript/markdown.ts; MarkdownView, FlowText, CodeBlockView, MarkdownTable) ------------
    Sizes are in units of the text role the Markdown is drawn at (--fs: body, or callout in card bodies):
@@ -445,3 +457,55 @@ html:not(.inactive) .md .md-copy:hover { background: var(--hover); color: var(--
 /* A 1 px opacity animation on the compositor: every refresh has damage, so frame callbacks never pause (the benchmark's keepalive). */
 .perf-keepawake { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; background: var(--surface); opacity: 0.98; will-change: opacity; animation: perf-keepawake 1s linear infinite; }
 @keyframes perf-keepawake { from { opacity: 0.98; } to { opacity: 1; } }
+
+/* Turn navigator in the left gutter. The hit target stops before the text;
+   the hover marks can extend over the margin without shifting any rows. */
+.turn-rail {
+  position: absolute; left: 0; z-index: 2; width: 27px; min-height: 1px;
+  user-select: none; color: var(--text); -webkit-app-region: no-drag;
+}
+.transcript-pane.is-loading .turn-rail { visibility: hidden; }
+.turn-rail button { display: flex; align-items: center; margin: 0; border: 0; padding: 0; color: inherit; background: none; cursor: pointer; }
+.turn-rail button:focus-visible { outline: 1px solid var(--focus); outline-offset: 1px; }
+.turn-rail .turn-tick { width: 100%; padding-left: 10px; }
+.turn-tick::before {
+  content: ""; flex: none; width: max(6px, calc(var(--tick) * var(--rail-scale, 1))); height: 1.7px; border-radius: 1px;
+  background: currentColor; opacity: .22; transition: width .11s ease-out, opacity .1s;
+}
+.turn-tick[aria-current]::before { opacity: .75; }
+.turn-rail .turn-tick.saved::before { background: var(--focus); opacity: 1; height: 2.5px; }
+.turn-rail .turn-tick.peek::before { opacity: 1; }
+.turn-rail .turn-edge {
+  position: absolute; width: 100%; height: 20px; justify-content: center;
+  font: 13px/1 var(--font); opacity: .35;
+}
+.turn-rail .turn-edge.bookmarks { bottom: calc(100% + 18px); color: var(--focus); opacity: .8; }
+.turn-edge.bookmarks svg { width: 11px; height: 11px; }
+.turn-edge.earlier { bottom: 100%; padding-top: 4px; }
+.turn-edge.later { top: 100%; padding-bottom: 4px; }
+.turn-rail .turn-edge:hover { opacity: 1; }
+.turn-rail .turn-edge:disabled { cursor: progress; }
+.turn-preview {
+  position: absolute; left: 100%; transform: translateY(-50%); padding-left: 20px;
+  width: min(332px, calc(100vw - 100px)); box-sizing: content-box;
+}
+.turn-card {
+  position: relative; border-radius: 13px; color: var(--text); background: var(--background);
+  box-shadow: 0 0 0 1px var(--border), 0 8px 18px -4px var(--shadow); overflow: hidden;
+}
+.turn-rail .turn-jump {
+  display: block; width: 100%; text-align: left; padding: 9px 10px;
+  font: var(--callout)/1.58 var(--font); border-radius: inherit;
+}
+.turn-jump strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 22px; font-weight: 550; }
+.turn-jump span {
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
+  overflow: hidden; overflow-wrap: anywhere; margin-top: 5px; color: var(--text-muted);
+}
+.turn-rail .turn-pin {
+  position: absolute; top: 6px; right: 5px; border-radius: 6px; width: 24px;
+  height: 26px; justify-content: center; color: var(--text-muted);
+}
+.turn-rail .turn-pin:hover { background: var(--hover); color: var(--text); }
+.turn-rail .turn-pin[aria-pressed=true] { color: var(--focus); }
+@media (prefers-reduced-motion: reduce) { .turn-tick::before { transition: none; } }

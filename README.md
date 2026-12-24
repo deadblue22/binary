@@ -280,6 +280,10 @@ The following behavior applies to **Claude Code**.
 - For sessions running in a worktree, the info panel shows the worktree path.
 - "New Child Session…" in the sidebar context menu or under "Actions" in the info panel: inherits the parent's directory and group, and is nested under the parent once created.
 
+### Conversation navigation on Mac
+
+Each mark in the left margin represents a user message. Hover to preview the question and reply, or click to jump. Scroll over the marks to browse long conversations. The upper arrow loads earlier turns. The bookmark on a preview saves that turn locally. Click the bookmark above the marks to cycle through saved turns in this session.
+
 ### Images and files
 - Add images with the "+" at the left of the message box, paste screenshots or copied images / image files with ⌘V, or drag images into the conversation area; thumbnails appear above the message box and can be removed one by one, up to 20 per message. The text can be empty when there are images.
 - Images are downscaled locally before sending (long edge at most 2000px); PNGs over about 3.5MB are converted to JPEG; GIF / WebP up to 5MB are sent as is.
