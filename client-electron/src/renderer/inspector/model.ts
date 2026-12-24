@@ -294,6 +294,18 @@ export function subtasks(o: { children: number; agents: SubagentInfo[]; subagent
   return view;
 }
 
+/** Share a status label only across adjacent swarm workers. Keep roster order
+ * and each ordinary subagent's own timestamp and entry count. */
+export function agentRuns(agents: SubagentInfo[]): SubagentInfo[][] {
+  const runs: SubagentInfo[][] = [];
+  for (const a of agents) {
+    const last = runs.at(-1);
+    if (a.swarmState && last && last[0].swarmState === a.swarmState) last.push(a);
+    else runs.push([a]);
+  }
+  return runs;
+}
+
 /** A subagent row's title ("Subagent" when it has none) and detail ("5 min ago · 12 entries"). */
 export function agentTitle(a: Pick<SubagentInfo, 'title'>): string {
   return a.title ? a.title : 'Subagent';

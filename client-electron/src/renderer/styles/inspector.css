@@ -6,20 +6,28 @@
 .app.no-sidebar:has(> .inspector) { grid-template-columns: 0 0 minmax(420px, 1fr) 1px auto; }
 .app.no-sidebar > .inspector-divider { visibility: visible; overflow: visible; }
 .inspector { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--background); }
-.inspector-bar { flex: none; height: 52px; box-sizing: border-box; border-bottom: 1px solid var(--border); }
-.inspector-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 12px; display: flex; flex-direction: column; gap: 12px; contain: content; scrollbar-width: thin; }
+/* A quiet resize edge, visible on hover and while dragging. */
+.inspector-divider { background: color-mix(in srgb, var(--border) 48%, transparent); }
+.inspector-divider:is(:hover, :active) { background: var(--focus); }
+.inspector-bar { flex: none; height: 52px; display: flex; align-items: center; padding: 0 18px; }
+.inspector-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 0 18px 24px; display: flex; flex-direction: column; gap: 8px; contain: content; scrollbar-width: thin; }
 .inspector-gone { font-size: var(--callout); color: var(--text-muted); }
 
-/* ---- cards ---- */
-.icard { padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--card-corner); flex: none; }
-.icard-head { display: flex; align-items: center; gap: 6px; width: 100%; padding: 0; border: 0; background: none; text-align: left; cursor: default; }
-.icard-title { font-size: var(--callout); font-weight: 600; color: var(--heading); }
-.icard-count { font-size: var(--caption); font-variant-numeric: tabular-nums; color: var(--text-muted); padding: 0 5px; border-radius: 999px; background: var(--surface-alt); }
-.icard-chev { color: var(--text-faint); font-size: 9px; }
+/* One flat list. The whole heading is clickable, even beyond its chevron. */
+.icard { flex: none; min-width: 0; }
+.icard-head { display: flex; align-items: center; gap: 6px; width: calc(100% + 14px); margin: 0 -7px; padding: 7px; background: transparent; border: 0; border-radius: var(--row-corner); text-align: left; cursor: pointer; font-size: var(--base); color: var(--text-muted); }
+.icard-head:is(:hover, :focus-visible) { background: var(--hover); color: var(--heading); }
+.icard-title { font-weight: 450; }
+.icard-head[aria-expanded=true] .icard-title { color: var(--heading); font-weight: 550; }
+.icard-count { font-variant-numeric: tabular-nums; color: var(--text-faint); }
+.icard-count::before { content: "· "; }
+.icard-head .icard-chev { font-size: 11px; --icon-stroke: 2; color: currentColor; }
 .icard-spacer, .irow-spacer { flex: 1 1 auto; min-width: 0; }
-.icard-trailing { font-size: var(--caption); font-variant-numeric: tabular-nums; color: var(--text-faint); white-space: nowrap; }
-.icard-body { padding-top: 11px; display: flex; flex-direction: column; gap: 9px; align-items: stretch; }
+.icard-trailing { font-size: var(--caption); font-variant-numeric: tabular-nums; color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.icard-body { padding: 4px 0 12px; display: flex; flex-direction: column; gap: 8px; align-items: stretch; }
 .icard-body > .k-btn { align-self: flex-start; }
+.icard-body .gh-refs { margin-inline: -5px; }
+@media (prefers-reduced-motion: reduce) { .icard-head .icard-chev { transition: none; } }
 
 /* ---- rows ---- */
 .irow { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
@@ -34,13 +42,13 @@
 /* A long value on its own line: selectable, scrolls sideways without bars, starts at its end (SelectablePath). */
 .irow-field { font-size: var(--callout); color: var(--text); white-space: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; user-select: text; cursor: text; }
 .irow-field::-webkit-scrollbar { display: none; }
-.ipill { display: flex; align-items: center; gap: 8px; }
+.ipill { display: flex; align-items: center; min-width: 0; gap: 8px; }
+.ipill .status-pill { padding: 0; background: none; }
+.ipill .iactivity { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--caption); color: var(--text-muted); }
 .ipid { font-family: var(--font-mono); font-size: var(--small); color: var(--text-faint); }
-.ioffline { color: var(--warning); display: inline-flex; }
 .ierror { font-size: var(--caption); color: var(--danger); user-select: text; overflow-wrap: anywhere; }
 .inote { font-size: var(--caption); color: var(--text-muted); }
 .ifaint { font-size: var(--caption); color: var(--text-faint); }
-.isubtitle { font-size: var(--callout); color: var(--text); user-select: text; overflow-wrap: anywhere; }
 .iprompt { font-size: var(--caption); color: var(--text-muted); user-select: text; white-space: pre-wrap; overflow-wrap: anywhere; }
 .iback { min-width: 0; max-width: 100%; }
 .iback-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -54,6 +62,8 @@
 .igroup-btn.tagged { color: var(--tag); }
 
 /* Subtasks: child sessions and subagents. */
+.itask-group { display: flex; flex-direction: column; gap: 2px; }
+.itask-group .inote { padding-bottom: 3px; }
 .itask { display: flex; align-items: center; gap: 8px; margin: 0 -6px; padding: 4px 6px; border: 0; border-radius: var(--row-corner); background: transparent; text-align: left; cursor: default; min-width: 0; }
 .itask:hover { background: var(--hover); }
 .itask.sel { background: var(--selection); color: var(--selection-text); }

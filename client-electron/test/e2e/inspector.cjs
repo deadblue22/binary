@@ -87,16 +87,27 @@ exports.run = async ({ win, evaluate }) => {
   const agents = process.env.E2E_AGENTS;
   const S = (id) => JSON.stringify(id);
 
-  // 1. The inspector is on by default; it shows for an open session, cards in order (Actions folded).
+  // 1. The inspector is on by default; it shows for an open session, active work first, metadata initially folded.
   await js(`B.select({ server: ${S(server)}, session: ${S(agents)} }); return true`);
   await until('inspector column', `return !!document.querySelector('.app > .inspector')`);
   await until('session card', `return ${titles}.includes('Usage')`);
   const order = await js(`return ${titles}`);
-  if (order.join() !== 'Session,Organize,Usage,Subtasks,Actions') throw new Error('card order ' + order.join());
-  if (await js(`return !!${card('Actions')}.querySelector('.icard-body')`)) throw new Error('Actions starts open');
-  if (!(await js(`return !!${card('Session')}.querySelector('.icard-body')`))) throw new Error('Session starts closed');
-  log('cards:', order.join(' · '), '(Actions folded)');
+  if (order.join() !== 'Subtasks,Session,Usage,Organize') throw new Error('card order ' + order.join());
+  const head = (title) => `${card(title)}?.querySelector('.icard-head')`;
+  const expanded = (title) => `${head(title)}?.getAttribute('aria-expanded')`;
+  if (!await js(`return ${expanded('Session')} === 'false' && ${expanded('Usage')} === 'false' &&
+    ${expanded('Organize')} === 'false' && ${expanded('Subtasks')} === 'true' &&
+    getComputedStyle(document.querySelector('.icard')).borderWidth === '0px' &&
+    getComputedStyle(document.querySelector('.inspector-bar')).borderBottomWidth === '0px' &&
+    getComputedStyle(document.querySelector('.detail .toolbar')).borderBottomWidth === '0px' &&
+    getComputedStyle(B.transcript().scroller).maskImage.includes('linear-gradient')`)) throw new Error('inspector layout');
+  log('sections:', order.join(' · '));
+  await until('loaded subtask', `return !!document.querySelector('.itask-title')`);
   await shot('1-cards');
+  await click(head('Session'));
+  await until('session metadata', `return ${expanded('Session')} === 'true'`);
+  if (await js(`return !!(${rowValue('Server')} || ${rowValue('Agent')} || ${rowValue('Turn')})`)) throw new Error('duplicate metadata');
+  await shot('1-details');
   // The sandbox transcript was created by a different process. Reading it
   // must preserve its source and keep the actual state idle.
   await until('Claude import source', `return ${rowValue('Source')} === 'another app' && B.inspector.inspected.value?.state === 'idle'`);
@@ -107,11 +118,9 @@ exports.run = async ({ win, evaluate }) => {
   log('idle Claude import is marked as another app, hidden and restored without takeover');
 
   // Fold choices are independent of whether the whole inspector is mounted.
-  const head = (title) => `${card(title)}?.querySelector('.icard-head')`;
-  const expanded = (title) => `${head(title)}?.getAttribute('aria-expanded')`;
   await click(head('Session'));
-  await click(head('Actions'));
-  const customized = `return ${expanded('Session')} === 'false' && ${expanded('Actions')} === 'true'`;
+  await click(head('Usage'));
+  const customized = `return ${expanded('Session')} === 'false' && ${expanded('Usage')} === 'true'`;
   await until('customized inspector cards', customized);
 
   // 2. Toggled with the sessionInfo action (the setting, persisted in appearance.json), on again.
@@ -123,7 +132,6 @@ exports.run = async ({ win, evaluate }) => {
   await js(`B.runAction('sessionInfo'); return true`);
   await until('inspector shown again', `return !!document.querySelector('.app > .inspector')`);
   if (!await js(customized)) throw new Error('inspector forgot card choices after hiding');
-  await click(head('Actions'));
   await click(head('Session'));
   log('sessionInfo hides and shows the column without resetting open or folded cards');
 
@@ -193,6 +201,7 @@ exports.run = async ({ win, evaluate }) => {
   await click(head('Subtasks'));
   await until('dynamic cards folded', `return ${expanded('Issues')} === 'false' && ${expanded('Subtasks')} === 'false'`);
   await js(`window.__panels.empty = true;
+    window.__panels.beforeReturn = window.__panels.attempts;
     B.select({ server: ${S(server)}, session: ${S(process.env.E2E_ROWS)} }); return true`);
   await until('left the roster', `return !${titles}.includes('Subtasks')`);
   await js(`B.list.server(${S(server)}).subagents.delete(${S(agents)});
@@ -200,14 +209,14 @@ exports.run = async ({ win, evaluate }) => {
   await until('dynamic cards remounted', `return ${titles}.includes('Subtasks') && ${titles}.includes('Issues')`);
   if (!await js(`return ${expanded('Issues')} === 'false' && ${expanded('Subtasks')} === 'false'`))
     throw new Error('async cards reopened after session switch');
-  // Open from the bottom up so the growing issue list cannot move the
-  // Subtasks header between measuring it and dispatching the click.
+  // Wait for each section to settle before targeting the next header.
   await click(head('Subtasks'));
   await until('Subtasks reopened', `return ${expanded('Subtasks')} === 'true'`);
   await click(head('Issues'));
   await until('Issues reopened', `return ${expanded('Issues')} === 'true'`);
   log('GitHub and Subtasks keep their folds when switching away and back');
   const retry = `${card('Subtasks')}?.querySelector('.k-btn')`;
+  await until('roster refreshed after quick return', `return window.__panels.attempts > window.__panels.beforeReturn`, 3000);
   await until('retry after persistent empty results', `return ${retry}?.textContent === 'Refresh'`, 9000);
   await js(`window.__panels.restore(); delete window.__panels; return true`);
   await click(retry);
@@ -281,6 +290,8 @@ exports.run = async ({ win, evaluate }) => {
   const rows = process.env.E2E_ROWS;
   await js(`B.select({ server: ${S(server)}, session: ${S(rows)} }); return true`);
   await until('rows session inspector', `return B.inspector.inspected.value?.id === ${S(rows)} && ${titles}.includes('Organize')`);
+  await click(head('Organize'));
+  await until('organize open', `return ${expanded('Organize')} === 'true' && !!document.querySelector('.inspector .iaction')`);
   const sw = (label) => `[...document.querySelectorAll('.inspector .itoggle')].find((e) => e.textContent.includes(${S(label)})).querySelector('input')`;
   // Toggle each from whatever an earlier run left, and back; the server's layout follows.
   const layout = async () => (await api('GET', '/layout')).layout;
@@ -506,7 +517,9 @@ exports.run = async ({ win, evaluate }) => {
     B.list.setSubagents(${S(server)}, s.id, Array.from({ length: 38 }, (_, i) => ({
       id: 'worker-' + i, title: 'Swarm Worker (worker-' + i + ')', entries: 4, swarmState: i < 10 ? 'waiting' : 'stopped'
     })), s.updatedAt); B.scheduleList(); return true`);
-  await until('10 parked workers', `return [...document.querySelectorAll('.itask-detail')].filter(e => e.textContent === 'Waiting for messages').length === 10`);
+  await until('10 parked workers share one status', `const group = document.querySelector('.itask-group');
+    return group?.querySelector('.inote')?.textContent === 'Waiting for messages · 10' &&
+      group.querySelectorAll('.itask').length === 10 && !group.querySelector('.itask-detail')`);
   await js(`document.querySelector('.iswarm').scrollIntoView(); return true`);
   await shot('6-swarm');
 };

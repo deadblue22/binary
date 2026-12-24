@@ -15,12 +15,14 @@ body { font: var(--base)/1.45 var(--font); color: var(--text); background: var(-
 
 /* ---- detail column ---- */
 .detail { display: flex; flex-direction: column; min-width: 0; background: var(--background); position: relative; }
-.toolbar { flex: none; height: 52px; display: flex; align-items: center; gap: 12px; padding: 0 16px 0 20px; border-bottom: 1px solid var(--border); }
+.toolbar { flex: none; height: 52px; display: flex; align-items: center; gap: 12px; padding: 0 16px 0 20px; }
 .toolbar .heading { flex: 1 1 auto; min-width: 0; }
 .toolbar .title { font-size: var(--headline); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--heading); }
 .toolbar .sub { font-size: var(--caption); color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .toolbar .state { flex: none; display: flex; align-items: center; gap: 6px; font-size: var(--caption); color: var(--text-muted); max-width: 40%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.detail .transcript { flex: 1 1 auto; min-height: 0; user-select: text; }
+/* Fade only the scrolling content. TOP leaves 22px above the first message. */
+.detail .transcript { flex: 1 1 auto; min-height: 0; user-select: text; mask-image: linear-gradient(to bottom, transparent, black 20px); }
+@media (forced-colors: active) { .detail .transcript { mask-image: none; } }
 .placeholder { position: absolute; inset: 52px 0 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; color: var(--text-faint); background: var(--background); }
 .empty-title { font: var(--heading-weight) var(--title)/1.25 var(--font); color: var(--heading); }
 .empty-text { font-size: var(--callout); color: var(--text-muted); text-align: center; max-width: 440px; }

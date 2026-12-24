@@ -22,7 +22,7 @@ export const read = (v: Val): string | undefined => (typeof v === 'object' && v 
 
 // Titles can be translated or change as GitHub details arrive. Store one
 // preference per section, shared across sessions even when a card disappears.
-type Section = 'session' | 'github' | 'process' | 'organize' | 'usage' | 'subtasks' | 'actions' | 'subagent' | 'prompt';
+type Section = 'session' | 'github' | 'process' | 'organize' | 'usage' | 'subtasks' | 'subagent' | 'prompt';
 
 export function InspectorCard({ section, title, trailing, inlineCount, children, class: c }: {
   section: Section;
@@ -35,7 +35,7 @@ export function InspectorCard({ section, title, trailing, inlineCount, children,
   const key = 'inspector.open.' + section;
   const [open, setOpen] = useState(() => {
     const saved = localStorage.getItem(key);
-    return saved === null ? section !== 'actions' : saved === 'true';
+    return saved === null ? !['session', 'organize', 'usage', 'prompt'].includes(section) : saved === 'true';
   });
   const toggle = () => {
     setOpen(!open);
@@ -43,13 +43,13 @@ export function InspectorCard({ section, title, trailing, inlineCount, children,
   };
   const t = read(trailing);
   return (
-    <section class={cx('icard continuous', c)}>
+    <section class={cx('icard', c)}>
       <button type="button" class="icard-head" aria-expanded={open} onClick={toggle}>
         <span class="icard-title">{title}</span>
         {inlineCount != null && <span class="icard-count">{inlineCount}</span>}
         <Chevron expanded={open} class="icard-chev" />
         <span class="icard-spacer" />
-        {t && <span class="icard-trailing">{t}</span>}
+        {t && !open && <span class="icard-trailing" title={t}>{t}</span>}
       </button>
       {open && <div class="icard-body">{children}</div>}
     </section>
@@ -159,7 +159,7 @@ export function BackgroundTaskRow({ icon, ambient, title, help, detail, onOutput
   );
 }
 
-/** A row in the Actions card. */
+/** Inline action in a section. */
 export function ActionRow({ icon, label, danger, disabled, onClick }: { icon: string; label: string; danger?: boolean; disabled?: boolean; onClick: () => void }) {
   return (
     <button type="button" class={cx('iaction continuous', danger && 'danger')} disabled={disabled} onClick={onClick}>
@@ -182,16 +182,17 @@ export function UsageBar({ percent, warnAt = 80 }: { percent: number; warnAt?: n
 export function ContextRow({ context }: { context: ReadonlySignal<{ percent: number; tokens: number; max: number } | undefined> }) {
   counted('row:Context');
   const c = context.value;
+  if (!c) return null;
   return (
-    <div class="irow icontext" title={c ? tr('Context window used, as of the latest turn') : tr('Known after a turn run from Binary')}>
+    <div class="irow icontext" title={tr('Context window used, as of the latest turn')}>
       <div class="irow-line">
         <Icon name="gauge.with.needle" class="irow-icon" />
         <span class="irow-label">{tr('Context')}</span>
         <span class="irow-spacer" />
-        <span class={cx('icontext-pct', contextWarns(c?.percent) && 'warn')}>{c ? percentText(c.percent) : '—'}</span>
+        <span class={cx('icontext-pct', contextWarns(c.percent) && 'warn')}>{percentText(c.percent)}</span>
       </div>
-      {c && <UsageBar percent={c.percent} />}
-      {c && <div class="icontext-tokens">{`${tokens(c.tokens)} / ${tokens(c.max)}`}</div>}
+      <UsageBar percent={c.percent} />
+      <div class="icontext-tokens">{`${tokens(c.tokens)} / ${tokens(c.max)}`}</div>
     </div>
   );
 }

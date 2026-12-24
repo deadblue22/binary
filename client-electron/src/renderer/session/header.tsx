@@ -11,6 +11,7 @@ import { select } from '../state/navigation.ts';
 import { appearance, setAppearance } from '../state/appearance.ts';
 import { registerAction, runAction, withShortcut } from '../state/actions.ts';
 import { bridge, hasBridge } from '../ui/bridge.ts';
+import { serverHelp } from '../inspector/model.ts';
 import { tildePath } from '../ui/format.ts';
 import { confirm, Icon, IconButton, prompt, showMenu, type MenuItemSpec } from '../ui/kit.ts';
 import { agentName, holdWorking, nativeId, provider, resumeCommand } from '../composer/format.ts';
@@ -88,7 +89,7 @@ export function SessionHeader({ ctl }: { ctl: SessionController }) {
           <span class="title">{title}</span>
           <Icon name="chevron.down" class="title-chev" />
         </button>
-        <div class="sub" title={subtitle}>{subtitle}</div>
+        <div class="sub" title={server ? subtitle + '\n' + serverHelp(server.view.url, server.info) : subtitle}>{subtitle}</div>
       </div>
       {offline && (
         <span class="link-lost" role="img" title={tr('Lost the live connection to the server; reconnecting')} aria-label={tr('Lost the live connection to the server; reconnecting')} />

@@ -150,6 +150,10 @@ test('Swarm keeps parked workers visible without counting them as running', () =
   const base = { children: 0, showAll: false, supported: true, agents: list };
   assert.equal(M.subtasks(base).shown.length, 10);
   assert.equal(M.subtasks({ ...base, showAll: true }).shown.length, 38);
+  assert.deepEqual(M.agentRuns(list).map(r => r.length), [10, 28]);
+  const mixed = [...list.slice(0, 2), ...agents(2), list[2], list[10]];
+  assert.deepEqual(M.agentRuns(mixed).map(r => r.length), [2, 1, 1, 1, 1]);
+  assert.deepEqual(M.agentRuns(mixed).flat(), mixed);
   assert.equal(M.agentDetail(list[0]), 'Waiting for messages');
   assert.equal(M.agentDetail(list[10]), 'Stopped');
   const legacy = { id: 'w1', title: 'Swarm Worker (ops)', entries: 10, running: true };

@@ -253,6 +253,11 @@ exports.run = async ({ win, evaluate, openSettings }) => {
     if (style.maskImage !== style.getPropertyValue('--icon').trim()) return false;
     return style.transform === '${open ? 'matrix(0, 1, -1, 0, 0, 0)' : 'none'}';
   `, 2000);
+  const todo = `document.querySelector('.row.tool.card .hdr')`;
+  await click(todo);
+  await until('todo details open', `return !!document.querySelector('.row.tool.card.open .cbody')`);
+  await click(todo);
+  await until('todo list still visible', `return !!document.querySelector('.row.tool.card .todo-only')`);
   await thinkingArrow(false);
   await click(`document.querySelector('.row.thinking .hdr')`);
   await until('thinking open', `return /Considering/.test(document.querySelector('.row.thinking.open .think-text')?.textContent ?? '')`);

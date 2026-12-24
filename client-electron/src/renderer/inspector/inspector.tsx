@@ -14,8 +14,7 @@ import { computed, signal, useComputed, useSignal, useSignalEffect, type Readonl
 import { useRef } from 'preact/hooks';
 import { tr } from '../../shared/i18n.ts';
 import type { AgentId, SessionState, Summary } from '../../shared/wire.ts';
-import { agentName, holdOf, modelSetting, nativeId, provider, resumeCommand, scoped, settingText, statusText, effortSetting } from '../composer/format.ts';
-import { runAction } from '../state/actions.ts';
+import { holdOf, modelSetting, nativeId, provider, scoped, settingText, statusText, effortSetting } from '../composer/format.ts';
 import { appearance, theme } from '../state/appearance.ts';
 import { draft, newSession, select, selection } from '../state/navigation.ts';
 import { groupOf } from '../state/session-list.ts';
@@ -24,20 +23,19 @@ import { loadSubagents, subagentsOf, supportsSubagents } from '../state/subagent
 import { isLocal, setArchived, setGroup, setPinned } from '../sidebar/controller.ts';
 import { bridge, hasBridge } from '../ui/bridge.ts';
 import { cost, model as modelName, path, relative, mode as modeText } from '../ui/format.ts';
-import { AgentIcon, Button, Icon, IconButton, MenuButton, prompt, type MenuItemSpec } from '../ui/kit.ts';
+import { Button, Icon, IconButton, MenuButton, prompt, type MenuItemSpec } from '../ui/kit.ts';
 import { hasBackgroundWork, statusPillHtml, status as rawStatus, shownState } from '../ui/status.ts';
-import { copyText } from '../session/header.tsx';
 import {
-  activityText, agentDetail, agentMessages, agentTitle, branchText, canStopTask, createdText, errorText, hasOutput, heldByText, heldFooter, idleLine,
+  activityText, agentDetail, agentMessages, agentRuns, agentTitle, branchText, canStopTask, createdText, errorText, hasOutput, heldByText, heldFooter, idleLine,
   inspectorShown, inspectorWidth, INSPECTOR_MAX, INSPECTOR_MIN, locationText, messagesText, orderChildren, orderHeldTasks, orderTasks, pidText, processMode,
-  runningText, serverHelp, shortId, showsIdleLine, sourceText, stopProcessHelp, subtasks, swarmName, swarmText, swarmWarning, taskDetail, taskIcon, taskKind, turnText, worktreeText,
+  runningText, shortId, showsIdleLine, sourceText, stopProcessHelp, subtasks, swarmName, swarmText, swarmWarning, taskDetail, taskIcon, taskKind, worktreeText,
 } from './model.ts';
 import { ActionRow, BackgroundTaskRow, ContextRow, CopyButton, InfoRow, InspectorCard, TaskRow, ToggleRow } from './pieces.tsx';
 import { githubReferences } from './slots.ts';
 import { counted } from './renders.ts';
 import { openTaskOutput, TaskOutputHost } from './task-output.tsx';
 import { shownSubagent } from './subagent-view.tsx';
-import { openSession } from '../state/open-session.ts';
+import { percentText } from './usage-model.ts';
 
 // ---- state shared by the cards ----------------------------------------------------------------
 
@@ -148,7 +146,7 @@ function Column() {
     <>
       <div class="divider inspector-divider" onPointerDown={drag} />
       <aside class="inspector" style={{ width: width + 'px' }} aria-label={tr('Session Info')}>
-        <div class="inspector-bar drag" />
+        <div class="inspector-bar drag">{!agent.value && <PillRow />}</div>
         <div class="inspector-scroll">{agent.value ? <SubagentInspector /> : <SessionInspector />}</div>
       </aside>
     </>
@@ -162,13 +160,14 @@ function SessionInspector() {
   if (!exists.value) return <div class="inspector-gone">{tr('This session is no longer on the server.')}</div>;
   return (
     <>
-      <SessionCard />
-      <GitHubSlot />
+      <ErrorLine />
+      <NoticeLine />
       <ProcessCard />
-      <OrganizeCard />
-      <UsageCard />
       <SubtasksCard />
-      <ActionsCard />
+      <GitHubSlot />
+      <SessionCard />
+      <UsageCard />
+      <OrganizeCard />
     </>
   );
 }
@@ -190,53 +189,40 @@ function SessionCard() {
     return s && r ? locationText(s, isViewOnly(r.server, s)) : undefined;
   });
   const held = useStable(() => (inspected.value ? heldByText(inspected.value) : undefined));
-  const worktree = useStable(() => (inspected.value ? worktreeText(inspected.value, home.value) : undefined));
-  const server = serverOf;
+  const worktree = useStable(() => {
+    const s = inspected.value;
+    return s && s.worktree !== s.cwd ? worktreeText(s, home.value) : undefined;
+  });
+  const branch = useField(branchText);
   return (
-    <InspectorCard section="session" title={tr('Session')}>
-      <PillRow />
-      <InfoRow icon="waveform" label={tr('Activity')} value={useField(activityText)} />
+    <InspectorCard section="session" title={tr('Session')} trailing={branch}>
       <InfoRow icon={useComputed(() => held.value?.icon ?? 'app.dashed')} label={tr('Held by')} value={useComputed(() => held.value?.text)} />
-      <ErrorLine />
       <InfoRow icon={useComputed(() => location.value?.icon ?? 'network')} label={tr('Location')} value={useComputed(() => location.value?.text)} />
-      <InfoRow icon="cpu" label={tr('Agent')} value={useField((s) => agentName(provider(s)))} trailing={<AgentMark />} />
       <InfoRow icon="square.stack.3d.up" label="Worktree" value={useComputed(() => worktree.value?.value)} mono scrollable help={useComputed(() => worktree.value?.help)} />
-      <InfoRow icon="server.rack" label={tr('Server')}
-        value={useComputed(() => {
-          const s = server.value;
-          return s ? s.view.name || s.info?.name || s.view.url : '';
-        })}
-        help={useComputed(() => {
-          const s = server.value;
-          return s ? serverHelp(s.view.url, s.info) : undefined;
-        })} />
       <InfoRow icon="folder" label={tr('Directory')} value={useField((s) => path(s.cwd, null, home.value))} mono scrollable help={useField((s) => s.cwd)}
         trailing={<DirectoryButtons />} />
-      <InfoRow icon="arrow.triangle.branch" label={tr('Branch')} value={useField(branchText)} mono />
+      <InfoRow icon="arrow.triangle.branch" label={tr('Branch')} value={branch} mono />
       <InfoRow icon="number" label="ID" value={useField(shortId)} mono help={useField(nativeId)}
         trailing={<CopyButton help={tr('Copy session ID')} text={() => (inspected.peek() ? nativeId(inspected.peek()!) : '')} />} />
-      <InfoRow icon="app.connected.to.app.below.fill" label={tr('Source')} value={useField(sourceText)} />
+      <InfoRow icon="app.connected.to.app.below.fill" label={tr('Source')} value={useField(s => holdOf(s) ? undefined : sourceText(s))} />
     </InspectorCard>
   );
 }
 
-/** The status pill, the pid while live, and the lost-connection icon. */
+/** A single status and activity line, independent of the folded sections. */
 function PillRow() {
   counted('pill');
   const pill = useField((s) => statusPillHtml({ state: shownState(s), live: s.live, holder: holdOf(s)?.holder, background: hasBackgroundWork(s), text: statusText(s) }));
   // The server's summary has no pid today; the row shows if it ever sends one.
   const pid = useField((s) => pidText(s));
-  const offline = useComputed(() => {
-    const c = openSession.value;
-    const r = selection.value;
-    return !!c && !!r && !r.agent && c.server === r.server && c.id === r.session && c.loaded.value && !c.connected.value;
-  });
+  const activity = useField(s => s.activity !== statusText(s) ? activityText(s) : undefined);
+  const idle = useField(s => s.live && showsIdleLine(s) ? idleLine(s) : undefined);
+  if (!pill.value) return null;
   return (
-    <div class="ipill">
-      <span dangerouslySetInnerHTML={{ __html: pill.value ?? '' }} />
+    <div class="ipill no-drag" title={activity.value || idle.value}>
+      <span dangerouslySetInnerHTML={{ __html: pill.value }} />
+      {activity.value && <span class="iactivity">{activity.value}</span>}
       {pid.value && <span class="ipid">{pid.value}</span>}
-      <span class="irow-spacer" />
-      {offline.value && <span class="ioffline" role="img" title={tr('Lost the live connection to the server; reconnecting')} aria-label={tr('Lost the live connection to the server; reconnecting')}><Icon name="wifi.exclamationmark" /></span>}
     </div>
   );
 }
@@ -244,11 +230,6 @@ function PillRow() {
 function ErrorLine() {
   const e = useField(errorText);
   return e.value ? <div class="ierror">{e.value}</div> : null;
-}
-
-function AgentMark() {
-  const kind = useField((s) => provider(s));
-  return kind.value ? <AgentIcon kind={kind.value} size={14} /> : null;
 }
 
 function DirectoryButtons() {
@@ -284,14 +265,13 @@ function LiveProcessCard() {
     return swarmText(s, r && s.agent === 'agy' && !s.swarm ? subagentsOf(r.server, r.session) : undefined);
   });
   const warning = useField(swarmWarning);
+  // The title menu can stop a process even when it has no background work.
+  if (!tasks.value.length && !swarm.value && !warning.value) return null;
   return (
     <InspectorCard section="process" title={tr('Process')} trailing={trailing}>
-      <InfoRow icon="bolt.horizontal.circle" label={tr('Turn')} value={useField(turnText)} />
       {swarm.value && <div class="inote iswarm" style={{ overflowWrap: 'anywhere' }}><strong>Swarm</strong> · {swarm.value}</div>}
       {warning.value && <div class="ierror">{warning.value}</div>}
       <TaskList tasks={tasks} held={false} />
-      {!swarm.value && <IdleLine />}
-      <NoticeLine />
       <Button kind="secondary" compact icon="stop.circle" class="istop" help={help.value} onClick={() => {
         const r = ref();
         if (r) void net.call.stop(r.server, r.session).catch(() => {});
@@ -342,11 +322,6 @@ function TaskList({ tasks, held }: { tasks: ReadonlySignal<NonNullable<Summary['
       ))}
     </>
   );
-}
-
-function IdleLine() {
-  const line = useField((s) => (showsIdleLine(s) ? idleLine(s) : undefined));
-  return line.value ? <div class="inote">{line.value}</div> : null;
 }
 
 function NoticeLine() {
@@ -403,7 +378,7 @@ function OrganizeCard() {
     return r ? [{ server: r.server, session: r.session }] : [];
   };
   return (
-    <InspectorCard section="organize" title={tr('Organize')}>
+    <InspectorCard section="organize" title={tr('Organize')} trailing={group}>
       <div class="igroup">
         <span class="itoggle-label"><Icon name="folder" />{tr('Group')}</span>
         <span class="irow-spacer" />
@@ -411,7 +386,10 @@ function OrganizeCard() {
       </div>
       <ToggleRow icon="pin" label={tr('Pinned')} on={pinned.value} onChange={(v) => setPinned(refs(), v)} />
       <ToggleRow icon="archivebox" label={tr('Archived')} on={archived.value} onChange={(v) => setArchived(refs(), v)} />
-      <NoticeLine />
+      <ActionRow icon="plus.bubble" label={tr('New Child Session…')} onClick={() => {
+        const r = ref();
+        if (r) newSession({ parent: { server: r.server, session: r.session } });
+      }} />
     </InspectorCard>
   );
 }
@@ -421,9 +399,10 @@ function OrganizeCard() {
 function UsageCard() {
   counted('usage');
   const info = useComputed(() => serverOf.value?.info);
+  const summary = useField(s => [s.context && tr('Context') + ' ' + percentText(s.context.percent), cost(s.costUsd)].filter(Boolean).join(' · '));
   return (
-    <InspectorCard section="usage" title={tr('Usage')}>
-      <InfoRow icon="dollarsign.circle" label={tr('Cost')} value={useField((s) => cost(s.costUsd) ?? '—')} help={tr('Estimated at list price')} />
+    <InspectorCard section="usage" title={tr('Usage')} trailing={summary}>
+      <InfoRow icon="dollarsign.circle" label={tr('Cost')} value={useField((s) => cost(s.costUsd))} help={tr('Estimated at list price')} />
       <InfoRow icon="text.bubble" label={tr('Messages')} value={useField((s) => messagesText(s.messages))}
         help={useField((s) => (s.messages > 0 ? messagesText(s.messages) : tr('Not counted until the session is opened')))} />
       <ContextRow context={useStable(() => {
@@ -447,9 +426,11 @@ function SubtasksCard() {
   const unavailable = useSignal(false);
   useSignalEffect(() => {
     unavailable.value = false;
+    // A quick A → B → A can coalesce before the effect runs. The selection
+    // object changes even if the final summary key is identical to A's.
+    const r = selection.value;
     if (!subagentKey.value) return;
     void retry.value;
-    const r = ref();
     const s = inspected.peek();
     if (!r || !s) return;
     const poll = s.agent === 'agy' && s.live && !s.swarm;
@@ -496,15 +477,25 @@ function SubtasksCard() {
   const r = selection.value;
   if (!v || !r || v.count === 0) return null;
   return (
-    <InspectorCard section="subtasks" title={tr('Subtasks')} trailing={String(v.count)}>
+    <InspectorCard section="subtasks" title={tr('Subtasks')} inlineCount={v.count}>
       {children.value.map((c) => (
         <TaskRow key={c.id} state={c.state} live={c.live} title={c.title} detail={relative(c.updatedAt, Date.now(), true)} selected={false}
           onClick={() => select({ server: r.server, session: c.id })} />
       ))}
-      {v.shown.map((a) => (
-        <TaskRow key={a.id} icon={a.running ? undefined : 'person.2.fill'} state="running" live title={swarmName(a) ?? agentTitle(a)} detail={agentDetail(a)} selected={r.agent === a.id}
-          onClick={() => select({ server: r.server, session: r.session, agent: a.id })} />
-      ))}
+      {agentRuns(v.shown).map(run => {
+        const shared = run.length > 1 ? agentDetail(run[0]) : undefined;
+        const rows = run.map(a => (
+          <TaskRow key={a.id} icon={a.running ? undefined : 'person.2.fill'} state="running" live title={swarmName(a) ?? agentTitle(a)}
+            detail={shared ? undefined : agentDetail(a)} selected={r.agent === a.id}
+            onClick={() => select({ server: r.server, session: r.session, agent: a.id })} />
+        ));
+        return shared ? (
+          <div key={run[0].id} class="itask-group" role="group" aria-label={shared}>
+            <div class="inote">{shared} · {run.length}</div>
+            {rows}
+          </div>
+        ) : rows[0];
+      })}
       {v.toggle && (
         <button type="button" class="ishow-all" onClick={() => (showAllAgents.value = v.shown.length < v.total)}>{v.toggle}</button>
       )}
@@ -513,30 +504,6 @@ function SubtasksCard() {
             <Button compact onClick={() => retry.value++}>{tr('Refresh')}</Button></>
         : <div class="ifaint">{v.placeholder}</div>)}
       {r.agent && <Button kind="secondary" compact icon="arrow.turn.left.up" onClick={() => select({ server: r.server, session: r.session })}>{tr('Back to Parent Session')}</Button>}
-    </InspectorCard>
-  );
-}
-
-// ---- Actions ------------------------------------------------------------------------------------
-
-function ActionsCard() {
-  counted('actions');
-  const live = useField((s) => s.live);
-  return (
-    <InspectorCard section="actions" title={tr('Actions')}>
-      <ActionRow icon="pencil" label={tr('Rename…')} onClick={() => runAction('renameSession')} />
-      <ActionRow icon="plus.bubble" label={tr('New Child Session…')} onClick={() => {
-        const r = ref();
-        if (r) newSession({ parent: { server: r.server, session: r.session } });
-      }} />
-      <ActionRow icon="terminal" label={tr('Copy Resume Command')} onClick={() => {
-        const s = inspected.peek();
-        if (s) copyText(resumeCommand(s));
-      }} />
-      <ActionRow icon="stop.circle" label={tr('Stop Process')} danger disabled={!live.value} onClick={() => {
-        const r = ref();
-        if (r) void net.call.stop(r.server, r.session).catch(() => {});
-      }} />
     </InspectorCard>
   );
 }
@@ -574,10 +541,9 @@ function SubagentInspector() {
   return (
     <>
       <InspectorCard section="subagent" title={tr('Subagent')}>
-        <div class="isubtitle">{agentTitle(info.value ?? { title: '' })}</div>
         <InfoRow icon="number" label="ID" value={agent} mono scrollable trailing={<CopyButton help={tr('Copy')} text={() => selection.peek()?.agent ?? ''} />} />
         {parentTitle.value !== undefined && (
-          <Button kind="secondary" compact icon="arrow.turn.left.up" class="iback"
+          <Button kind="ghost" compact icon="arrow.turn.left.up" class="iback"
             help={tr('Back to Parent Session') + '\n' + parentTitle.value}
             onClick={() => select({ server: r.server, session: r.session })}>
             <span class="iback-title">{parentTitle.value || tr('Back to Parent Session')}</span>

@@ -342,7 +342,7 @@ Conventions:
 - `done` **TodoWrite is never collapsed.**
 
 **Open tool card** (`ToolCallView.swift:4-132`)
-- `diff` Opening a tool keeps its compact header anchored and reveals details below. TodoWrite keeps its tile and checklist.
+- `diff` Opening a tool keeps its compact header anchored and reveals details below. TodoWrite keeps its tile and checklist. Clicking tools, Thinking or command groups animates the reveal in place unless reduced motion is enabled.
 - `diff` Details use an indented vertical guide.
   - `done` "Open Subagent Conversation" for Task / Agent calls;
   - `done` the input detail;
@@ -673,27 +673,26 @@ Conventions:
 **Inspector column** (`Views/SessionInspector.swift:433-473`)
 - `done` Width defaults to `280 × min(scale, 1.1)`, range 240–440 (`@AppStorage inspectorWidth`; 0 means default).
 - `done` Shown when `appearance.showInspector` is on, no draft is open, and a session is open.
-- `diff` The Mac client remembers each section’s fold state across sessions and launches. Actions starts closed.
+- `diff` The Mac client remembers each section’s fold state across sessions and launches. Session, Usage, Organize and Prompt start folded.
 - `done` If the session is gone: "This session is no longer on the server."
 
-`done` **Card order:** Session, GitHub references, Process (or held tasks), Organize, Usage, Subtasks, Actions.
+`diff` **Mac section order** — Status and activity, Process (when there are tasks or swarm details), Subtasks, GitHub references, Session, Usage, Organize. Collapsed headings can show the branch, context usage, cost or group.
 
 **Session card**
 - `done` StatusPill.
 - `done` pid (when live).
-- `done` A disconnected icon.
+- `diff` The title bar shows the disconnected icon.
 - `done` Activity.
 - `done` "Held by" with a holder icon.
 - `done` Error.
 - `done` Location: "SSH · host", or "Folder no longer exists".
-- `done` Agent.
-- `done` Worktree.
-- `done` Server, with a tooltip.
+- `diff` Agent and server appear in the title bar. Hover over the subtitle for server details.
+- `diff` Worktree appears when it differs from Directory.
 - `done` Directory, with Copy and Show in Finder (local servers).
 - `done` Branch, hidden when it is `HEAD`.
 - `done` ID: 8 characters + "…"; copies the full id.
 - `diff` Source: `agentSource ?? entrypoint`.
-  - *Port:* Shows agentSource only: the wire Summary has no entrypoint field
+  - *Port:* Shows the source when no other app holds the session. The wire Summary has no entrypoint field.
 - `done` [mac] Long values are selectable scrolling fields.
 
 **Process card**
@@ -701,7 +700,7 @@ Conventions:
 - `done` Icons by task type: shell, subagent, monitor, workflow.
 - `done` "View output" for shell tasks; for Antigravity the id must also start with `task-`.
 - `done` Stop: Claude only, 35% opacity until hovered. Calls `POST /sessions/{id}/tasks/{task}/stop` and keeps a spinner until the row disappears.
-- `done` Idle text: "Idle: … Closes in X if unused." (from `closesAt`).
+- `diff` Idle details appear on hover over the status.
 - `done` Stop Process: `POST stop`, errors swallowed.
 - `done` Held-tasks variant (held by another program, not live): no Stop; footer "Running in X; stop them there."
 
@@ -711,20 +710,20 @@ Conventions:
 - `done` Pinned and Archived toggles, synced through layout.
 
 **Usage card**
-- `done` Cost: tooltip "Estimated at list price".
+- `diff` Cost and context appear when available. Hovering over cost shows "Estimated at list price".
 - `done` Messages: 0 shows "—", meaning not counted yet.
 - `done` Context bar with warning color at 80% or more.
 - `done` Model, effort, permissions, created, updated (`Format`).
 
 **Subtasks card**
 - `done` Child sessions (`parentId`), sorted by updated.
-- `done` Subagents: running first, then newest.
+- `diff` Subagents retain their running-first order. Adjacent swarm workers in the same state share a status label.
 - `done` Show the latest 5, unless there are more than 6 (preview + 1) or the open subagent is older than the preview.
 - `done` "Loading subagents…" / "This server can't list subagents".
 
-`done` **Actions card:** Rename…, New Child Session…, Copy Resume Command, Stop Process.
+`diff` **Mac actions** — Organize includes New Child Session…. Rename…, Copy Resume Command and Stop Process remain in the title menu.
 
-`done` **Subagent inspector:** title; ID; "Back to Parent Session"; GitHub refs; Usage (messages, last model that isn't `<synthetic>`, first and last times); Prompt (up to 4000 characters).
+`diff` **Subagent inspector:** title in the toolbar only; ID; "Back to Parent Session"; GitHub refs; Usage (messages, last model that isn't `<synthetic>`, first and last times); Prompt (up to 4000 characters).
 
 **Subagent detail** (`Views/SubagentDetailView.swift`, `Stores/SubagentController.swift`)
 - `done` A read-only transcript from `GET /sessions/{id}/subagents/{agent}/entries`. No paging.

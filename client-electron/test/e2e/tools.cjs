@@ -133,10 +133,25 @@ exports.run = async ({ win, evaluate }) => {
   const anchor = await measureHeader();
   await click(header);
   await until('tool opened downwards', `return !!${lastTool}.querySelector('.cbody')`);
+  const hasMotion = await js(`return matchMedia('(prefers-reduced-motion: no-preference)').matches`);
+  const inMotion = `${lastTool}.getAnimations().some(a => a.effect.getKeyframes().some(k => k.clipPath))`;
+  if (hasMotion) {
+    const reversed = await js(`const a = ${lastTool}.getAnimations().find(a => a.effect.getKeyframes().some(k => k.clipPath));
+      if (!a) return false;
+      a.currentTime = 90;
+      const h = ${header}, y = h.getBoundingClientRect().top;
+      const opacity = Number(getComputedStyle(${lastTool}.querySelector('.cbody')).opacity);
+      h.click();
+      h.click();
+      return opacity > 0 && opacity < 1 && ${lastTool}.getAnimations().includes(a) && Math.abs(y - ${anchor.top}) <= 1;`);
+    if (!reversed) throw new Error('expected a reversible reveal with a stable header');
+  }
+  await until('tool animation settled', `return !(${inMotion}) && !!${lastTool}.querySelector('.cbody')`);
   await shot('tool-inline');
   const sameHeader = `const h=${header};return h.textContent === ${JSON.stringify(anchor.text)} && Math.abs(h.getBoundingClientRect().top - ${anchor.top}) <= 1`;
   if (!await js(sameHeader)) throw new Error('tool header moved or changed on open ' + JSON.stringify([anchor, await measureHeader()]));
   await click(header);
+  if (hasMotion) await until('tool closing in place', `return ${inMotion} && Math.abs(${header}.getBoundingClientRect().top - ${anchor.top}) <= 1`);
   await until('same tool collapsed', `return !${lastTool}.querySelector('.cbody') && B.transcript().follow`);
   if (!await js(sameHeader)) throw new Error('tool header moved or changed on collapse');
   const groupY = await js(`return ${group}.getBoundingClientRect().top`);
@@ -145,6 +160,7 @@ exports.run = async ({ win, evaluate }) => {
   await until('command group open', `return ${group}?.ariaExpanded === 'true' &&
     B.transcript().column.querySelectorAll('.command-row .tool').length === 4`);
   if (!await js(`return Math.abs(${group}.getBoundingClientRect().top - ${groupY}) <= 1`)) throw new Error('command header moved');
+  await until('command animation settled', `return !${group}.closest('.row').getAnimations().length`);
   await shot('commands-open');
   await click(`B.transcript().column.querySelectorAll('.command-row .hdr.line')[1]`);
   await until('nested card', `return B.transcript().column.querySelector('.command-row .cbody')?.textContent.includes('clean')`);

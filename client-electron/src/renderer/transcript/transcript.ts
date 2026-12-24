@@ -70,6 +70,8 @@ export interface Row {
   /** 0 head, 1 item, 2 foot. */
   zone: 0 | 1 | 2;
   group?: CommandGroup;
+  /** A TodoWrite card keeps its list even while the result is folded. */
+  foldedCardHeight?: number;
   /** Zero-height slot, either removed or folded into a command group. */
   hidden?: boolean;
   extra?: Extra;
@@ -206,6 +208,7 @@ export class Transcript {
   private mounted = new Set<Row>();
   private dirty = new Set<Row>();
   private toggled: Row[] = [];
+  private motion?: { row: Row; group: boolean; opening: boolean; animations: Animation[] };
   private queued: { ops: PackedOp[]; buf: Uint8Array }[] = [];
   private idleHeights = new Map<Row, number>();
   private measurer: HTMLElement | null = null;
@@ -765,7 +768,7 @@ export class Transcript {
     const selecting = !!sel && !sel.isCollapsed && rowEl!.contains(sel.anchorNode);
     const act = (target.closest('[data-act]') as HTMLElement | null)?.dataset.act;
     if (act === 'commands' && r.group) {
-      this.setGroupOpen(r.group, !r.group.open);
+      this.disclose(r, true);
       return;
     }
     if (act === 'output') {
@@ -798,8 +801,80 @@ export class Transcript {
     }
     const hdr = target.closest('[data-t]');
     if (!hdr || r.zone !== 1 || !r.meta.open || selecting) return;
-    this.toggle(r);
+    if (isQuietKind(r.meta.k)) this.disclose(r, false);
+    else this.toggle(r);
     this.clickHook?.(r, e);
+  }
+
+  // Only pointer/keyboard disclosures animate. Search, navigation and restored
+  // expansion use the final layout immediately. Keep the expanded DOM for
+  // both directions so a second click can reverse the same animation.
+  private disclose(row: Row, group: boolean): void {
+    const m = this.motion;
+    if (m && m.row === row && m.group === group && m.animations.length) {
+      m.opening = !m.opening;
+      for (const a of m.animations) a.reverse();
+      return;
+    }
+    this.finishMotion();
+    const opening = !(group ? row.group!.open : row.expanded);
+    if (row.meta.card && opening) row.foldedCardHeight = row.h;
+    const animate = !!this.raf && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (opening || !animate) {
+      if (group) this.setGroupOpen(row.group!, opening);
+      else this.toggle(row, opening);
+    }
+    if (animate) {
+      this.motion = { row, group, opening, animations: [] };
+      this.request();
+    }
+  }
+
+  private finishMotion(commit = true): void {
+    const m = this.motion;
+    if (!m) return;
+    this.motion = undefined;
+    for (const a of m.animations) a.cancel();
+    if (!commit || m.opening || !this.present(m.row)) return;
+    if (!m.group) this.toggle(m.row, false);
+    else if (m.row.group?.first === m.row.pos) this.setGroupOpen(m.row.group, false);
+  }
+
+  // The virtualizer has measured the open rows once. Reveal them with one
+  // moving clip edge and slide the following rows by the same distance.
+  // Independent translate leaves the virtualizer's transform untouched.
+  private animateDisclosure(): void {
+    const m = this.motion;
+    if (!m || m.animations.length) return;
+    const { row, group, opening, animations } = m;
+    if (!row.el || (group && row.group?.first !== row.pos)) return this.finishMotion();
+    const last = group ? this.itemAt(row.group!.last)! : row;
+    const nested = !group && row.group?.first === row.pos;
+    const start = row.y + (row.foldedCardHeight ?? this.lineH) + (nested ? this.lineH + 2 : 0);
+    const end = this.topOf(last) + last.h;
+    const edge = Math.min(end, this.top + this.vh + 12);
+    if (edge <= start) return this.finishMotion();
+    const timing: KeyframeAnimationOptions = {
+      duration: 185, easing: 'cubic-bezier(.25, .1, .25, 1)', fill: 'both',
+      direction: opening ? 'normal' : 'reverse',
+    };
+    const play = (el: Element, frames: PropertyIndexedKeyframes) => animations.push(el.animate(frames, timing));
+    for (const r of this.mounted) {
+      if (r.y < row.y || !r.el) continue;
+      if (r.y < end) {
+        const clip = (y: number) => `inset(-2px -6px ${r.y + r.h - y}px -6px)`;
+        play(r.el, { clipPath: [clip(start), clip(edge)] });
+      } else if (r.y - end + start <= this.top + this.vh) {
+        play(r.el, { translate: [`0 ${start - end}px`, `0 ${edge - end}px`] });
+      }
+    }
+    const body = row.el.querySelector(group ? '.tool' : row.meta.card ? '.dresult' : '.cbody, .think-text');
+    if (body) play(body, { opacity: [0, 1] });
+    const chevron = row.el.querySelector(group ? '.commands .chev' : '[data-t] .chev');
+    if (chevron) play(chevron, { transform: ['rotate(0deg)', 'rotate(90deg)'] });
+    animations[0].onfinish = () => {
+      if (this.motion === m) this.request();
+    };
   }
 
   private openImage(r: Row, i: number): void {
@@ -859,6 +934,7 @@ export class Transcript {
 
   /** Centers a row in the next frame, measured (TableTranscript.reveal); stops following the end. */
   center(r: Row, alignTop = false): void {
+    this.finishMotion();
     if (r.group && !r.group.open) this.setGroupOpen(r.group, true);
     this.glide?.drop();
     this.follow = false;
@@ -1004,6 +1080,7 @@ export class Transcript {
         this.onBatch?.(op);
         switch (op.op) {
           case 'reset': {
+            this.finishMotion(false);
             this.glide?.drop();
             for (const r of [...this.mounted]) if (r.zone === 1) this.unmount(r);
             const rows = this.rowsOf(op.rows, buf, op.pos);
@@ -1214,6 +1291,8 @@ export class Transcript {
     st.measured = 0;
     st.shift = 0;
     this.expectedMoves.length = 0;
+    // Retire the filled animations in the same frame as the collapsed DOM.
+    if (this.resized || this.motion?.animations[0]?.playState === 'finished') this.finishMotion();
     if (this.resized) this.applyResize();
 
     let top = desired ?? this.top;
@@ -1226,6 +1305,7 @@ export class Transcript {
       if (Math.abs(actual - this.written) > 0.5) {
         // Another scroll during a glide ends the glide where it shows, plus that scroll's own move.
         if (glideTo === null && this.glide) actual -= this.glide.drop();
+        this.finishMotion();
         top = actual;
         userTop = actual;
         // Against the scroller's own end: a taller view (an approval card gone) clamps
@@ -1379,6 +1459,7 @@ export class Transcript {
     }
     this.maxTopWritten = this.maxTop();
     this.top = top;
+    this.animateDisclosure();
     this.toggled.length = 0;
     const atBottom = this.maxTopWritten - top <= AT_BOTTOM;
     if (disclosure && this.maxTopWritten - top <= 1) this.follow = true;
@@ -1497,6 +1578,7 @@ export class Transcript {
 
   /** Removes all rows (another session is shown). */
   clear(): void {
+    this.finishMotion(false);
     this.glide?.drop();
     this.glideTarget = null;
     for (const r of [...this.mounted]) {
