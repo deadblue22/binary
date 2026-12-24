@@ -77,3 +77,40 @@ test('palettes: every token, both styles, light and dark; the theme CSS carries 
   assert.ok(css.includes('"Cascadia Code", "Cascadia Mono"'));
   assert.ok(css.includes('@media (prefers-color-scheme: dark)'));
 });
+
+test('late appearance broadcasts cannot undo a newer inspector toggle', async t => {
+  const { appearance, initAppearance, setAppearance } = await import('../src/renderer/state/appearance.ts');
+  const initial = appearance.peek();
+  let broadcast!: (value: typeof initial) => void;
+  const replies: (() => void)[] = [];
+  const binary = {
+    getAppearance: async () => initial,
+    onAppearance: (fn: typeof broadcast) => { broadcast = fn; },
+    setAppearance: () => new Promise<void>(resolve => replies.push(resolve)),
+  };
+  Object.assign(globalThis, { window: { binary }, document: { documentElement: { dataset: {} } } });
+  t.after(() => {
+    appearance.value = initial;
+    Reflect.deleteProperty(globalThis, 'window');
+    Reflect.deleteProperty(globalThis, 'document');
+  });
+  await initAppearance();
+  const toggle = () => setAppearance({ inspector: !appearance.peek().inspector });
+  toggle();
+  toggle();
+  broadcast({ ...initial, inspector: false, fontSize: 'large' });
+  replies.shift()!();
+  await Promise.resolve();
+  assert.equal(appearance.peek().fontSize, 'large');
+  assert.equal(appearance.peek().inspector, true);
+  toggle();
+  broadcast(initial);
+  replies.shift()!();
+  await Promise.resolve();
+  assert.equal(appearance.peek().inspector, false);
+  broadcast({ ...initial, inspector: false });
+  replies.shift()!();
+  await Promise.resolve();
+  broadcast(initial);
+  assert.equal(appearance.peek().inspector, true);
+});

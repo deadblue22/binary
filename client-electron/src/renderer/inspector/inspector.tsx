@@ -7,8 +7,8 @@
 // Performance: every card reads the one `inspected` summary signal through
 // per-row computeds, so a summary update re-renders only the rows whose
 // value changed; nothing here reads the transcript, so scrolling and
-// streaming never reach it. The cards stay mounted while sessions are
-// switched (fold state is kept, as the Swift panel's).
+// streaming never reach it. Cards that remount on a session switch read
+// their saved fold state by section.
 
 import { computed, signal, useComputed, useSignal, useSignalEffect, type ReadonlySignal } from '@preact/signals';
 import { useRef } from 'preact/hooks';
@@ -193,7 +193,7 @@ function SessionCard() {
   const worktree = useStable(() => (inspected.value ? worktreeText(inspected.value, home.value) : undefined));
   const server = serverOf;
   return (
-    <InspectorCard title={tr('Session')}>
+    <InspectorCard section="session" title={tr('Session')}>
       <PillRow />
       <InfoRow icon="waveform" label={tr('Activity')} value={useField(activityText)} />
       <InfoRow icon={useComputed(() => held.value?.icon ?? 'app.dashed')} label={tr('Held by')} value={useComputed(() => held.value?.text)} />
@@ -285,7 +285,7 @@ function LiveProcessCard() {
   });
   const warning = useField(swarmWarning);
   return (
-    <InspectorCard title={tr('Process')} trailing={trailing}>
+    <InspectorCard section="process" title={tr('Process')} trailing={trailing}>
       <InfoRow icon="bolt.horizontal.circle" label={tr('Turn')} value={useField(turnText)} />
       {swarm.value && <div class="inote iswarm" style={{ overflowWrap: 'anywhere' }}><strong>Swarm</strong> · {swarm.value}</div>}
       {warning.value && <div class="ierror">{warning.value}</div>}
@@ -306,7 +306,7 @@ function HeldTasksCard() {
   const trailing = useComputed(() => tr('{0} running', tasks.value.length));
   const footer = useField(heldFooter);
   return (
-    <InspectorCard title={tr('Process')} trailing={trailing}>
+    <InspectorCard section="process" title={tr('Process')} trailing={trailing}>
       <TaskList tasks={tasks} held />
       {footer.value && <div class="inote">{footer.value}</div>}
     </InspectorCard>
@@ -403,7 +403,7 @@ function OrganizeCard() {
     return r ? [{ server: r.server, session: r.session }] : [];
   };
   return (
-    <InspectorCard title={tr('Organize')}>
+    <InspectorCard section="organize" title={tr('Organize')}>
       <div class="igroup">
         <span class="itoggle-label"><Icon name="folder" />{tr('Group')}</span>
         <span class="irow-spacer" />
@@ -422,7 +422,7 @@ function UsageCard() {
   counted('usage');
   const info = useComputed(() => serverOf.value?.info);
   return (
-    <InspectorCard title={tr('Usage')}>
+    <InspectorCard section="usage" title={tr('Usage')}>
       <InfoRow icon="dollarsign.circle" label={tr('Cost')} value={useField((s) => cost(s.costUsd) ?? '—')} help={tr('Estimated at list price')} />
       <InfoRow icon="text.bubble" label={tr('Messages')} value={useField((s) => messagesText(s.messages))}
         help={useField((s) => (s.messages > 0 ? messagesText(s.messages) : tr('Not counted until the session is opened')))} />
@@ -496,7 +496,7 @@ function SubtasksCard() {
   const r = selection.value;
   if (!v || !r || v.count === 0) return null;
   return (
-    <InspectorCard title={tr('Subtasks')} trailing={String(v.count)}>
+    <InspectorCard section="subtasks" title={tr('Subtasks')} trailing={String(v.count)}>
       {children.value.map((c) => (
         <TaskRow key={c.id} state={c.state} live={c.live} title={c.title} detail={relative(c.updatedAt, Date.now(), true)} selected={false}
           onClick={() => select({ server: r.server, session: c.id })} />
@@ -523,7 +523,7 @@ function ActionsCard() {
   counted('actions');
   const live = useField((s) => s.live);
   return (
-    <InspectorCard title={tr('Actions')} initiallyOpen={false}>
+    <InspectorCard section="actions" title={tr('Actions')}>
       <ActionRow icon="pencil" label={tr('Rename…')} onClick={() => runAction('renameSession')} />
       <ActionRow icon="plus.bubble" label={tr('New Child Session…')} onClick={() => {
         const r = ref();
@@ -573,7 +573,7 @@ function SubagentInspector() {
   const prompt0 = info.value?.prompt;
   return (
     <>
-      <InspectorCard title={tr('Subagent')}>
+      <InspectorCard section="subagent" title={tr('Subagent')}>
         <div class="isubtitle">{agentTitle(info.value ?? { title: '' })}</div>
         <InfoRow icon="number" label="ID" value={agent} mono scrollable trailing={<CopyButton help={tr('Copy')} text={() => selection.peek()?.agent ?? ''} />} />
         {parentTitle.value !== undefined && (
@@ -585,14 +585,14 @@ function SubagentInspector() {
         )}
       </InspectorCard>
       <GitHubSlot agent={agent} />
-      <InspectorCard title={tr('Usage')}>
+      <InspectorCard section="usage" title={tr('Usage')}>
         <InfoRow icon="text.bubble" label={tr('Messages')} value={useComputed(() => agentMessages(loaded.value ? (facts.value?.count ?? 0) : undefined, info.value))} />
         <InfoRow icon="cpu" label={tr('Model')} value={useComputed(() => (facts.value?.model ? modelName(facts.value.model, models.value) : '—'))} />
         <InfoRow icon="calendar" label={tr('Created')} value={useComputed(() => (started.value ? createdText(started.value) : undefined))} />
         <InfoRow icon="clock" label={tr('Updated')} value={useComputed(() => (updated.value ? relative(updated.value, Date.now(), true) : undefined))} />
       </InspectorCard>
       {prompt0 && (
-        <InspectorCard title={tr('Prompt')}>
+        <InspectorCard section="prompt" title={tr('Prompt')}>
           <div class="iprompt">{prompt0}</div>
         </InspectorCard>
       )}

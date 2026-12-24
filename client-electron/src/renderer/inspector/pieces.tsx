@@ -6,7 +6,7 @@
 
 import type { ComponentChildren } from 'preact';
 import type { ReadonlySignal } from '@preact/signals';
-import { useSignal } from '@preact/signals';
+import { useState } from 'preact/hooks';
 import type { SessionState } from '../../shared/wire.ts';
 import { tr } from '../../shared/i18n.ts';
 import { Chevron, cx, Icon, IconButton, IconTile, StatusDot, Switch } from '../ui/kit.ts';
@@ -20,27 +20,38 @@ export type Val = ReadonlySignal<string | undefined> | string | undefined;
 
 export const read = (v: Val): string | undefined => (typeof v === 'object' && v !== null ? v.value : v);
 
-/** A card with a title that folds it (fold state lives with the panel, not on disk). */
-export function InspectorCard({ title, trailing, inlineCount, initiallyOpen = true, children, class: c }: {
+// Titles can be translated or change as GitHub details arrive. Store one
+// preference per section, shared across sessions even when a card disappears.
+type Section = 'session' | 'github' | 'process' | 'organize' | 'usage' | 'subtasks' | 'actions' | 'subagent' | 'prompt';
+
+export function InspectorCard({ section, title, trailing, inlineCount, children, class: c }: {
+  section: Section;
   title: string;
   trailing?: Val;
   inlineCount?: number;
-  initiallyOpen?: boolean;
   children: ComponentChildren;
   class?: string;
 }) {
-  const open = useSignal(initiallyOpen);
+  const key = 'inspector.open.' + section;
+  const [open, setOpen] = useState(() => {
+    const saved = localStorage.getItem(key);
+    return saved === null ? section !== 'actions' : saved === 'true';
+  });
+  const toggle = () => {
+    setOpen(!open);
+    localStorage.setItem(key, String(!open));
+  };
   const t = read(trailing);
   return (
     <section class={cx('icard continuous', c)}>
-      <button type="button" class="icard-head" aria-expanded={open.value} onClick={() => (open.value = !open.value)}>
+      <button type="button" class="icard-head" aria-expanded={open} onClick={toggle}>
         <span class="icard-title">{title}</span>
         {inlineCount != null && <span class="icard-count">{inlineCount}</span>}
-        <Chevron expanded={open.value} class="icard-chev" />
+        <Chevron expanded={open} class="icard-chev" />
         <span class="icard-spacer" />
         {t && <span class="icard-trailing">{t}</span>}
       </button>
-      {open.value && <div class="icard-body">{children}</div>}
+      {open && <div class="icard-body">{children}</div>}
     </section>
   );
 }

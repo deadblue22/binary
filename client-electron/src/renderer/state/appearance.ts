@@ -51,18 +51,28 @@ export function applyTheme(a: Appearance, root: HTMLElement = document.documentE
 
 async function adopt(next: Appearance): Promise<void> {
   applyTheme(next);
+  appearance.value = next;
   if (next.language !== lang.peek()) {
-    setLanguage(next.language, next.language === 'zh' ? await zhTable() : undefined);
-    appearance.value = next;
+    const table = next.language === 'zh' ? await zhTable() : undefined;
+    if (appearance.peek() !== next) return;
+    setLanguage(next.language, table);
     lang.value = next.language;
-  } else appearance.value = next;
+  }
 }
+
+// Main broadcasts a full snapshot before replying to each write. A previous
+// click's echo must not become the starting point for the next toggle.
+let inspectorWrites = 0;
 
 /** Loads the settings from the main process and follows its changes. Call once, before the first render. */
 export async function initAppearance(): Promise<void> {
   if (!hasBridge()) return;
   const b = bridge();
-  b.onAppearance((a) => void adopt(normalizeAppearance(a)));
+  b.onAppearance((a) => {
+    const next = normalizeAppearance(a);
+    if (inspectorWrites) next.inspector = appearance.peek().inspector;
+    void adopt(next);
+  });
   await adopt(normalizeAppearance(await b.getAppearance()));
 }
 
@@ -70,7 +80,12 @@ export async function initAppearance(): Promise<void> {
 export function setAppearance(patch: Partial<Appearance>): void {
   // Applied here at once, so the control that changed it doesn't wait for the round trip.
   void adopt(normalizeAppearance({ ...appearance.peek(), ...patch }));
-  if (hasBridge()) void bridge().setAppearance(patch);
+  if (!hasBridge()) return;
+  if (patch.inspector === undefined) void bridge().setAppearance(patch);
+  else {
+    inspectorWrites++;
+    void bridge().setAppearance(patch).finally(() => { inspectorWrites--; });
+  }
 }
 
 export const biggerText = () => setAppearance({ fontSize: stepFontSize(appearance.peek().fontSize, 1) });

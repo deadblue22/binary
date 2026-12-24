@@ -673,7 +673,7 @@ Conventions:
 **Inspector column** (`Views/SessionInspector.swift:433-473`)
 - `done` Width defaults to `280 × min(scale, 1.1)`, range 240–440 (`@AppStorage inspectorWidth`; 0 means default).
 - `done` Shown when `appearance.showInspector` is on, no draft is open, and a session is open.
-- `done` Card fold state is not persisted; Actions starts closed.
+- `diff` The Mac client remembers each section’s fold state across sessions and launches. Actions starts closed.
 - `done` If the session is gone: "This session is no longer on the server."
 
 `done` **Card order:** Session, GitHub references, Process (or held tasks), Organize, Usage, Subtasks, Actions.

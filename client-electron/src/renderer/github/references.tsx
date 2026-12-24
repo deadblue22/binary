@@ -4,7 +4,7 @@
 // title and a hover card. The inspector package mounts one component:
 //
 //   <GitHubReferences session={controller} card={({ title, count, children }) =>
-//     <InspectorCard title={title} inlineCount={count}>{children}</InspectorCard>} />
+//     <InspectorCard section="github" title={title} inlineCount={count}>{children}</InspectorCard>} />
 //
 // It renders nothing while there is nothing to list and no earlier history to
 // check. The references come from the network process (the loaded rows, the

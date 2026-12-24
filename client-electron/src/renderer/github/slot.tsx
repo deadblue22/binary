@@ -18,7 +18,7 @@ export function GitHubReferenceCard({ server, session, agent }: SlotProps) {
     <GitHubReferences
       key={server + '\n' + session}
       session={ctl}
-      card={({ title, count, children }) => <InspectorCard title={title} inlineCount={count}>{children}</InspectorCard>}
+      card={({ title, count, children }) => <InspectorCard section="github" title={title} inlineCount={count}>{children}</InspectorCard>}
     />
   );
 }

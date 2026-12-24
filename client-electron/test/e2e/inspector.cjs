@@ -106,6 +106,14 @@ exports.run = async ({ win, evaluate }) => {
   await until('import restored', `return B.list.indexOf(B.selection.value) >= 0`);
   log('idle Claude import is marked as another app, hidden and restored without takeover');
 
+  // Fold choices are independent of whether the whole inspector is mounted.
+  const head = (title) => `${card(title)}?.querySelector('.icard-head')`;
+  const expanded = (title) => `${head(title)}?.getAttribute('aria-expanded')`;
+  await click(head('Session'));
+  await click(head('Actions'));
+  const customized = `return ${expanded('Session')} === 'false' && ${expanded('Actions')} === 'true'`;
+  await until('customized inspector cards', customized);
+
   // 2. Toggled with the sessionInfo action (the setting, persisted in appearance.json), on again.
   await js(`B.runAction('sessionInfo'); return true`);
   await until('inspector hidden', `return !document.querySelector('.app > .inspector')`);
@@ -114,7 +122,10 @@ exports.run = async ({ win, evaluate }) => {
   if (JSON.parse(fs.readFileSync(appearanceFile, 'utf8')).inspector !== false) throw new Error('inspector setting not saved');
   await js(`B.runAction('sessionInfo'); return true`);
   await until('inspector shown again', `return !!document.querySelector('.app > .inspector')`);
-  log('sessionInfo action hides and shows the column; appearance.json follows');
+  if (!await js(customized)) throw new Error('inspector forgot card choices after hiding');
+  await click(head('Actions'));
+  await click(head('Session'));
+  log('sessionInfo hides and shows the column without resetting open or folded cards');
 
   // 3. The divider drags the width (240–440), kept in localStorage and across hiding.
   const w0 = await js(`return document.querySelector('.app > .inspector').getBoundingClientRect().width`);
@@ -178,11 +189,24 @@ exports.run = async ({ win, evaluate }) => {
   log('new references appear during continuous transcript updates');
   await until('subtasks recovered without toggling', `return !!document.querySelector('.inspector .itask-title')`, 8000);
   log('subtasks recovered from a failed request and an empty roster');
+  await click(head('Issues'));
+  await click(head('Subtasks'));
+  await until('dynamic cards folded', `return ${expanded('Issues')} === 'false' && ${expanded('Subtasks')} === 'false'`);
   await js(`window.__panels.empty = true;
     B.select({ server: ${S(server)}, session: ${S(process.env.E2E_ROWS)} }); return true`);
   await until('left the roster', `return !${titles}.includes('Subtasks')`);
   await js(`B.list.server(${S(server)}).subagents.delete(${S(agents)});
     B.select({ server: ${S(server)}, session: ${S(agents)} }); return true`);
+  await until('dynamic cards remounted', `return ${titles}.includes('Subtasks') && ${titles}.includes('Issues')`);
+  if (!await js(`return ${expanded('Issues')} === 'false' && ${expanded('Subtasks')} === 'false'`))
+    throw new Error('async cards reopened after session switch');
+  // Open from the bottom up so the growing issue list cannot move the
+  // Subtasks header between measuring it and dispatching the click.
+  await click(head('Subtasks'));
+  await until('Subtasks reopened', `return ${expanded('Subtasks')} === 'true'`);
+  await click(head('Issues'));
+  await until('Issues reopened', `return ${expanded('Issues')} === 'true'`);
+  log('GitHub and Subtasks keep their folds when switching away and back');
   const retry = `${card('Subtasks')}?.querySelector('.k-btn')`;
   await until('retry after persistent empty results', `return ${retry}?.textContent === 'Refresh'`, 9000);
   await js(`window.__panels.restore(); delete window.__panels; return true`);
