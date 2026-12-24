@@ -36,6 +36,8 @@ test('what keeps a session from a restart', () => {
   assert.equal(busyReason(live('idle', { tasks: [{ type: 'shell', description: 'npm run dev' }] })), '1 background task (npm run dev)');
   assert.equal(busyReason(live('idle', { queued: [{}] })), 'messages queued');
   assert.equal(busyReason({ id: 'x', state: 'external', live: false }), '', 'not ours to interrupt');
+  assert.equal(busyReason(live('idle', { swarm: { running: 0, waiting: 1 } })), 'active swarm');
+  assert.equal(busyReason(live('idle', { live: false, queued: [{}] })), 'messages queued');
   assert.equal(busyReason(live('idle')), '');
 });
 

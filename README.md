@@ -90,15 +90,23 @@ To start the server at login (launchd on macOS, `systemd --user` on Linux; the c
 ./server/bin/binaryd service install
 ```
 
-Stop the running server before upgrading or rebuilding (`npm install` replaces dependencies it is using). After rebuilding (`npm run build` in `server`), restart the service when that interrupts nothing: this waits until no session binaryd runs has a turn in progress, background tasks or queued messages, listing what it waits for (`--timeout <minutes>` gives up instead of waiting indefinitely):
+### Updating binaryd
+
+For the first upgrade from a single-process service, build the server and run `./server/bin/binaryd service restart --when-idle`. If dependencies need replacing, run `./server/bin/binaryd wait-idle` before `npm install` on that legacy installation. A foreground `binaryd serve` stays single-process for development.
+
+After migration, `make update` pulls fast-forward, rebuilds changed components and runs the service update below for this checkout. It relaunches the Mac app if it was running from `dist`. To apply a local server build:
 
 ```bash
-./server/bin/binaryd service restart --when-idle
+(cd server && npm run build)
+./server/bin/binaryd service update
+./server/bin/binaryd status
 ```
 
-To update from GitHub, `make update` does all of this: it pulls (fast-forward only), rebuilds `dist/Binary.app` if the client (`client-electron/`) changed and binaryd if the server changed, restarts the service when it runs this checkout and that interrupts nothing (when dependencies changed, it waits for that before `npm install`), and quits and reopens Binary.app if it was running from `dist`. It only rebuilds what was built here before. If a step fails after the pull, fix it and run `make all`.
+- **Runtime update.** The gateway keeps client connections open and starts an isolated copy of the new build. Running turns, approvals, queued messages, background tasks and active swarm workers stay with their existing process. New sessions use the new runtime after it passes startup checks. Each old session moves over when idle. A failed startup leaves the previous build serving requests.
+- **Gateway update.** If the gateway itself changes, clients reconnect briefly. The replacement gateway reads `runtimes.json` and reconnects to the existing processes over private Unix sockets. The previous runtime keeps its Agent connections.
+- **Incompatible update.** A breaking change to the internal protocol or shared storage format requires an idle restart. Changes to server settings such as the access token or listening address also wait for idle. Agent toggles still take effect immediately. `service update --timeout 30` limits the idle wait to 30 minutes. Direct `binaryd upgrade` refuses incompatible builds. Bump `PROTOCOL` or `STORAGE` in `server/src/control.ts` when older runtimes cannot safely coexist.
 
-A restart that does interrupt something gives running turns up to 30 seconds to end, and the next binaryd resumes what was still cut off, telling Claude so.
+`status` shows the gateway PID, the active build and any draining processes with their session IDs. The service keeps a separate copy of code and dependencies under `$BINARY_HOME/runtimes` for each live version. Allow space for overlapping builds. The gateway removes old copies after use. `service uninstall` stops managed runtimes only when idle. Killing the gateway alone leaves them running.
 
 ### Building the app
 
@@ -127,7 +135,7 @@ To undo: quit Binary, rename `Binary` back to `Binary Electron`, then rename the
 ## Managing remote servers
 
 1. Install Node.js 20+ and Claude Code on the server, and sign in using Claude Code's own flow: run `claude` once to log in; on headless machines, use `claude setup-token` to create a long-lived token and set it as the `CLAUDE_CODE_OAUTH_TOKEN` environment variable. Binary never reads or stores these credentials.
-2. Deploy and install as a service (copies the source, runs `npm ci` on the server to install the platform's SDK and Claude Code and builds, all next to the running version; then waits until a restart interrupts nothing, switches to the new version, installs or restarts the launchd / systemd service, and finally prints the token; `--now` skips the wait):
+2. Deploy and install as a service (copies the source, runs `npm ci` on the server to install the platform's SDK and Claude Code and builds, all next to the running version; then applies the service update described above and prints the token. `--now` skips the wait for a legacy service):
 
    ```bash
    server/scripts/deploy.sh devbox

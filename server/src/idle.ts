@@ -5,6 +5,7 @@
 
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
+import { call, socket, type GatewayStatus } from './control.js';
 import { splitHostPort, type Config } from './config.js';
 
 interface Listed {
@@ -14,13 +15,16 @@ interface Listed {
   live?: boolean;
   tasks?: { type: string; description: string; ambient?: boolean }[];
   queued?: unknown[];
+  swarm?: { running: number; waiting: number };
+  pending?: number;
 }
 
 /** What keeps a session from being restarted now, or '' when nothing does. */
 export function busyReason(s: Listed): string {
-  if (!s.live) return '';
+  if (!s.live) return s.queued?.length ? 'messages queued' : '';
   if (s.state === 'running' || s.state === 'starting') return 'turn running';
-  if (s.state === 'waiting') return 'waiting for approval';
+  if (s.state === 'waiting' || s.pending) return 'waiting for approval';
+  if (s.swarm?.running || s.swarm?.waiting) return 'active swarm';
   const tasks = (s.tasks ?? []).filter((t) => !t.ambient);
   if (tasks.length) return `${tasks.length} background task${tasks.length > 1 ? 's' : ''} (${tasks.map((t) => t.description || t.type).join('; ')})`;
   if (s.queued?.length) return 'messages queued';
@@ -60,7 +64,7 @@ function get(cfg: Config, path: string): Promise<unknown> {
  * and a queued message starting the next can look idle for a moment), false
  * after timeoutMs. Only an initially absent service can skip the API check.
  */
-export async function waitIdle(cfg: Config, opts: { timeoutMs?: number; everyMs?: number; log?: (msg: string) => void } = {}): Promise<boolean> {
+export async function waitIdle(cfg: Config, opts: { gateway?: boolean; timeoutMs?: number; everyMs?: number; log?: (msg: string) => void } = {}): Promise<boolean> {
   const log = opts.log ?? ((m: string) => console.log(m));
   const every = opts.everyMs ?? 3_000;
   const deadline = opts.timeoutMs ? Date.now() + opts.timeoutMs : Infinity;
@@ -71,7 +75,16 @@ export async function waitIdle(cfg: Config, opts: { timeoutMs?: number; everyMs?
   for (;;) {
     let now: string;
     try {
-      const { sessions } = (await get(cfg, '/api/v1/sessions')) as { sessions: Listed[] };
+      let sessions: Listed[];
+      if (opts.gateway) {
+        // The configured port or token may already have changed on disk.
+        const state = await call<GatewayStatus>(socket(cfg.dir), 'status');
+        sessions = [state.active, ...state.draining].flatMap(r =>
+          r.sessions.map(id => ({ id, live: true, state: 'running' })));
+        if (state.installing || state.changing) sessions.push({ id: 'updating', live: true, state: 'running' });
+      } else {
+        ({ sessions } = await get(cfg, '/api/v1/sessions') as { sessions: Listed[] });
+      }
       initial = false;
       const busy = sessions.map((s) => [s, busyReason(s)] as const).filter(([, r]) => r).map(([s, r]) => `  ${s.title || s.id.slice(0, 8)}: ${r}`);
       quiet = busy.length ? 0 : quiet + 1;
@@ -81,7 +94,7 @@ export async function waitIdle(cfg: Config, opts: { timeoutMs?: number; everyMs?
       // A busy daemon may time out under load. Never infer idle from a
       // failed probe, even if the previous successful check was quiet.
       quiet = 0;
-      if (initial && (err as NodeJS.ErrnoException).code === 'ECONNREFUSED') {
+      if (!opts.gateway && initial && (err as NodeJS.ErrnoException).code === 'ECONNREFUSED') {
         if (++absent >= 2) return true;
       } else {
         initial = false;

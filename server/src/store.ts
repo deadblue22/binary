@@ -82,7 +82,7 @@ export class Store {
   private data: StoreFile = { sessions: {} };
   private timer?: NodeJS.Timeout;
 
-  constructor(dir: string) {
+  constructor(private readonly dir: string, private writable = true, private readonly ownsFile?: () => boolean) {
     this.path = join(dir, 'sessions.json');
     try {
       const parsed = JSON.parse(readFileSync(this.path, 'utf8')) as StoreFile;
@@ -178,7 +178,28 @@ export class Store {
     return true;
   }
 
+  // A warming or draining runtime has its own in-memory view, but only
+  // the active runtime may replace sessions.json.
+  get active(): boolean { return this.writable; }
+
+  suspend(): void {
+    this.flush();
+    this.writable = false;
+  }
+
+  activate(reload: boolean): void {
+    if (reload) this.data = new Store(this.dir, false).data;
+    this.writable = true;
+  }
+
+  importSession(record: SessionRecord): void {
+    if (JSON.stringify(this.data.sessions[record.id]) === JSON.stringify(record)) return;
+    this.data.sessions[record.id] = record;
+    this.schedule();
+  }
+
   private schedule(): void {
+    if (!this.writable) return;
     if (this.timer) return;
     this.timer = setTimeout(() => this.flush(), 500);
   }
@@ -186,6 +207,7 @@ export class Store {
   flush(): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
+    if (!this.writable || (this.ownsFile && !this.ownsFile())) return;
     writeFileAtomic(this.path, JSON.stringify(this.data, null, 2) + '\n', 0o600);
   }
 }

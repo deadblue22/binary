@@ -6,10 +6,8 @@
 # - dist/Binary.app (macOS, `make app`), when client-electron/ (or the
 #   translations it takes from client/Resources) changed; relaunched if it
 #   was running from there.
-# - binaryd, when server/ changed; its service is restarted once that
-#   interrupts nothing, if the service runs this checkout. When dependencies
-#   changed, it waits for that before `npm install`, which replaces files the
-#   running server uses.
+# - binaryd, when server/ changed. Installed gateways run isolated builds;
+#   only legacy processes still use dependencies in this checkout.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$(pwd -P)
@@ -50,16 +48,14 @@ if [ "$(uname)" = Darwin ] && [ -d "$APP" ] && changed client-electron client/Re
 fi
 
 if [ -f "$MAIN" ] && changed server; then
-  WHEN=--when-idle
   if changed server/package.json server/package-lock.json; then
-    "$BIN" wait-idle
+    "$BIN" status >/dev/null 2>&1 || "$BIN" wait-idle
     (cd server && npm install --no-audit --no-fund && npm run build)
-    WHEN=
   else
     (cd server && npm run build)
   fi
   if service_here; then
-    "$BIN" service restart $WHEN
+    "$BIN" service update
   else
     echo "binaryd rebuilt; restart it to run the new version (no service runs this checkout)"
   fi

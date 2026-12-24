@@ -34,12 +34,14 @@ export function launchdPlist(v: ServiceVars): string {
     <string>serve</string>
     <string>--home</string>
     <string>${xml(v.home)}</string>
+    <string>--gateway</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key><string>${xml(v.path)}</string>
   </dict>
   <key>RunAtLoad</key><true/>
+  <key>AbandonProcessGroup</key><true/>
   <key>KeepAlive</key><true/>
   <key>ExitTimeOut</key><integer>60</integer>
   <key>StandardOutPath</key><string>${xml(v.log)}</string>
@@ -56,12 +58,12 @@ Description=Binary server for Claude Code sessions
 After=network-online.target
 
 [Service]
-ExecStart=${q(v.node)} ${q(v.script)} serve --home ${q(v.home)}
+ExecStart=${q(v.node)} ${q(v.script)} serve --home ${q(v.home)} --gateway
 Environment=${q('PATH=' + v.path)}
 Restart=on-failure
 RestartSec=3
-# Signal binaryd alone first: it lets running turns end, then stops its claude processes.
-KillMode=mixed
+# Runtimes survive gateway restarts. The CLI stops them explicitly on uninstall.
+KillMode=process
 TimeoutStopSec=60
 
 [Install]

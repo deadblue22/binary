@@ -474,8 +474,59 @@ export class Manager implements SessionHost, SessionToolHost {
     return [...this.sessions.values()].filter(s => (backend(s.id) ?? 'claude') === a);
   }
 
+  private readonly remote = new Map<string, Summary>();
+
+  // Approvals, queued follow-ups and non-ambient background work must
+  // stay with their original SDK / RPC connection, even between turns.
+  private busy(s: Session): boolean {
+    return !!(s.queued.length || s.busyTasks || s.pendingCount || ['running', 'starting', 'waiting'].includes(s.state) ||
+      (s instanceof AgentSession && (s.swarm?.running || s.swarm?.waiting)));
+  }
+
+  runtimeBusy(): string[] {
+    return [...this.sessions.values()].filter(s => this.busy(s)).map(s => s.id);
+  }
+
+  installingAgent(): boolean {
+    return this.agentInfo().some(a => this.upgrader.isUpgrading(a.id));
+  }
+
+  async closeIdle(ids?: string[]): Promise<void> {
+    const busy = new Set(this.runtimeBusy());
+    await Promise.all([...this.sessions.values()]
+      .filter(s => (!ids || ids.includes(s.id)) && !busy.has(s.id) && (s.live || s instanceof AgentSession))
+      .map(s => s.stop()));
+  }
+
+  // A read-only warmup indexes transcripts without writing tags or titles.
+  // Revisit those entries after the authoritative store has been loaded.
+  finishWarmup(): void {
+    for (const info of this.infos.values()) {
+      if (this.remote.has(info.sessionId)) continue;
+      this.captureTitle(info);
+      void this.applyStoredTag(info);
+    }
+  }
+
+  setRemote(summaries: Summary[]): void {
+    const removed = new Set(this.remote.keys());
+    for (const sum of summaries) {
+      removed.delete(sum.id);
+      if (JSON.stringify(this.remote.get(sum.id)) === JSON.stringify(sum)) continue;
+      this.remote.set(sum.id, sum);
+      this.markDirty(sum.id);
+    }
+    for (const id of removed) {
+      this.remote.delete(id);
+      // The previous owner's process can still be in the last agent poll.
+      // It has already stopped, so don't advertise it as an external holder.
+      this.agents.delete(id);
+      this.markDirty(id);
+    }
+  }
+
   private busySessions(a: Agent) {
-    return this.agentSessions(a).filter(s => s.queued.length || s.busyTasks || s.pendingCount || ['running', 'starting', 'waiting'].includes(s.state));
+    return this.agentSessions(a).filter(s => this.busy(s));
   }
 
   async configureAgent(value: string, enabled: boolean) {
@@ -483,7 +534,7 @@ export class Manager implements SessionHost, SessionToolHost {
     if (typeof enabled !== 'boolean') throw new HttpError(400, T('unknownAgent'));
     if (this.upgrader.isUpgrading(a)) throw new HttpError(409, T('agentUpgrading', { agent: a }));
     const sessions = this.agentSessions(a);
-    if (!enabled && this.busySessions(a).length) {
+    if (!enabled && (this.busySessions(a).length || [...this.remote.keys()].some(id => (backend(id) ?? 'claude') === a))) {
       throw new HttpError(409, T('agentBusy'));
     }
     this.registry.configure(a, enabled);
@@ -661,6 +712,7 @@ export class Manager implements SessionHost, SessionToolHost {
         const s = this.sessions.get(info.sessionId);
         if (s && !s.cwd && info.cwd) s.cwd = info.cwd;
         this.noteMessageTime(info);
+        if (!this.store.active || this.remote.has(info.sessionId)) continue;
         this.captureTitle(info);
         await this.applyStoredTag(info);
       }
@@ -1164,7 +1216,7 @@ export class Manager implements SessionHost, SessionToolHost {
     if (!minutes || minutes <= 0) return;
     for (const s of this.sessions.values()) {
       // Background work (a dev server, a monitor, a subagent) keeps it open.
-      if (s.live && s.state === 'idle' && s.pendingCount === 0 && s.busyTasks === 0 && Date.now() - s.lastActive > minutes * 60_000) {
+      if (s.live && s.state === 'idle' && !this.busy(s) && Date.now() - s.lastActive > minutes * 60_000) {
         this.log(`session ${s.id} idle for ${minutes}m, stopping agent`);
         void s.stop();
       }
@@ -1195,7 +1247,7 @@ export class Manager implements SessionHost, SessionToolHost {
       if (turn || tasks.length || s.queued.length) cut.push({ id: s.id, turn, tasks, queued: s.queued });
     }
     try {
-      saveInterrupted(this.cfg.dir, cut);
+      if (this.store.active) saveInterrupted(this.cfg.dir, cut);
       if (cut.length) this.log(`recorded ${cut.length} session(s) to resume after restart`);
     } catch (err) {
       this.log(`could not record sessions to resume: ${(err as Error).message}`);
@@ -1427,6 +1479,8 @@ export class Manager implements SessionHost, SessionToolHost {
   }
 
   summary(id: string): Summary | undefined {
+    const remote = this.remote.get(id);
+    if (remote) return remote;
     const info = this.infos.get(id);
     const rec = this.store.get(id);
     const s = this.sessions.get(id);
@@ -1562,7 +1616,7 @@ export class Manager implements SessionHost, SessionToolHost {
   }
 
   summaries(multi = true): Summary[] {
-    const ids = new Set([...this.infos.keys(), ...this.store.all().map((r) => r.id)]);
+    const ids = new Set([...this.remote.keys(), ...this.infos.keys(), ...this.store.all().map((r) => r.id)]);
     if (multi) for (const id of this.registry.threads.keys()) ids.add(id);
     const out: Summary[] = [];
     for (const id of ids) {
@@ -1684,7 +1738,7 @@ export class Manager implements SessionHost, SessionToolHost {
     const src = this.store.get(id);
     const info = this.infos.get(id);
     if (s instanceof AgentSession) {
-      if (s.busy) throw new HttpError(409, T('agentBusy'));
+      if (s.busy || this.remote.has(id)) throw new HttpError(409, T('agentBusy'));
       await this.registry.ready(s.agent);
       if (!this.registry.info[s.agent].canFork) throw new HttpError(409, T('agentUnavailable', { agent: s.agent }));
       checkFiles(s.agent, images);
@@ -1791,10 +1845,9 @@ export class Manager implements SessionHost, SessionToolHost {
         await renameSession(id, title);
         await s.noteOwnWrite();
         this.pendingTitles.set(id, title);
-        this.store.update(id, (r) => delete r.title);
-      } else {
-        this.store.update(id, (r) => (r.title = title));
       }
+      // A runtime handoff can happen before the next transcript scan.
+      this.store.update(id, (r) => (r.title = title));
     }
     if (u.tag !== undefined) {
       const tag = u.tag.trim();
