@@ -358,7 +358,7 @@ exports.run = async ({ win, evaluate, openSettings }) => {
 
   const tab = (name) => `[...document.querySelectorAll('.settings-tab')].find(t => t.textContent === '${name}')`;
   await sclick(tab('Sidebar'));
-  const elsewhere = `document.querySelector('.sidebar-settings input[aria-label="Hide Sessions Running in Other Apps"]')`;
+  const elsewhere = `document.querySelector('.sidebar-settings input[aria-label="Hide Sessions from Other Apps"]')`;
   await suntil('sidebar preferences', `return document.querySelectorAll('.sidebar-settings input').length === 7 && !!${elsewhere}`);
   await S(`${elsewhere}.click(); return true`);
   await until('settings hide sessions running in other apps', `return B.sidebar.organizer.hideRunningElsewhere && !B.sidebar.organizer.hideExternalHistory`);

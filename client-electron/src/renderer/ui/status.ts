@@ -6,6 +6,10 @@ import type { Holder, SessionState, Summary } from '../../shared/wire.ts';
 import { tr } from '../../shared/i18n.ts';
 import { esc } from './html.ts';
 
+// A Claude transcript imported from another process is still writable. Its
+// origin is independent of live holders and of the other agents' handoff flag.
+export const externalClaude = (s: Summary) => (!s.agent || s.agent === 'claude') && s.agentSource === 'External';
+
 /** The raw state; read-only history that older servers marked external counts as idle. */
 export function status(s: Summary): SessionState {
   if (s.state === 'external' && s.requiresHandoff && !s.external) return 'idle';

@@ -351,6 +351,28 @@ test('hide running elsewhere uses the displayed status, preserves approvals and 
   assert.deepEqual(ids(m).sort(), ['local', 'remote']);
 });
 
+test('other-app filter includes idle Claude imports without turning them into running or read-only sessions', () => {
+  const { m, org } = model();
+  const imported = sum('import', { agentSource: 'External', managed: true });
+  m.setSessions('A', [imported, sum('binary'), sum('legacy', { managed: false })]);
+  assert.equal(sessionActivity(imported), 'idle');
+  org.set('hideRunningElsewhere', true);
+  assert.deepEqual(ids(m).sort(), ['binary', 'legacy']);
+  assert.deepEqual(m.serverStats('A'), { total: 2, pending: 0, busy: 0 });
+  m.setQuery('import');
+  assert.deepEqual(ids(m), []);
+  m.upsert('A', { ...imported, state: 'external', external: { holder: 'other', busy: true } });
+  assert.deepEqual(m.serverStats('A'), { total: 2, pending: 0, busy: 0 });
+  assert.deepEqual(ids(m), []);
+  m.upsert('A', { ...imported, pending: 1 });
+  assert.deepEqual(ids(m), ['import']);
+  m.upsert('A', { ...imported, state: 'running', live: true });
+  assert.deepEqual(m.serverStats('A'), { total: 3, pending: 0, busy: 1 });
+  m.upsert('A', { ...imported, agentSource: undefined });
+  assert.deepEqual(ids(m), ['import']);
+  assert.deepEqual(m.serverStats('A'), { total: 3, pending: 0, busy: 0 });
+});
+
 test('search: local matches and content hits, flat with snippets; stale hits are not shown', () => {
   const { m } = model([{ id: 'A', name: 'A' }]);
   m.setSessions('A', [sum('one', { title: 'Fix login' }), sum('two', { cwd: '/w/login-page' }), sum('abc123', { title: 'x' }), sum('four', { title: 'other' })]);

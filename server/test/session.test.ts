@@ -433,3 +433,21 @@ test('a compacted session pages back from the SDK summary to the original search
   assert.equal(page.entries[0].blocks?.[0].text, 'before-compact-needle');
   assert.equal(page.hasMore, false);
 });
+
+test('Claude import stays external until Binary actually starts it, including after stop', async t => {
+  const h = await harness();
+  t.after(() => h.close());
+  const id = randomUUID();
+  writeTranscript(h.configDir, h.cwd, id, [transcriptLine(id, h.cwd, randomUUID(), null, 'user', 'outside prompt')]);
+  await h.manager.refreshList();
+  await h.manager.update(id, { title: 'reviewed in Binary' });
+  const s = h.manager.session(id)!;
+  assert.equal(h.manager.summary(id)?.agentSource, 'External');
+  await s.send('continue');
+  await waitFor('resumed turn', () => s.state === 'idle' && lines(s).includes('assistant text:echo: continue'));
+  assert.notEqual(h.manager.summary(id)?.agentSource, 'External');
+  await s.stop();
+  assert.equal(h.manager.store.get(id)?.agentSource, 'Binary');
+  assert.notEqual(h.manager.summary(id)?.agentSource, 'External');
+  assert.ok(!h.manager.store.get(id)?.created, 'resume did not rewrite the creator');
+});

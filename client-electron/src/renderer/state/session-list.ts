@@ -24,7 +24,7 @@
 import type { SearchResult, SearchSnippet, SubagentInfo, Summary } from '../../shared/wire.ts';
 import { JUST_NOW_S } from '../ui/format.ts';
 import { isDone as titleIsDone, isOpenTitle, titleStatus } from '../ui/title-status.ts';
-import { busyTasks, isUnseen, shownState, status } from '../ui/status.ts';
+import { busyTasks, externalClaude, isUnseen, shownState, status } from '../ui/status.ts';
 import { Organizer, standardCompare, type OrgChange, type SessionSort } from './sidebar-organizer.ts';
 
 export const RECENT_WINDOW_MS = 3 * 86400_000;
@@ -130,6 +130,8 @@ export function isRecent(s: Summary, pinned: boolean, now: number): boolean {
 }
 // Match the displayed purple state. Handoff history and actionable approvals stay visible.
 const runningElsewhere = (s: Summary) => s.state === 'external' && !s.pending && !s.requiresHandoff && shownState(s) === 'external';
+const idleImportedClaude = (s: Summary) => externalClaude(s) && !s.live && !s.pending && !s.queued?.length &&
+  !s.requiresHandoff && shownState(s) === 'idle';
 const isBusyNode = (s: Summary) => {
   const st = shownState(s);
   return st === 'running' || st === 'starting' || st === 'waiting' || st === 'external';
@@ -261,6 +263,7 @@ export interface ServerEntry {
   pending: number;
   busy: number;
   elsewhere: number;
+  idleImports: number;
   /** Nodes hidden as mirrors here. */
   mirrors: Set<Node>;
   /** Group names in use here, with counts. */
@@ -532,7 +535,7 @@ export class SessionListModel {
     for (const { id, name, os } of list) {
       let e = this.byId.get(id);
       if (!e) {
-        e = { id, name, online: false, os, nodes: new Map(), children: new Map(), extraParents: new Map(), older: 0, showingOlder: false, pending: 0, busy: 0, elsewhere: 0, mirrors: new Set(), groups: new Map(), projects: { starred: [], names: {} }, subagents: new Map(), supportsSubagents: true };
+        e = { id, name, online: false, os, nodes: new Map(), children: new Map(), extraParents: new Map(), older: 0, showingOlder: false, pending: 0, busy: 0, elsewhere: 0, idleImports: 0, mirrors: new Set(), groups: new Map(), projects: { starred: [], names: {} }, subagents: new Map(), supportsSubagents: true };
         this.byId.set(id, e);
         changed = true;
       }
@@ -688,6 +691,7 @@ export class SessionListModel {
     e.pending += sign * n.s.pending;
     if (isBusyNode(n.s)) e.busy += sign;
     if (runningElsewhere(n.s)) e.elsewhere += sign;
+    else if (idleImportedClaude(n.s)) e.idleImports += sign;
     const g = groupOf(n.s);
     if (g) {
       const c = (e.groups.get(g) ?? 0) + sign;
@@ -973,7 +977,7 @@ export class SessionListModel {
     const matches = !this.q || !!hit || (this.searchScope === 'titles' ? s.title.toLowerCase().includes(this.q)
       : this.searchScope === 'all' && matchesQuery(s, this.q));
     const base = (!this.serverScope || e.id === this.serverScope) && !n.hidden && matches &&
-      !(org.hideExternalHistory && isExternalHistory(s)) && !(org.hideRunningElsewhere && runningElsewhere(s)) &&
+      !(org.hideExternalHistory && isExternalHistory(s)) && !(org.hideRunningElsewhere && (runningElsewhere(s) || idleImportedClaude(s))) &&
       !(org.activityView && !this.q && !this.activity.size && n.archived);
     const agentOk = !this.agent || agent === this.agent;
     const stateOk = !this.activity.size || this.activity.has(act);
@@ -1320,7 +1324,8 @@ export class SessionListModel {
     if (!e) return { total: 0, busy: 0, pending: 0 };
     const hidden = this.hiddenMirrors(server);
     const other = this.org.hideRunningElsewhere ? e.elsewhere - hidden.filter(n => runningElsewhere(n.s)).length : 0;
-    return { total: e.nodes.size - hidden.length - other, busy: e.busy - hidden.filter(n => isBusyNode(n.s)).length - other, pending: e.pending };
+    const idle = this.org.hideRunningElsewhere ? e.idleImports - hidden.filter(n => idleImportedClaude(n.s)).length : 0;
+    return { total: e.nodes.size - hidden.length - other - idle, busy: e.busy - hidden.filter(n => isBusyNode(n.s)).length - other, pending: e.pending };
   }
 
   // ---- display blocks --------------------------------------------------------------------------

@@ -230,7 +230,7 @@ The list uses the device’s local calendar. **Today** and **Yesterday** come fi
 | Pulsing purple | Another program (Claude desktop app, tmux, terminal, IDE) is running this turn |
 | Red | The last start or run failed |
 
-Running includes active turns in other programs and ongoing subagents or workflows. On Mac, **Filter by status → Hide Sessions Running in Other Apps** hides purple sessions until the external turn ends. The same option is in **Settings → Sidebar**. Pending approvals and imported history remain visible. Both green indicators have separate filters. Check the tooltip or **Held by** in the info panel to see which program has the session open.
+Running includes active turns in other programs and ongoing subagents or workflows. On Mac, **Filter by status → Hide Sessions from Other Apps** hides active external turns and Claude conversations created elsewhere that Binary has never run. The same option is in **Settings → Sidebar**. Opening or renaming a conversation leaves its source unchanged. Resuming it in Binary brings it back. The separate **Hide External History** option controls read-only agent history. Both green indicators have separate filters. Check the tooltip or **Held by** in the info panel to see which program has the session open.
 
 Each session takes a single row; activity descriptions and errors are in the tooltip and the info panel.
 

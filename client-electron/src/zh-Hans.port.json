@@ -10,7 +10,7 @@
   "Every server in the backup is already here": "备份里的服务器都已添加",
   "File": "文件",
   "Help": "帮助",
-  "Hide Sessions Running in Other Apps": "隐藏正在其他应用中运行的会话",
+  "Hide Sessions from Other Apps": "隐藏其他应用的会话",
   "Images and documents": "图片和文档",
   "Import": "导入",
   "Import 1 server from the backup?": "从备份导入 1 个服务器？",

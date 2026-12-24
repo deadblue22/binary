@@ -59,6 +59,7 @@ test('Session card rows appear only with their data', () => {
   assert.equal(M.worktreeText(sum()), undefined);
   assert.equal(M.sourceText(sum({ agentSource: 'Codex desktop' })), 'Codex desktop');
   assert.equal(M.sourceText(sum()), undefined);
+  assert.equal(M.sourceText(sum({ agentSource: 'External' })), 'another app');
   assert.equal(M.serverHelp('http://x:1'), 'http://x:1');
   assert.equal(M.serverHelp('http://x:1', { hostname: 'h', os: 'darwin', arch: 'arm64', version: '1.2' }), 'http://x:1\nh · darwin/arm64 · binaryd 1.2');
   assert.equal(M.heldByText(sum()), undefined);

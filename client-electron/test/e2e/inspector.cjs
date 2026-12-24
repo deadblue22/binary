@@ -97,6 +97,14 @@ exports.run = async ({ win, evaluate }) => {
   if (!(await js(`return !!${card('Session')}.querySelector('.icard-body')`))) throw new Error('Session starts closed');
   log('cards:', order.join(' · '), '(Actions folded)');
   await shot('1-cards');
+  // The sandbox transcript was created by a different process. Reading it
+  // must preserve its source and keep the actual state idle.
+  await until('Claude import source', `return ${rowValue('Source')} === 'another app' && B.inspector.inspected.value?.state === 'idle'`);
+  await js(`B.sidebar.organizer.set('hideRunningElsewhere', true); return true`);
+  await until('import hidden without closing it', `return B.list.indexOf(B.selection.value) < 0 && B.session()?.id === ${S(agents)}`);
+  await js(`B.sidebar.organizer.set('hideRunningElsewhere', false); return true`);
+  await until('import restored', `return B.list.indexOf(B.selection.value) >= 0`);
+  log('idle Claude import is marked as another app, hidden and restored without takeover');
 
   // 2. Toggled with the sessionInfo action (the setting, persisted in appearance.json), on again.
   await js(`B.runAction('sessionInfo'); return true`);

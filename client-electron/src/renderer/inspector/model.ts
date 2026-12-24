@@ -8,7 +8,7 @@ import { tr } from '../../shared/i18n.ts';
 import type { AgentId, BackgroundTask, SubagentInfo, Summary } from '../../shared/wire.ts';
 import { holdIcon, holdOf, holdShortName, holdWorking, nativeId, statusText } from '../composer/format.ts';
 import { JUST_NOW_S, locale, path, relative, relativeFuture } from '../ui/format.ts';
-import { busyTasks, shownState, status } from '../ui/status.ts';
+import { busyTasks, externalClaude, shownState, status } from '../ui/status.ts';
 import { AGENT_PREVIEW, shownAgents } from '../state/session-list.ts';
 
 // ---- the column ---------------------------------------------------------------------------------
@@ -99,7 +99,7 @@ export function worktreeText(s: Summary, home?: string): { value: string; help: 
  * `agentSource` alone.
  */
 export function sourceText(s: Summary): string | undefined {
-  return s.agentSource || undefined;
+  return externalClaude(s) ? tr('another app') : s.agentSource || undefined;
 }
 
 /** The Server row's tooltip: the URL, then "host · os/arch · binaryd version" once the server answered. */

@@ -3,7 +3,7 @@
 
 import { tr, locale } from '../../shared/i18n.ts';
 import type { SessionState, Summary } from '../../shared/wire.ts';
-import { agentTasks, shownState, stateLabel, status } from '../ui/status.ts';
+import { agentTasks, externalClaude, shownState, stateLabel, status } from '../ui/status.ts';
 import { relative } from '../ui/format.ts';
 import { providerName, providerOf, type SubagentInfo } from '../state/session-list.ts';
 import type { Activity } from '../state/session-list.ts';
@@ -49,6 +49,7 @@ export function sessionTooltip(s: Summary, o: { viewOnly: boolean; children: num
   if (o.viewOnly) lines.push(viewOnlyText(s));
   const held = holdText(s);
   if (held) lines.push(held);
+  else if (externalClaude(s)) lines.push(tr('Source') + ' · ' + tr('another app'));
   if (s.activity) lines.push(s.activity);
   else if (s.requiresHandoff || (status(s) === 'external' && !hold(s))) lines.push(statusText(s));
   if (status(s) === 'error' && s.error) lines.push(s.error);

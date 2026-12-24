@@ -20,6 +20,10 @@ test('a "Title:" first line becomes the session title, without the body', async 
     const id = session(h.configDir, h.cwd, 'Title: Fix the flaky login test\n\nThe test fails on CI only, …');
     await h.manager.refreshList();
     const sum = h.manager.summary(id)!;
+    assert.equal(sum.agentSource, 'External', 'automatically storing a title does not mean Binary ran the session');
+    assert.equal(sum.state, 'idle');
+    assert.equal(sum.external, undefined);
+    assert.equal(sum.requiresHandoff, undefined);
     assert.equal(render(sum.title), 'Fix the flaky login test');
     assert.equal(sum.preview, 'Title: Fix the flaky login test The test fails on CI only, …');
     assert.equal(h.manager.store.get(id)?.title, 'Fix the flaky login test', 'kept, so it need not be derived again');

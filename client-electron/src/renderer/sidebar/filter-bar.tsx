@@ -57,7 +57,7 @@ export function FilterBar() {
       { id: 'all', label: tr('All statuses'), enabled: activity.size > 0 || organizer.hideRunningElsewhere },
       ...ACTIVITIES.map(a => ({ id: 'st:' + a, label: `${activityLabel(a)}  ${states.get(a) ?? 0}`, checked: activity.has(a) })),
       { type: 'separator' },
-      { id: 'hideElsewhere', label: tr('Hide Sessions Running in Other Apps'), checked: organizer.hideRunningElsewhere },
+      { id: 'hideElsewhere', label: tr('Hide Sessions from Other Apps'), checked: organizer.hideRunningElsewhere },
     ] });
     items.push({ type: 'submenu', label: tr('Sort'), items: SORTS.map(s => ({ id: 'sort:' + s, label: sortLabel(s), checked: organizer.sort === s })) });
     const id = await showMenu(items, el);

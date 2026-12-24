@@ -143,7 +143,7 @@ exports.run = async ({ win, evaluate }) => {
   await until('filter cleared', `return !B.list.activity.size`);
   log('status filter: Idle from the menu, cleared from the summary row');
 
-  pickLabel('Filter by status', 'Hide Sessions Running in Other Apps');
+  pickLabel('Filter by status', 'Hide Sessions from Other Apps');
   await click(`document.querySelector('.fb-menu')`);
   await until('hide other apps', `return B.sidebar.organizer.hideRunningElsewhere`);
   pickLabel('Filter by status', 'All statuses');

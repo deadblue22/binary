@@ -540,6 +540,12 @@ export class Manager implements SessionHost, SessionToolHost {
    * just to ask: with no session running, the last list read stays.
    */
   onStarted(s: Session, models: unknown[] | undefined): void {
+    // Remember a successful Claude resume even if it ends before context usage arrives.
+    const rec = this.store.get(s.id);
+    if (!backend(s.id) && !rec?.created && rec?.agentSource !== 'Binary' && this.infos.has(s.id)) {
+      this.store.update(s.id, r => { r.agentSource = 'Binary'; });
+      this.markDirty(s.id);
+    }
     if (!this.closing && models?.length && this.store.setModels(models)) {
       this.broadcastGlobal(event('models', { models }));
     }
@@ -1458,6 +1464,12 @@ export class Manager implements SessionHost, SessionToolHost {
       messages: 0,
       managed: rec !== undefined,
     };
+    // Capturing an imported Claude title also creates a store record.
+    // Only Binary creation, a successful resume or a previous Binary turn
+    // establishes local ownership. A transcript alone implies no live PID.
+    if (!a && info && !rec?.created && !rec?.context && rec?.agentSource !== 'Binary') {
+      sum.agentSource = 'External';
+    }
     if (a) {
       sum.agent = a;
       sum.agentSource = rec?.agentSource || thread?.source || a;

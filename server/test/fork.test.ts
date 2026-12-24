@@ -22,6 +22,7 @@ test('a session held elsewhere is reported as idle-but-held, and forks into a co
     await h.manager.refreshAgents();
     const held = h.manager.summary(id)!;
     assert.equal(held.state, 'external');
+    assert.equal(held.agentSource, 'External');
     assert.deepEqual(held.external, { busy: false, holder: 'other' });
     // A process that was opened just now but is idle is not activity.
     assert.ok(Date.parse(held.updatedAt) < Date.now() - 3000_000, held.updatedAt);
@@ -32,6 +33,7 @@ test('a session held elsewhere is reported as idle-but-held, and forks into a co
     assert.equal(copy.parentId, id);
     assert.equal(copy.cwd, h.cwd);
     assert.equal(copy.external, undefined);
+    assert.notEqual(copy.agentSource, 'External');
     const s = h.manager.session(copy.id)!;
     await waitFor('the copy answers', () => s.state === 'idle' && s.log.entries.some((e) => e.kind === 'result'));
     const texts = s.log.entries.flatMap((e) => (e.blocks ?? []).map((b) => `${e.kind}:${String(b.text ?? '')}`));
