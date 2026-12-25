@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { GitHubIssueDetails } from '../src/shared/github-issue.ts';
 import type { GitHubReference } from '../src/shared/github-refs.ts';
-import { GitHubIssueCache, issueDetails, issueLoader, LIFETIME_MS, referencesHeading, referenceUrl, visibleReferences, type IssueSource } from '../src/renderer/github/issues.ts';
+import { GitHubIssueCache, issueDetails, issueLoader, keepReferenceOrder, LIFETIME_MS, referencesHeading, referenceUrl, visibleReferences, type IssueSource } from '../src/renderer/github/issues.ts';
 import { GitHubDirect, GH_PATHS } from '../src/main/github.ts';
 import { pullRequestSvg, stateIconHtml } from '../src/renderer/github/state-icon.ts';
 
@@ -138,7 +138,32 @@ test('cache: a failed batch releases unresolved rows and preserves completed loo
   assert.ok(cache.details(rows[1]));
 });
 
-test('visible: the 5 most recently updated, then by status (open, draft, merged, closed, unknown)', () => {
+test('cache: staggered responses settle together for the next refresh, including failures', async () => {
+  const rows = [ref('a/a', '1'), ref('a/a', '2')];
+  let now = 1000;
+  const pending: boolean[] = [];
+  const cache = new GitHubIssueCache(async (_, receive) => {
+    receive('a/a#2', null);
+    pending.push(cache.pending(rows));
+    now += 5000;
+    receive('a/a#1', det());
+    pending.push(cache.pending(rows));
+  }, () => now);
+  assert.ok(cache.pending(rows));
+  await cache.refresh(rows);
+  assert.equal(cache.refreshDelay(rows), LIFETIME_MS);
+  now += LIFETIME_MS;
+  await cache.refresh(rows);
+  assert.deepEqual(pending, [true, false, true, false]);
+});
+
+test('holding the order keeps the same targets while history adds rows and identifies PRs', () => {
+  const rows = [ref('a/a', '3'), ref('b/b', '1'), ref('a/a', '1')];
+  const next = [ref('a/a', '2'), ref('A/a', '1', 'PR'), ref('b/b', '1')];
+  assert.deepEqual(keepReferenceOrder(next, rows), [next[2], next[1], next[0]]);
+});
+
+test('visible: preview is the first five by status then most recently updated', () => {
   const d: Record<string, GitHubIssueDetails> = {
     '1': det({ status: 'closed', updatedAt: 10 }),
     '2': det({ status: 'open', updatedAt: 9 }),
@@ -149,9 +174,11 @@ test('visible: the 5 most recently updated, then by status (open, draft, merged,
   };
   const rows = ['6', '1', '2', '3', '4', '5', '7'].map((n) => ref('a/a', n));
   const of = (r: GitHubReference) => d[r.number];
-  assert.deepEqual(visibleReferences(rows, false, of).map((r) => r.number), ['5', '2', '4', '3', '1']);
+  assert.deepEqual(visibleReferences(rows, false, of).map((r) => r.number), ['5', '2', '6', '4', '3']);
   assert.deepEqual(visibleReferences(rows, true, of).map((r) => r.number), ['5', '2', '6', '4', '3', '1', '7']);
-  // Ties (no details) by id.
+  const ties = [ref('A/a', '9'), ref('a/a', '12'), ref('a/a', '100')];
+  assert.deepEqual(visibleReferences(ties, false, () => det()).map(r => r.number), ['100', '12', '9']);
+  // Ties (no details) by repository, then numeric ID.
   assert.deepEqual(visibleReferences([ref('b/b', '1'), ref('a/a', '2')], false, () => undefined).map((r) => r.repository), ['a/a', 'b/b']);
 });
 

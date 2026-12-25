@@ -160,15 +160,20 @@ exports.run = async ({ win, evaluate }) => {
   // Switch with shared GitHub lookups still in flight. The returning session
   // also has a positive subagent count before its roster becomes available.
   await js(`const net = window.__binaryNet, invoke = net.invoke.bind(net);
-    const p = window.__panels = { attempts: 0, issues: 0, count: 30, restore: () => net.invoke = invoke };
+    const p = window.__panels = { attempts: 0, issues: 0, count: 241, restore: () => net.invoke = invoke };
     const gate = new Promise(resolve => p.release = resolve);
+    const tail = new Promise(resolve => p.finish = resolve);
+    p.preview = () => [...document.querySelectorAll('.gh-num')].slice(0, 5).map(el => el.textContent).join(',');
     net.invoke = async (method, args) => {
       if (method === 'githubReferences') return { needsHistory: false, references: Array.from({ length: p.count },
         (_, i) => ({ repository: 'test/inspector', number: String(i + 1), kind: 'Issue' })) };
       if (method === 'githubIssue') {
         p.issues++;
         await gate;
-        return { title: 'Resolved ' + args[2], state: 'open', updated_at: new Date().toISOString() };
+        const n = Number(args[2]);
+        if (n > 24) await tail;
+        const open = [6, 17, 29, 100, 206, 242].includes(n);
+        return { title: 'Resolved ' + n, state: open ? 'open' : 'closed', updated_at: new Date((open ? 0 : 1000) + n).toISOString() };
       }
       if (method === 'subagents' && args[1] === ${S(agents)}) {
         p.attempts++;
@@ -185,14 +190,27 @@ exports.run = async ({ win, evaluate }) => {
     return true`);
   await until('pending rows after switch', `return window.__panels.attempts && document.querySelectorAll('.gh-row').length === 5`);
   await js(`window.__panels.release(); return true`);
-  await until('resolved GitHub titles after switch', `return window.__panels.issues === 30 &&
+  await until('resolved GitHub titles after switch', `return window.__panels.issues === 28 &&
     [...document.querySelectorAll('.gh-title')].filter(e => e.textContent.startsWith('Resolved ')).length === 5`, 5000);
-  log('all 30 shared lookups resolved without folding the card');
+  if (await js('return window.__panels.preview()') !== '#1,#2,#3,#4,#5') throw new Error('partial responses reshuffled the preview');
+  await js(`document.querySelector('.gh-list').dispatchEvent(new MouseEvent('mouseenter'));
+    window.__panels.finish(); return true`);
+  await until('resolved while hovering', 'return window.__panels.issues === 241');
+  if (await js('return window.__panels.preview()') !== '#1,#2,#3,#4,#5') throw new Error('links moved under pointer');
+  await js(`document.querySelector('.gh-list').dispatchEvent(new MouseEvent('mouseleave')); return true`);
+  await until('status then updated across all references', "return window.__panels.preview() === '#206,#100,#29,#17,#6'");
+  await js("document.querySelector('.gh-more').click(); return true");
+  await until('expanded keeps preview', `return document.querySelectorAll('.gh-row').length === 241 &&
+    window.__panels.preview() === '#206,#100,#29,#17,#6'`);
+  await js("document.querySelector('.gh-more').click(); return true");
+  await until('collapsed to preview', "return document.querySelectorAll('.gh-row').length === 5");
+  log('241 shared lookups: stable during loading and hover, same top five when expanded');
   await js(`window.__panels.count++;
     window.__panels.updates = setInterval(() => B.session().rowsVersion.value++, 80);
     return true`);
-  await until('new reference during continuous updates', `return window.__panels.issues === 31 &&
-    document.querySelector('.gh-refs')?.closest('.icard').querySelector('.icard-count')?.textContent === '31'`, 3000);
+  await until('new reference during continuous updates', `return window.__panels.issues === 242 &&
+    window.__panels.preview() === '#242,#206,#100,#29,#17' &&
+    document.querySelector('.gh-refs')?.closest('.icard').querySelector('.icard-count')?.textContent === '242'`, 3000);
   await js(`clearInterval(window.__panels.updates); return true`);
   log('new references appear during continuous transcript updates');
   await until('subtasks recovered without toggling', `return !!document.querySelector('.inspector .itask-title')`, 8000);

@@ -124,6 +124,15 @@ export class GitHubIssueCache {
     return this.lookup(r)?.details;
   }
 
+  /** Failed lookups count as settled. Shared requests may outlive the view that started them. */
+  pending(rows: GitHubReference[]): boolean {
+    void this.revision.value;
+    return rows.some(r => {
+      const id = referenceId(r);
+      return this.loading.has(id) || !this.lookups.has(id);
+    });
+  }
+
   /** Looks up the rows not loading and not fresh; forgets expired lookups of rows no longer shown. */
   async refresh(rows: GitHubReference[]): Promise<void> {
     const date = this.now();
@@ -135,8 +144,12 @@ export class GitHubIssueCache {
     for (const r of pending) this.loading.add(referenceId(r));
     const visible = new Set(rows.map(referenceId));
     for (const [id, l] of this.lookups) if (l.expiresAt <= date && !visible.has(id) && !this.loading.has(id)) this.lookups.delete(id);
+    // Expire the batch together so the next refresh won't re-sort once per response.
+    const batch: Lookup[] = [];
     const receive = (id: string, details: GitHubIssueDetails | null) => {
-      this.lookups.set(id, { details, expiresAt: this.now() + LIFETIME_MS });
+      const lookup = { details, expiresAt: this.now() + LIFETIME_MS };
+      this.lookups.set(id, lookup);
+      batch.push(lookup);
       this.loading.delete(id);
       this.revision.value = this.revision.peek() + 1;
     };
@@ -149,6 +162,8 @@ export class GitHubIssueCache {
         if (this.loading.has(id)) receive(id, null);
       }
     }
+    const expiresAt = this.now() + LIFETIME_MS;
+    for (const l of batch) l.expiresAt = expiresAt;
   }
 
   /** How long until the first of the rows' lookups expires (ms). */
@@ -166,28 +181,35 @@ export class GitHubIssueCache {
 
 type DetailsOf = (r: GitHubReference) => GitHubIssueDetails | null | undefined;
 
-/**
- * The rows to show (GitHubReference.visible): the most recently updated
- * first (ties by id), the first 5 unless expanded, then grouped by status
- * (open, draft, merged, closed, unknown) keeping that order within a status.
- */
+/** Preserve positions during a scan, a batch of lookups or pointer interaction.
+ * Keep current row data (e.g. a newly identified PR) and append new IDs. */
+export function keepReferenceOrder(rows: GitHubReference[], previous: GitHubReference[]): GitHubReference[] {
+  if (!previous.length || previous === rows) return rows;
+  const added = new Map(rows.map(r => [referenceId(r), r]));
+  const kept: GitHubReference[] = [];
+  for (const old of previous) {
+    const id = referenceId(old);
+    const current = added.get(id);
+    if (current) kept.push(current);
+    added.delete(id);
+  }
+  return kept.concat([...added.values()]);
+}
+
+/** Sort the entire set before taking the preview, so expanding never replaces the first five. */
 export function visibleReferences(rows: GitHubReference[], expanded: boolean, details: DetailsOf): GitHubReference[] {
-  const updated = (r: GitHubReference) => details(r)?.updatedAt ?? -Infinity;
-  const recent = rows.slice().sort((a, b) => {
-    const l = updated(a);
-    const r = updated(b);
-    if (l === r) {
-      const x = referenceId(a);
-      const y = referenceId(b);
-      return x < y ? -1 : x > y ? 1 : 0;
-    }
-    return l > r ? -1 : 1;
+  const ranked = rows.map(row => {
+    const d = details(row);
+    return { row, rank: d ? STATUS_RANK[d.status] : Infinity, updated: d?.updatedAt ?? -Infinity };
   });
-  const rank = (r: GitHubReference) => {
-    const d = details(r);
-    return d ? STATUS_RANK[d.status] : Number.MAX_SAFE_INTEGER;
-  };
-  return recent.slice(0, expanded ? recent.length : PREVIEW_COUNT).sort((a, b) => rank(a) - rank(b));
+  ranked.sort((a, b) => {
+    if (a.rank !== b.rank) return a.rank - b.rank;
+    if (a.updated !== b.updated) return b.updated - a.updated;
+    const x = a.row.repository.toLowerCase();
+    const y = b.row.repository.toLowerCase();
+    return x < y ? -1 : x > y ? 1 : Number(b.row.number) - Number(a.row.number);
+  });
+  return (expanded ? ranked : ranked.slice(0, PREVIEW_COUNT)).map(r => r.row);
 }
 
 /** "Pull Requests", "Issues" or "Issues and PRs" by the kinds listed. */

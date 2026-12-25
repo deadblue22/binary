@@ -22,7 +22,7 @@ import { net, servers } from '../state/servers.ts';
 import { bridge, hasBridge } from '../ui/bridge.ts';
 import { relative } from '../ui/format.ts';
 import { Button } from '../ui/kit.ts';
-import { GitHubIssueCache, issueLoader, PREVIEW_COUNT, referenceId, referencesHeading, referenceUrl, visibleReferences, type IssueSource, type Lookup } from './issues.ts';
+import { GitHubIssueCache, issueLoader, keepReferenceOrder, PREVIEW_COUNT, referenceId, referencesHeading, referenceUrl, visibleReferences, type IssueSource, type Lookup } from './issues.ts';
 import { stateIconHtml } from './state-icon.ts';
 
 /** How long rows wait after a change before the list asks for its references again. */
@@ -164,7 +164,7 @@ export function GitHubReferences({ session, card }: GitHubReferencesProps) {
   const details = (r: GitHubReference) => cache.details(r);
   const body = (
     <div class="gh-refs">
-      {rows.length > 0 && <ReferenceList key={session.server + '|' + session.id} rows={rows} cache={cache} />}
+      {rows.length > 0 && <ReferenceList key={session.server + '|' + session.id} rows={rows} cache={cache} scanning={hasEarlier && connected && !failed} />}
       {failed ? (
         <Button compact class="gh-retry" onClick={() => setAttempt((n) => n + 1)}>{tr('Retry loading earlier references')}</Button>
       ) : hasEarlier ? (
@@ -175,11 +175,21 @@ export function GitHubReferences({ session, card }: GitHubReferencesProps) {
   return card({ title: referencesHeading(rows, details), count: rows.length, children: body });
 }
 
-function ReferenceList({ rows, cache }: { rows: GitHubReference[]; cache: GitHubIssueCache }) {
+function ReferenceList({ rows, cache, scanning }: { rows: GitHubReference[]; cache: GitHubIssueCache; scanning: boolean }) {
   const [expanded, setExpanded] = useState(false);
-  const visible = visibleReferences(rows, expanded, (r) => cache.details(r));
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const previous = useRef<GitHubReference[]>([]);
+  const hold = scanning || hovered || focused || cache.pending(rows);
+  const ordered = hold ? keepReferenceOrder(rows, previous.current) : visibleReferences(rows, true, r => cache.details(r));
+  useLayoutEffect(() => { previous.current = ordered; }, [ordered]);
+  const visible = expanded ? ordered : ordered.slice(0, PREVIEW_COUNT);
   return (
-    <div class="gh-list">
+    <div class="gh-list"
+      onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}
+      onFocusIn={e => setFocused((e.target as Element).matches('.gh-row'))}
+      onFocusOut={() => setFocused(false)}
+    >
       {visible.map((r) => (
         <ReferenceRow key={referenceId(r)} row={r} lookup={cache.lookup(r)} />
       ))}

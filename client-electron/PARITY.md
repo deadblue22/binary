@@ -489,7 +489,7 @@ Conventions:
   - `done` Kind resolution: PR tries `pulls` first. An issue that is really a PR is re-read as a pull.
   - `done` At most 4 at a time, 15 s timeout. A 5-minute cache, failures included.
   - `done` Status: merged, closed, draft, open.
-- `done` List: the 5 most recently updated, then a stable sort open → draft → merged → closed → unknown. "See all" / "Show fewer".
+- `done` List: open → draft → merged → closed → unknown, newest update first within each status. Preview the first 5. Keep positions while scanning, loading or interacting with a row. "See all" / "Show fewer".
 - Row:
   - `done` A link to github.com, minimum 26 pt, hover background.
   - `done` A state icon; the PR icon is a hand-drawn branch glyph with 4 variants (SVG needed).
