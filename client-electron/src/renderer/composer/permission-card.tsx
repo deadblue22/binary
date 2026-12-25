@@ -127,7 +127,6 @@ function ToolCard({ req, ctl, busy, respond, setDefault }: { req: PermissionRequ
         ? <TextField value={reason} onValue={setReason} placeholder={tr('Reason (optional, told to Claude)')} class="perm-reason" disabled={busy} />
         : <span class="perm-scope">{c.scopeNote}</span>}>
         <Button disabled={busy} onClick={() => void respond(deny(reason))}>{tr('Deny')}</Button>
-        <span class="perm-gap" />
         {c.alwaysAllow && <Button disabled={busy} help={describeSuggestions(req.suggestions)} onClick={() => void respond(alwaysAllow())}>{tr('Always Allow')}</Button>}
         <Button kind="primary" disabled={busy} help={tr('Allow (⌘↩)')} onClick={() => void respond(allow())}>{c.allowLabel}</Button>
       </FieldAndButtons>

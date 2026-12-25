@@ -338,6 +338,23 @@ exports.run = async ({ win, evaluate }) => {
   await type('ask permission one');
   key('Return');
   await until('permission card', `return document.querySelector('.perm-card .perm-title')?.textContent === 'Write wants permission'`, 20000);
+  async function checkPermissionButtons(count) {
+    const aligned = await js(`const row = document.querySelector('.perm-tool .k-field-buttons');
+      const buttons = [...row.querySelectorAll('button')];
+      const check = () => {
+        const boxes = buttons.map(b => b.getBoundingClientRect());
+        return boxes.length === ${count} && Math.abs(boxes.at(-1).right - row.getBoundingClientRect().right) < 1 &&
+          boxes.slice(1).every((b, i) => b.top === boxes[i].top && Math.abs(b.left - boxes[i].right - 8) < 1);
+      };
+      const wide = check();
+      // Fit all buttons but leave less than the field's 180px minimum beside them.
+      row.style.width = buttons.reduce((width, b) => width + b.offsetWidth + 8, 64) + 'px';
+      const narrow = check() && buttons[0].getBoundingClientRect().top >= row.querySelector('input').getBoundingClientRect().bottom;
+      row.style.removeProperty('width');
+      return { wide, narrow };`);
+    if (!aligned.wide || !aligned.narrow) throw new Error('permission button alignment: ' + JSON.stringify(aligned));
+  }
+  await checkPermissionButtons(3);
   await shot('g5-permission');
   const always = await js(`return [...document.querySelectorAll('.perm-card button')].find((b) => b.textContent === 'Always Allow')?.title`);
   if (!/Accept edits/.test(always || '')) throw new Error('Always Allow tooltip ' + always);
@@ -368,6 +385,15 @@ exports.run = async ({ win, evaluate }) => {
   }
   await until('the reason in the result', `return ${reasonShown}`, 3000);
   log('permission: denied with a reason ("denied: not this file" in the tool result)');
+
+  // Bash with no Always Allow suggestion, as in the two-button tool card.
+  await js(`ctl.handle({ type: 'permission', permission: { id: 'bash-layout', toolName: 'Bash',
+    createdAt: new Date().toISOString(), input: { command: 'pwd' } } }); return true`);
+  await until('Bash permission', `return document.querySelector('.perm-title')?.textContent === 'Bash wants permission'`);
+  await checkPermissionButtons(2);
+  if (shots) await js(`await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))); return true`);
+  await shot('g5-bash');
+  await js(`ctl.handle({ type: 'permission_resolved', id: 'bash-layout' }); return true`);
 
   // 9. A question card, from a fake event (the fake agent asks no questions); the answer is the decision sent.
   await js(`window.__answers = null; ctl.respond = async (req, d) => { window.__answers = d; ctl.permissions.value = ctl.permissions.value.filter((p) => p.id !== req.id); return true; };
