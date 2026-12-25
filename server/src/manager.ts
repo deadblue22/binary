@@ -2,6 +2,7 @@
 // ones are running elsewhere through Claude Code's session records, owns the runtime
 // Session objects and fans out list changes.
 
+import { loadPush, type Push } from './push.js';
 import { AgentRegistry, asAgent, backend, type Agent, type AgentInfo } from './agents.js';
 import { AgentSession, checkFiles } from './agent-session.js';
 import { AgentUpgrader } from './agent-upgrade.js';
@@ -413,6 +414,7 @@ export class Manager implements SessionHost, SessionToolHost {
   /** Slash commands only a terminal can run, as sessions' init messages name them. */
   private terminalCommands = new Set<string>();
   private tempDirs: string[];
+  readonly push?: Push;
   readonly logFn: (msg: string) => void;
 
   constructor(
@@ -421,6 +423,7 @@ export class Manager implements SessionHost, SessionToolHost {
     readonly opts: ManagerOptions,
   ) {
     this.logFn = opts.log ?? ((m) => console.log(`${new Date().toISOString()} ${m}`));
+    this.push = loadPush(cfg, this.logFn);
     this.claudeVersion = opts.claudeVersion;
     this.registry = new AgentRegistry(cfg, opts.env, () => {
       this.refreshAgentsList = true;
@@ -1466,6 +1469,8 @@ export class Manager implements SessionHost, SessionToolHost {
 
   markDirty(id: string): void {
     this.dirty.add(id);
+    const session = this.sessions.get(id);
+    if (session && !this.remote.has(id) && !this.closing) this.push?.observe(session);
   }
 
   private flushDirty(): void {

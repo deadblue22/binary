@@ -383,3 +383,11 @@ test('seen: marked from any client, only moves forward, kept across restarts', a
   store.pruneSeen((x) => x !== id);
   assert.notEqual(store.seenAt(id), later);
 });
+
+test('push registration requires authentication and an enabled provider', async () => {
+  for (const method of ['PUT', 'DELETE']) {
+    assert.equal((await call(method, '/api/v1/push', {}, null)).status, 401);
+    assert.equal((await call(method, '/api/v1/push', {})).status, 404);
+  }
+  assert.equal((await call('GET', '/api/v1/info')).json.pushTopic, undefined);
+});

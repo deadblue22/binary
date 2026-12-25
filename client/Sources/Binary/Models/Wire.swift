@@ -5,6 +5,7 @@ import Foundation
 struct ServerInfo: Decodable, Sendable {
     var agents: [AgentInfo]?
     var githubIssueDetails: Bool?
+    var pushTopic: String? = nil
     var name: String
     var hostname: String
     var os: String

@@ -2,6 +2,7 @@
 // updates. Wire-compatible with the original Go server. Human-readable text
 // in responses and events follows the client's Accept-Language (zh or en).
 
+import { registration } from './push.js';
 import { AgentSession, checkFiles } from './agent-session.js';
 import { asAgent } from './agents.js';
 import { execFile } from 'node:child_process';
@@ -163,6 +164,7 @@ export function createHandler(o: ApiOptions): (req: IncomingMessage, res: Server
       ...(multi(req) && { agents: m.agentInfo() }),
       name: o.name,
       githubIssueDetails: true,
+      pushTopic: m.push?.topic,
       fastMode: true,
       hostname: hostname(),
       os: process.platform,
@@ -179,6 +181,16 @@ export function createHandler(o: ApiOptions): (req: IncomingMessage, res: Server
       ...(m.cachedAgentUsage() && { agentUsage: m.cachedAgentUsage() }),
     }),
   );
+
+  for (const method of ['PUT', 'DELETE']) {
+    route(method, '/api/v1/push', async ({ req, lang }) => {
+      if (!m.push) throw new ApiFailure(404, T('notFound'));
+      const input = registration.safeParse(await readJSON(req));
+      if (!input.success) throw new ApiFailure(400, T('badRequest', { detail: 'Invalid push registration' }));
+      m.push.register(input.data, lang, method === 'DELETE');
+      return ok({ registered: method === 'PUT' });
+    });
+  }
 
   route('GET', '/api/v1/github/issue', async ({ url }) => {
     const repository = url.searchParams.get('repository') ?? '';

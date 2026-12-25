@@ -245,4 +245,4 @@ client/iOS/
 - The history API doesn't provide per-turn effort or cost; the sidebar's last model and preview are available only after the session has been viewed or run by Binary.
 - Reconciling large transcripts rereads them in full, throttled by read time, so they update less promptly than incremental reads would.
 - Claude Code doesn't record parent/child relations between sessions; `parentId` comes from Binary's own records and the Claude desktop app's session records, and sessions started manually in a terminal have no parent/child relations.
-- The iOS app gets no push notifications (that would need a push service and a paid developer account): once iOS suspends it, it learns what happened when it comes back to the foreground.
+- For a development-signed iOS build with APNs enabled, GET /info advertises pushTopic on configured servers. PUT and DELETE /push register and remove a device token and client-side server UUID. The runtime owning a live session sends approval, completion and error alerts directly to APNs. Other connections rely on local notifications until iOS suspends the app.

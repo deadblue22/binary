@@ -27,6 +27,9 @@ final class ServerStore {
     private(set) var servers: [ServerConfig] = []
     private(set) var connections: [UUID: ServerConnection] = [:]
 
+    @ObservationIgnored var onConnected: ((ServerConnection) -> Void)?
+    @ObservationIgnored var onRemoving: ((ServerConnection) -> Void)?
+
     /// Forwarded to every connection; used for notifications.
     @ObservationIgnored var onTransition: ((ServerConnection, SessionSummary?, SessionSummary) -> Void)? {
         didSet { for c in connections.values { c.onTransition = onTransition } }
@@ -66,6 +69,8 @@ final class ServerStore {
 
     func update(_ config: ServerConfig) {
         guard let i = servers.firstIndex(where: { $0.id == config.id }) else { return }
+        if servers[i].url != config.url || servers[i].token != config.token,
+           let old = connections[config.id] { onRemoving?(old) }
         servers[i] = config
         save()
         connections[config.id]?.stop()
@@ -73,6 +78,7 @@ final class ServerStore {
     }
 
     func remove(_ id: UUID) {
+        if let old = connections[id] { onRemoving?(old) }
         servers.removeAll { $0.id == id }
         connections[id]?.stop()
         connections[id] = nil
@@ -86,6 +92,7 @@ final class ServerStore {
 
     private func connect(_ config: ServerConfig) {
         let conn = ServerConnection(config: config)
+        conn.onConnected = { [weak self] c in self?.onConnected?(c) }
         conn.onTransition = onTransition
         conn.onLayout = { [weak self] c, l in self?.layoutObservers.forEach { $0(c, l) } }
         connections[config.id] = conn

@@ -4,6 +4,7 @@ import UserNotifications
 
 @main
 struct BinaryPhoneApp: App {
+    @UIApplicationDelegateAdaptor(PhoneDelegate.self) private var delegate
     @State private var store = ServerStore()
     @State private var nav = Navigation()
     @State private var appearance = AppearanceStore()
@@ -29,6 +30,21 @@ struct BinaryPhoneApp: App {
                     PerfProbe.shared.start()
                 }
         }
+    }
+}
+
+final class PhoneDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UNUserNotificationCenter.current().delegate = PhoneNotifier.shared
+        return true
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken data: Data) {
+        PhoneNotifier.shared.register(data.map { String(format: "%02x", $0) }.joined())
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        NSLog("APNs registration failed: %@", error.localizedDescription)
     }
 }
 
@@ -63,24 +79,68 @@ final class PhoneNotifier: NSObject, UNUserNotificationCenterDelegate {
     private weak var store: ServerStore?
     private weak var nav: Navigation?
     private var attached = false
+    private var pendingSelection: SessionRef?
+    private var token: String?
+    private var registered = Set<UUID>()
+    private var requests: [UUID: Task<Void, Never>] = [:]
     /// Set from the scene phase: notifications are only for when the app isn't in front.
     var active = true
 
     func attach(store: ServerStore, nav: Navigation) {
         self.store = store
         self.nav = nav
+        if let ref = pendingSelection {
+            nav.selection = ref
+            pendingSelection = nil
+        }
         guard !attached else { return }
         attached = true
         store.onTransition = { [weak self] conn, old, new in self?.transition(conn, old, new) }
         let center = UNUserNotificationCenter.current()
-        center.delegate = self
         guard DebugHooks.env["BINARY_NO_NOTIFICATIONS"] != "1" else { return }
-        center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+        store.onConnected = { [weak self] conn in self?.sync(conn) }
+        store.onRemoving = { [weak self] conn in self?.sync(conn, remove: true) }
+        Task {
+            if (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) == true {
+                #if BINARY_APNS
+                UIApplication.shared.registerForRemoteNotifications()
+                #endif
+            }
+        }
+    }
+
+    func register(_ token: String) {
+        self.token = token
+        for conn in store?.orderedConnections ?? [] { sync(conn) }
+    }
+
+    private func sync(_ conn: ServerConnection, remove: Bool = false) {
+        let id = conn.id
+        requests[id]?.cancel()
+        guard let token, let api = conn.api, let topic = conn.info?.pushTopic,
+              topic == Bundle.main.bundleIdentifier else {
+            registered.remove(id)
+            return
+        }
+        let body = ["server": id.uuidString, "token": token]
+        struct Reply: Decodable { var registered: Bool }
+        if remove {
+            registered.remove(id)
+            Task { let _: Reply? = try? await api.send("DELETE", "/push", body: body) }
+            return
+        }
+        requests[id] = Task {
+            let reply: Reply? = try? await api.send("PUT", "/push", body: body)
+            guard !Task.isCancelled else { return }
+            requests[id] = nil
+            if reply?.registered == true { registered.insert(id) }
+            else { registered.remove(id) }
+        }
     }
 
     private func transition(_ conn: ServerConnection, _ old: SessionSummary?, _ new: SessionSummary) {
         updateBadge()
-        guard let old, !active else { return }
+        guard let old, !active, !registered.contains(conn.id) else { return }
         if new.pending > old.pending {
             post(conn, new, title: tr("Needs approval"), body: new.activity ?? new.title)
         } else if old.status.isBusy && new.status == .idle && new.live {
@@ -116,7 +176,9 @@ final class PhoneNotifier: NSObject, UNUserNotificationCenterDelegate {
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
                 if let server, let session {
-                    self.nav?.selection = SessionRef(server: server, session: session)
+                    let ref = SessionRef(server: server, session: session)
+                    if let nav = self.nav { nav.selection = ref }
+                    else { self.pendingSelection = ref }
                 }
             }
             completionHandler()
@@ -124,6 +186,11 @@ final class PhoneNotifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        DispatchQueue.main.async { completionHandler([.banner, .sound]) }
+        let remote = notification.request.trigger is UNPushNotificationTrigger
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                completionHandler(remote && self.active ? [] : [.banner, .sound])
+            }
+        }
     }
 }

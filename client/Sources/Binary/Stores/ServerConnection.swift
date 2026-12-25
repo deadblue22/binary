@@ -75,6 +75,7 @@ final class ServerConnection: Identifiable {
     private(set) var supportsSubagents = true
 
     /// Called when a session's state changes, for notifications.
+    @ObservationIgnored var onConnected: ((ServerConnection) -> Void)?
     @ObservationIgnored var onTransition: ((ServerConnection, SessionSummary?, SessionSummary) -> Void)?
     /// Pinned, archived and group order as the server keeps them; nil until it
     /// sends them (older servers never do).
@@ -121,7 +122,9 @@ final class ServerConnection: Identifiable {
                 guard let self else { return }
                 do {
                     let info: ServerInfo = try await api.get("/info")
+                    try Task.checkCancellation()
                     self.info = info
+                    self.onConnected?(self)
                     if let u = info.usage { self.usage = u }
                     if let a = info.agentUsage { self.agentUsage.merge(a) { _, new in new } }
                     self.status = .online

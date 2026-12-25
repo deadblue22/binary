@@ -190,6 +190,24 @@ sudo tailscale serve --bg --https 7350 http://127.0.0.1:7350
 
 Then in the app, Settings → Add Server → Paste from Clipboard takes what `binaryd token` prints (with Universal Clipboard, copy it on the Mac); change the URL to `https://<machine>.<tailnet>.ts.net:7350` and Test Connection.
 
+**Optional iOS push notifications.** For direct installs from a paid developer team, set the local signing defaults once in this checkout. Replace TEAMID with the team ID shown in Apple Developer.
+
+```bash
+git config --local binary.iosTeam TEAMID
+git config --local binary.iosPush 1
+client/scripts/build-ios.sh --device
+```
+
+The build uses a development provisioning profile, even for Release. Check its expiry and reinstall with the same team and bundle ID before it expires. Changing teams normally creates a separate app with separate settings. Use `BINARY_APNS=0` to build without the push entitlement.
+
+In Apple Developer, create a **Sandbox, Topic Specific** APNs key limited to this bundle ID. On each trusted binaryd host that should send alerts, create `$BINARY_HOME/apns` (default `~/.binary/apns`, mode 0700). Store the downloaded key as `key.p8` and add `config.json` in that directory, both mode 0600. Keep the key outside the repo and the app. Substitute the exact IDs and bundle ID:
+
+```json
+{"teamId":"TEAMID","keyId":"KEYID","topic":"dev.binary.ios.teamid","environment":"development"}
+```
+
+Start the updated server with those files present. If adding or changing configuration on the same running build, use `./server/bin/binaryd upgrade --force` on a managed server to load it. Allow notifications on the phone and connect over HTTPS. The app registers its device token with each matching server over the authenticated API. Registrations renew on connection and expire after 30 days without refresh. APNs receives an event label and server and session IDs for navigation. Alerts omit message text, project paths and tool details. Tapping an alert opens the session. The server needs outbound HTTPS to `api.sandbox.push.apple.com`.
+
 **How it differs from the Mac client:**
 
 | | |
@@ -197,7 +215,7 @@ Then in the app, Settings → Add Server → Paste from Clipboard takes what `bi
 | Layout | Session list → conversation → subagent, as a navigation stack. Tap the title for the session menu (rename, child session, copy ID / resume command / directory, stop process); ⓘ opens the info panel as a sheet |
 | Session list | The sidebar's sections: pinned, groups across servers, each server's sessions, with child sessions and subagents nested under the count at the end of a row; one line per session, plus what it's doing while it runs, waits or failed. Swipe right to pin, left to archive; long press for groups, rename and the rest; Show and Sort → Group Order… to drag groups into order; pull down to reconnect |
 | Message box | Return inserts a new line; send with the button. + attaches from Photos or pastes an image from the clipboard. Permission mode, model and effort sit below it and scroll sideways |
-| Background | iOS cuts an app's connections soon after it leaves the screen. For the short time it still runs (about 30 seconds), approvals, finished turns and errors notify as on the Mac; coming back reconnects and catches up. There are no push notifications |
+| Background | Configured servers send APNs alerts for approvals, finished turns and errors. Other servers use local notifications while iOS still allows the app to run. Returning to the app reconnects and catches up. |
 | Not on iOS | Menu keyboard shortcuts, drag and drop, multiple selection, Finder actions; files linked in messages open in the preview sheet only |
 
 The app keeps its settings, projects and cache in its own container, in the same files as the Mac client, separately from it.
@@ -455,7 +473,7 @@ The iOS app reads its own set for checking the UI in the simulator (see `client/
 - Claude in Chrome reaches the browser through the Claude in Chrome extension signed in to the same Claude account, not through the server's own screen: a session on one server can reach a browser on another machine signed in to the same account, and when several browsers are connected it uses the one picked last (Claude can list them and switch). Turn it off per server with `chrome: false`.
 - Sessions the Claude desktop app runs on other machines over SSH appear in the local list as mirrored transcripts and are view-only; so are sessions whose working directory no longer exists locally. To work with remote sessions, deploy binaryd on that machine and add it as a server; the local copies are then hidden automatically.
 - Binary.app has only an ad-hoc signature (no Developer ID, not notarized); if macOS blocks it on first launch, right-click it in Finder and choose "Open".
-- The iOS app gets no push notifications: once iOS suspends it in the background, it catches up when it comes back. Signed with a free Apple ID, it has to be installed again every 7 days.
+- Without APNs, the iOS app catches up on return after iOS suspends it. Signed with a free Apple ID, it has to be installed again every 7 days.
 
 ## License
 
