@@ -117,7 +117,11 @@ async function runTurn(msg) {
     emit(tr);
     persist({ type: 'user', uuid: tr.uuid, message: tr.message });
   }
-  if (text.includes('background')) {
+  if (text.includes('wake-parent')) {
+    emit({ type: 'system', subtype: 'background_tasks_changed', session_id: sid, uuid: randomUUID(), tasks: [
+      { task_id: 'agent_1', task_type: 'local_agent', description: 'Review' },
+    ] });
+  } else if (text.includes('background')) {
     emit({ type: 'system', subtype: 'background_tasks_changed', session_id: sid, uuid: randomUUID(), tasks: [
       { task_id: 'bash_1', task_type: 'local_bash', description: 'npm run dev' },
       { task_id: 'watch_1', task_type: 'monitor', description: 'file watcher', ambient: true },
@@ -180,6 +184,17 @@ rl.on('line', (line) => {
       appendFileSync(join(configDir, 'usage.log'), 'read\n');
       respond(msg.request_id, { subscription_type: 'max', rate_limits_available: true,
         rate_limits: { seven_day: { utilization: 37 }, five_hour: null } });
+    } else if (req.subtype === 'stop_task' && req.task_id === 'agent_1') {
+      // Use stop_task as a test latch. Delay the parent's first token across
+      // multiple gateway polls, just as a slow API request would.
+      emit({ type: 'system', subtype: 'task_notification', session_id: sid, uuid: randomUUID(), task_id: 'agent_1', status: 'completed', summary: 'Reviewed' });
+      emit({ type: 'system', subtype: 'background_tasks_changed', session_id: sid, uuid: randomUUID(), tasks: [] });
+      respond(msg.request_id);
+      setTimeout(() => {
+        const message = { role: 'user', content: '<task-notification><status>completed</status><summary>Reviewed</summary></task-notification>' };
+        emit({ type: 'user', session_id: sid, uuid: randomUUID(), message });
+        setTimeout(() => { turns.push({ message }); void pump(); }, 1200);
+      }, 1600);
     } else if (req.subtype === 'stop_task') {
       emit({ type: 'system', subtype: 'background_tasks_changed', session_id: sid, uuid: randomUUID(), tasks: [
         { task_id: 'watch_1', task_type: 'monitor', description: 'file watcher', ambient: true },

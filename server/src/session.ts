@@ -270,6 +270,10 @@ export class Session {
   context?: ContextUsage;
   /** Background work the process is running (shells, subagents, monitors…), by task id. */
   tasks = new Map<string, BackgroundTask>();
+  // A task can leave the SDK's task list before its notification starts the
+  // next turn. Protect that gap even when no user message is echoed.
+  private taskWakeUntil = 0;
+  get awaitingTaskTurn(): boolean { return this.live && Date.now() < this.taskWakeUntil; }
   /** Messages waiting for another program's turn on this session to end. */
   queued: QueuedMessage[] = [];
   /** Conversation messages our own processes wrote (by uuid). */
@@ -670,6 +674,7 @@ export class Session {
     if (this.proc !== proc) return;
     this.proc = undefined;
     this.lastExit = Date.now();
+    this.taskWakeUntil = 0;
     this.tasks.clear();
     this.cancelPending(T('processExited'));
     this.clearPartial();
@@ -978,14 +983,19 @@ export class Session {
         if (msg.parent_tool_use_id) return;
         if (msg.uuid) this.ownUuids.add(msg.uuid);
         const e = toEntry(msg, this.entryOpts);
-        if (e?.kind === 'user') {
+        // A synthetic task result may be hidden from the transcript, but
+        // Claude has consumed it as input and is already making a request.
+        const wake = !msg.isReplay && (e?.subtype === 'task_notification' ||
+          (msg.isSynthetic && firstText(msg).trimStart().startsWith('<task-notification>')));
+        if (e?.kind === 'user' || wake) {
           this.toRunning();
-          if (e.blocks?.[0]?.type === 'tool_result') this.activity = T('thinking');
+          if (wake || e?.blocks?.[0]?.type === 'tool_result') this.activity = T('thinking');
         }
         if (e) this.append([e]);
         break;
       }
       case 'result': {
+        this.taskWakeUntil = 0;
         const e = toEntry(msg);
         if (e) this.append([e]);
         if (msg.total_cost_usd) this.costUsd = msg.total_cost_usd;
@@ -1051,6 +1061,7 @@ export class Session {
         if (msg.state === 'running' && this.state !== 'waiting') this.state = 'running';
         else if (msg.state === 'requires_action') this.state = 'waiting';
         else if (msg.state === 'idle' && this.pending.size === 0) {
+          this.taskWakeUntil = 0;
           this.state = 'idle';
           this.activity = '';
         }
@@ -1083,6 +1094,12 @@ export class Session {
       case 'task_notification':
       case 'local_command_output':
       case 'informational': {
+        // Only a live top-level notification can wake this parent. An SDK
+        // notification alone need not start a turn, so bound the wait.
+        if (msg.subtype === 'task_notification' && !msg.parent_tool_use_id && !msg.reason &&
+            !msg.ambient && !msg.skip_transcript && !this.tasks.get(str('task_id'))?.ambient) {
+          this.taskWakeUntil = Date.now() + 90_000;
+        }
         const e = toEntry(msg);
         if (e) this.append([e]);
         return false;

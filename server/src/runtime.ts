@@ -15,10 +15,12 @@ export async function runtime(id: string, m: Manager, handler: RequestListener) 
   let role: 'standby' | 'active' | 'draining' = 'standby';
   let command = false;
   const snapshot = (ids: string[]): Snapshot => ({
+    usage: m.cachedUsage(),
     busy: m.runtimeBusy(),
     sessions: ids.map(key => ({ summary: m.summary(key)!, record: m.store.get(key) })).filter(row => row.summary),
   });
   const sync = (data: Snapshot) => {
+    m.importUsage(data.usage);
     const sums: Summary[] = [];
     for (const { summary, record } of data.sessions) {
       if (record) m.store.importSession(record);

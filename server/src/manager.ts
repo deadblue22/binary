@@ -481,7 +481,7 @@ export class Manager implements SessionHost, SessionToolHost {
   // Approvals, queued follow-ups and non-ambient background work must
   // stay with their original SDK / RPC connection, even between turns.
   private busy(s: Session): boolean {
-    return !!(s.queued.length || s.busyTasks || s.pendingCount || ['running', 'starting', 'waiting'].includes(s.state) ||
+    return !!(s.queued.length || s.busyTasks || s.awaitingTaskTurn || s.pendingCount || ['running', 'starting', 'waiting'].includes(s.state) ||
       (s instanceof AgentSession && (s.swarm?.running || s.swarm?.waiting)));
   }
 
@@ -1088,6 +1088,14 @@ export class Manager implements SessionHost, SessionToolHost {
 
   cachedUsage(): PlanUsage | undefined {
     return this.usage;
+  }
+
+  /** A draining Claude process may be the only one with a plan reading. */
+  importUsage(u?: PlanUsage): void {
+    if (!u?.available || !u.windows.length || !this.registry.enabled('claude')) return;
+    if (this.usage && this.usage.at >= u.at) return;
+    this.usage = u;
+    this.broadcastGlobal(event('usage', { usage: u }));
   }
 
   /** Other agents' plan usage, when known; sent beside Claude's `usage`. */

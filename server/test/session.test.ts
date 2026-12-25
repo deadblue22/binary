@@ -33,6 +33,27 @@ test('manual usage refresh without a conversation is shared, cached and does not
   assert.equal(readFileSync(join(h.configDir, 'usage.log'), 'utf8'), 'read\n');
 });
 
+test('a task notification protects the parent through a drain before its next token', async t => {
+  const h = await harness();
+  t.after(() => h.close());
+  const m = h.manager;
+  const { id } = await m.create({ cwd: h.cwd, prompt: 'wake-parent' });
+  const s = m.session(id)!;
+  await waitFor('background review', () => s.state === 'idle' && s.busyTasks === 1);
+  await s.stopTask('agent_1');
+  await waitFor('task left the list', () => s.busyTasks === 0);
+  assert.deepEqual(m.runtimeBusy(), [id]);
+  await m.closeIdle();
+  assert.ok(s.live);
+  await waitFor('parent consumed notification', () => s.state === 'running');
+  await m.closeIdle();
+  assert.ok(s.live);
+  await waitFor('parent finished', () => s.state === 'idle' && s.log.entries.filter(e => e.kind === 'result').length === 2);
+  assert.deepEqual(m.runtimeBusy(), []);
+  await m.closeIdle();
+  assert.equal(s.live, false);
+});
+
 test('without a session nothing starts claude; a starting session refreshes models', async () => {
   const h = await harness();
   try {

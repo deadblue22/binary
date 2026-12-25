@@ -5,6 +5,7 @@ import { createServer, request, type Server } from 'node:http';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Summary } from './manager.js';
+import type { PlanUsage } from './session.js';
 import type { SessionRecord } from './store.js';
 
 // Bump for incompatible control messages or shared persistent data respectively.
@@ -36,6 +37,7 @@ export function compatible(a: Build, b: Build): boolean {
 }
 
 export interface Snapshot {
+  usage?: PlanUsage;
   busy: string[];
   sessions: { summary: Summary; record?: SessionRecord }[];
 }

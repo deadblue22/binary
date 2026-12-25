@@ -6,6 +6,7 @@ import { createServer as http, get } from 'node:http';
 import { createServer as https } from 'node:https';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { activeAgents } from './claude.js';
 import { loadConfig, splitHostPort, writeFileAtomic, type Config } from './config.js';
 import { absent, build, call, compatible, control, root, socket, type Build, type Fleet, type Runtime, type Snapshot } from './control.js';
 import { Proxy } from './proxy.js';
@@ -107,10 +108,26 @@ export async function gateway(cfg: Config, claudeOverride?: string) {
     }
   }
 
+  // Older runtimes signal idle as soon as the last subagent disappears.
+  // Give the parent time to start streaming before retiring its process.
+  const waking = new Map<string, number>();
   async function collect(draining: Runtime[], release: string[] = []): Promise<Snapshot> {
     const parts = await Promise.all(draining.map(r =>
       call<Snapshot>(ctl(r), 'snapshot', { ids: r.sessions, release: r.sessions.filter(id => release.includes(id)) })));
-    return { busy: parts.flatMap(p => p.busy), sessions: parts.flatMap(p => p.sessions) };
+    const sessions = parts.flatMap(p => p.sessions);
+    const busy = new Set(parts.flatMap(p => p.busy));
+    const now = Date.now();
+    for (const { summary: s } of sessions) {
+      if (s.agent && s.agent !== 'claude') continue;
+      if (s.tasks?.some(t => !t.ambient && t.type === 'subagent')) waking.set(s.id, now + 90_000);
+      else if (s.state !== 'idle' || !s.live || (waking.get(s.id) ?? 0) <= now) waking.delete(s.id);
+      if (waking.has(s.id)) busy.add(s.id);
+    }
+    let usage: Snapshot['usage'];
+    for (const { usage: u } of parts) {
+      if (u?.available && u.windows.length && (!usage || u.at > usage.at)) usage = u;
+    }
+    return { busy: [...busy], sessions, usage };
   }
 
   async function upgrade(expected: Build, force = false) {
@@ -122,11 +139,14 @@ export async function gateway(cfg: Config, claudeOverride?: string) {
       await proxy.transfer(async () => {
         const draining = prev ? [...prev.draining] : [];
         try {
+          let idleOwner: Runtime | undefined;
           if (prev) {
             const sessions = await call<string[]>(ctl(prev.active), 'drain');
             if (sessions.length) draining.push({ ...prev.active, sessions });
+            else idleOwner = prev.active;
           }
-          const snapshot = await collect(draining);
+          // Include the previous owner's quota even with no live sessions.
+          const snapshot = await collect(idleOwner ? [...draining, idleOwner] : draining);
           // The manifest is the commit point. After a gateway crash the next
           // gateway can finish activation, or reactivate the previous owner.
           persist({ ...local, active, draining });
@@ -166,8 +186,19 @@ export async function gateway(cfg: Config, claudeOverride?: string) {
     const live = f.draining.filter(r => alive(r.pid));
     const snap = await collect(live);
     const idle = live.flatMap(r => r.sessions).filter(id => !snap.busy.includes(id));
-    const release = idle.filter(id => quiet.has(id));
+    let release = idle.filter(id => quiet.has(id));
     quiet = new Set(idle);
+    // A slow request can outlast the grace period. Cross-check Claude's
+    // process registry before asking the old runtime to close a live query.
+    const check = snap.sessions.filter(({ summary: s }) => release.includes(s.id) &&
+      s.live && !s.tasks?.length && (!s.agent || s.agent === 'claude'));
+    if (check.length) {
+      const agents = await activeAgents({});
+      for (const { summary: s } of check) {
+        if (agents.some(a => a.sessionId === s.id && a.status === 'busy')) quiet.delete(s.id);
+      }
+      release = release.filter(id => quiet.has(id));
+    }
     if (!release.length && live.length === f.draining.length) {
       await call(ctl(f.active), 'sync', snap);
       return;
