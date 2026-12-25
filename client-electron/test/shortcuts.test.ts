@@ -134,18 +134,20 @@ test('⌘+arrows: off removes every one, on restores the free defaults', () => {
   assert.deepEqual(full.keys('lowerEffort').map(chordText), ['cmd 1', 'cmd 2']);
 });
 
-test('plain P toggles pinning, can be reassigned or disabled, and leaves modified P alone', () => {
+test('pin defaults to ⌘P, leaves plain P free and respects saved assignments', () => {
   const s = new ShortcutSet();
   for (const platform of ['darwin', 'win32', 'linux']) {
-    const plain = chordFromKey(key({ key: 'p', code: 'KeyP' }), platform)!;
-    assert.equal(chordLabel(plain, platform), 'P');
-    assert.equal(s.owner(plain), 'togglePin');
+    const mac = platform === 'darwin';
+    const press = chordFromKey(key({ key: 'p', code: 'KeyP', metaKey: mac, ctrlKey: !mac }), platform)!;
+    assert.equal(chordLabel(press, platform), mac ? '⌘P' : 'Ctrl+P');
+    assert.equal(s.owner(press), 'togglePin');
     assert.equal(chordFromKey(key({ key: 'P', code: 'KeyP', shiftKey: true }), platform), null);
     assert.equal(chordFromKey(key({ key: 'p', code: 'KeyP', altKey: true }), platform), null);
   }
-  s.assign(chord('p'), 'togglePin', 0);
   assert.equal(s.index().has('p'), false);
   assert.equal(s.index().get('cmd p'), 'togglePin');
+  assert.equal(new ShortcutSet({ nextSession: ['cmd p'] }).index().get('cmd p'), 'nextSession');
+  assert.equal(new ShortcutSet({ togglePin: ['cmd y'] }).owner(chord('y')), 'togglePin');
   s.remove(chord('p'), 'togglePin');
   assert.deepEqual(new ShortcutSet(s.toJSON()).keys('togglePin'), []);
 });

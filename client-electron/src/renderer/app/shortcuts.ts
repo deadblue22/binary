@@ -67,6 +67,10 @@ export function installShortcuts(opts: { main: boolean }): () => void {
     }
     const id = chordIndex.value.get(chordText(c));
     if (!id) return;
+    if (id === 'togglePin' && e.repeat) {
+      e.preventDefault();
+      return;
+    }
     if (opts.main) {
       if (!isActionEnabled(id)) return;
       e.preventDefault();

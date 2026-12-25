@@ -115,7 +115,7 @@ exports.run = async ({ win: first, shell, openSettings }) => {
   const sw = openSettings('shortcuts');
   await new Promise((r) => (sw.webContents.isLoading() ? sw.webContents.once('did-finish-load', r) : r()));
   const S = (code) => js(code, sw);
-  await page('shortcuts tab', `return document.querySelectorAll('.sc-row').length === 20 && document.querySelector('.sc-row[data-action="togglePin"] .sc-key')?.textContent === 'P'`, 15000, sw);
+  await page('shortcuts tab', `return document.querySelectorAll('.sc-row').length === 20 && document.querySelector('.sc-row[data-action="togglePin"] .sc-key')?.textContent === '${process.platform === 'darwin' ? '⌘P' : 'Ctrl+P'}'`, 15000, sw);
   const row = (a) => `document.querySelector('.sc-row[data-action="${a}"]')`;
   await S(`${row('nextSession')}.querySelector('.sc-key').click(); return true`);
   await page('recording', `return ${row('nextSession')}.querySelector('.sc-key.recording') !== null`, 5000, sw);

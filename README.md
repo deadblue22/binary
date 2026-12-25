@@ -322,7 +322,7 @@ Each mark in the left margin represents a user message. Hover to preview the que
 | ⌘F | Find in the conversation |
 | ⌘B | Show / hide sidebar |
 | ⌥⌘↑ / ⌥⌘↓ | Previous / next session (↑ / ↓ also work when the sidebar has focus) |
-| P | Pin or unpin the open session when focus is outside text fields |
+| ⌘P | Pin or unpin the open session, including while typing a message |
 | ⌥⌘I | Show / hide session info panel |
 | ⌥⌘P | Show / hide the performance overlay |
 | ⌘. | Interrupt the current turn |

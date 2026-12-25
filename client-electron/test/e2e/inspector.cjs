@@ -296,20 +296,31 @@ exports.run = async ({ win, evaluate }) => {
   // Toggle each from whatever an earlier run left, and back; the server's layout follows.
   const layout = async () => (await api('GET', '/layout')).layout;
   const pinned0 = await js(`return ${sw('Pinned')}.checked`);
-  // A bare P is a local shortcut only outside editors. A held key must never toggle back.
-  await until('composer for pin test', `return !!document.querySelector('.composer textarea')`);
-  const protectedKeys = await js(`const press = (el, opts = {}) => el.dispatchEvent(new KeyboardEvent('keydown', {
+  // Pin while the editor owns focus. Plain text, IME and repeats must not toggle it.
+  const cmd = process.platform === 'darwin' ? 'meta' : 'control';
+  const editor = `document.querySelector('.composer textarea')`;
+  await until('composer for pin test', `return !!${editor}`);
+  await js(`const el = ${editor}; el.focus(); el.select(); return true`);
+  key('p');
+  await until('literal p in composer', `return ${editor}.value === 'p'`);
+  const runs = () => js(`return B.dispatched.filter(d => d.id === 'togglePin' && d.ran).length`);
+  await js(`const press = (el, opts = {}) => el.dispatchEvent(new KeyboardEvent('keydown', {
       key: 'p', code: 'KeyP', bubbles: true, cancelable: true, ...opts
     }));
-    return press(document.querySelector('.composer textarea')) && press(document.querySelector('.sb-top input')) &&
-      press(document.body, {isComposing: true}) && press(document.body, {repeat: true})`);
-  if (!protectedKeys) throw new Error('P consumed during editing, IME or key repeat');
-  await js(`document.querySelector('.sidebar .list').focus(); return true`);
-  key('p');
-  await serverUntil('P toggled pin', async () => (await layout()).pinned.includes(rows) === !pinned0);
-  key('p');
-  await serverUntil('P restored pin', async () => (await layout()).pinned.includes(rows) === pinned0);
-  log('P toggles only the open session, verified on the server');
+    press(document.body);
+    press(document.querySelector('.sb-top input'));
+    const mod = ${cmd === 'meta' ? '{ metaKey: true }' : '{ ctrlKey: true }'};
+    press(${editor}, { ...mod, isComposing: true });
+    press(${editor}, { ...mod, repeat: true });
+    return true`);
+  if (await runs()) throw new Error('pin triggered by plain P, IME or repeat');
+  key('P', [cmd]);
+  await serverUntil('⌘P toggled pin', async () => (await layout()).pinned.includes(rows) === !pinned0);
+  key('P', [cmd]);
+  await serverUntil('⌘P restored pin', async () => (await layout()).pinned.includes(rows) === pinned0);
+  if (await runs() !== 2 || !await js(`return document.activeElement === ${editor} && ${editor}.value === 'p'`))
+    throw new Error('pin shortcut changed draft or focus, or ran more than once');
+  log('⌘P toggles only the open session with composer focus and text intact');
   await click(sw('Pinned'));
   await serverUntil('pin toggled', async () => (await layout()).pinned.includes(rows) === !pinned0);
   if (pinned0) {

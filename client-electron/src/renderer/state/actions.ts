@@ -74,7 +74,7 @@ export function registeredActions(): string[] {
 // replaces the labeler; until then the defaults of Stores/Shortcuts.swift apply.
 
 const DEFAULT_KEYS: Record<ActionId, string> = {
-  newSession: '⌘N', find: '⌘F', searchSessions: '⌘K', previousSession: '⌥⌘↑', nextSession: '⌥⌘↓', togglePin: 'P', interrupt: '⌘.',
+  newSession: '⌘N', find: '⌘F', searchSessions: '⌘K', previousSession: '⌥⌘↑', nextSession: '⌥⌘↓', togglePin: '⌘P', interrupt: '⌘.',
   lowerEffort: '⌘[', raiseEffort: '⌘]', previousModel: '⌘↑', nextModel: '⌘↓',
   toggleSidebar: '⌘B', sessionInfo: '⌥⌘I', biggerText: '⌘+', smallerText: '⌘-', defaultTextSize: '⌘0', performanceHUD: '⌥⌘P',
   previousMatch: '⇧⌘G', nextMatch: '⌘G', refreshSubagent: '⌘R',

@@ -130,7 +130,7 @@ test('menu: every item of the Session, View and File menus, second keys as secon
     'Lower Effort', 'Raise Effort', 'Lower Effort', 'Raise Effort', 'separator', 'Previous Model', 'Next Model',
   ]);
   assert.equal(find(t, 'action:find')!.accelerator, 'Command+F');
-  assert.equal(find(t, 'action:togglePin')!.accelerator, undefined, 'plain P must never be a native accelerator');
+  assert.equal(find(t, 'action:togglePin')!.accelerator, 'Command+P');
   assert.equal(find(t, 'action:previousSession')!.accelerator, 'Command+Alt+Up');
   assert.equal(find(t, 'action:lowerEffort:2')!.accelerator, 'Command+Left');
   assert.equal(find(t, 'action:raiseEffort:2')!.accelerator, 'Command+Right');

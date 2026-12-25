@@ -108,7 +108,7 @@ export const DEFAULTS: Record<ActionId, Chord[]> = {
   searchSessions: [chord('k')],
   previousSession: [chord('up', CMD | OPT)],
   nextSession: [chord('down', CMD | OPT)],
-  togglePin: [chord('p', 0)],
+  togglePin: [chord('p')],
   interrupt: [chord('.')],
   lowerEffort: [chord('['), chord('left')],
   raiseEffort: [chord(']'), chord('right')],
@@ -184,6 +184,9 @@ export class ShortcutSet {
       const parsed = keys.map(parseChord).filter((c): c is Chord => !!c);
       this.overrides.set(name, parsed.slice(0, maxKeys(name)));
     }
+    // A saved binding from before ⌘P became the pin default takes precedence.
+    if (!this.overrides.has('togglePin') && [...this.overrides.values()].some(keys =>
+      keys.some(k => sameChord(k, DEFAULTS.togglePin[0])))) this.overrides.set('togglePin', []);
   }
 
   clone(): ShortcutSet {
