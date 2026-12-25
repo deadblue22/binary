@@ -163,6 +163,7 @@ export function createHandler(o: ApiOptions): (req: IncomingMessage, res: Server
       ...(multi(req) && { agents: m.agentInfo() }),
       name: o.name,
       githubIssueDetails: true,
+      fastMode: true,
       hostname: hostname(),
       os: process.platform,
       arch: NODE_ARCH[process.arch] ?? process.arch,

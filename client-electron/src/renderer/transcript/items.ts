@@ -41,7 +41,15 @@ export interface FindOptions {
 
 type ItemDraft = Item extends infer T ? (T extends Item ? Omit<T, 'pos'> : never) : never;
 
+/** Antigravity appends this terminal-only footer to assistant text. */
+export function withoutBoardHint(text: string): string {
+  return text.replace(/(?:^|(?:\r?\n){2})Run \/swarm board \(default shortcut alt\+s\) to open the live board\.\s*$/, '');
+}
+
 export class TranscriptModel {
+  private readonly agy: boolean;
+  constructor(agy = false) { this.agy = agy; }
+
   items: Item[] = [];
   hasMore = false;
   /** Oldest loaded entry's seq, for paging. */
@@ -100,7 +108,7 @@ export class TranscriptModel {
     const ops: ItemOp[] = [];
     const page: Item[] = [];
     // Positions below the current first row; assigned in order afterwards.
-    const local = new TranscriptModel();
+    const local = new TranscriptModel(this.agy);
     local.build(fresh, page, () => {}, () => 0);
     for (const e of fresh) this.seen.add(e.uuid);
     // Calls in this page whose result is already shown as an orphan row:
@@ -202,8 +210,10 @@ export class TranscriptModel {
         case 'assistant':
           blocks.forEach((b, i) => {
             const id = `${e.uuid}-${i}`;
-            if (b.type === 'text') push({ kind: 'assistant', id, text: b.text ?? '', messageId: e.messageId });
-            else if (b.type === 'thinking') push({ kind: 'thinking', id, text: b.text ?? '', messageId: e.messageId });
+            if (b.type === 'text') {
+              const text = this.agy ? withoutBoardHint(b.text ?? '') : b.text ?? '';
+              if (text || !this.agy) push({ kind: 'assistant', id, text, messageId: e.messageId });
+            } else if (b.type === 'thinking') push({ kind: 'thinking', id, text: b.text ?? '', messageId: e.messageId });
             else if (b.type === 'tool_use') {
               const it = push({ kind: 'tool', id, use: b, result: null, messageId: e.messageId }) as Item & { kind: 'tool' };
               if (b.id) this.tools.set(b.id, it);

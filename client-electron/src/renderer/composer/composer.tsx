@@ -189,6 +189,8 @@ export function Composer({ ctl, attachments }: { ctl: SessionController; attachm
     setMode: (permissionMode) => void ctl.update({ permissionMode }),
     lastModel: s?.lastModel,
     setModel: (m) => void ctl.update({ model: m }),
+    fastMode: !!s?.fastMode,
+    setFastMode: fastMode => void ctl.update({ fastMode }),
     steps: ctl.steps,
     levels: ctl.effortLevels.value,
     live: !!s?.live,

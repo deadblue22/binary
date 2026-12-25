@@ -173,7 +173,7 @@ rl.on('line', (line) => {
         agents: [],
         output_style: 'default',
         available_output_styles: ['default'],
-        models: [{ value: 'fake', displayName: 'Fake', description: 'test model' }],
+        models: [{ value: 'fake', displayName: 'Fake', description: 'test model', supportsFastMode: true }],
         account: {},
       });
     } else if (req.subtype === 'get_usage') {
@@ -200,6 +200,7 @@ rl.on('line', (line) => {
       interrupted = true;
       respond(msg.request_id, { still_queued: [] });
     } else {
+      if (req.settings?.fastMode !== undefined) appendFileSync(join(configDir, 'fast.log'), String(req.settings.fastMode) + '\n');
       if (req.subtype === 'set_model') model = req.model ?? 'fake-model';
       respond(msg.request_id);
     }

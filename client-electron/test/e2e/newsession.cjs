@@ -114,14 +114,22 @@ exports.run = async ({ win, openSettings }) => {
   // A background success must not navigate away from a different new session.
   await js(`B.runAction('newSession'); return true`);
   await until('fresh draft', `return !!m?.target.value && !${box}.value`);
+  await js(`m.setModel('fake'); return true`);
+  const fast = `document.querySelector('.ns-composer .ctl-fast')`;
+  await until('new draft offers Fast', `return ${fast}?.ariaPressed === 'false'`);
+  await click(fast);
+  await until('Fast selected', `return ${fast}?.ariaPressed === 'true'`);
   await js(`const invoke = N.invoke.bind(N);
     N.invoke = (method, args) => method !== 'createSession' ? invoke(method, args) : new Promise(resolve => {
+      window.__speed = args[1].fastMode;
       window.__finish = () => { N.invoke = invoke; resolve(invoke(method, args)); };
     });
     m.buffer.replace('background'); window.__background = m.create(); return true`);
   await until('background start', `return !!window.__finish && !!document.querySelector('.ns-pending')`);
   await js(`B.runAction('newSession'); return true`);
   await until('second new draft', `return !!m?.target.value && !m.creating.value && !${box}.value`);
+  if (!await js(`return window.__speed === true && !m.fastMode.value`)) throw new Error('Fast must apply to this request only');
+  log('Fast is included in creation and resets on a new draft');
   await js(`m.buffer.replace('another'); window.__finish(); await window.__background; return true`);
   if (!await js(`return !B.selection.value && ${box}?.value === 'another' && m.canSend.value`)) throw new Error('background create stole focus or draft');
   // The second creation fails after leaving the screen. Recover on a blank ⌘N.
@@ -278,7 +286,7 @@ exports.run = async ({ win, openSettings }) => {
   await suntil('agents tab', `return document.querySelectorAll('.as-row').length === 3`);
   const rows = await S(`return [...document.querySelectorAll('.as-row')].map((r) => r.dataset.agent + ': ' + r.querySelector('.as-detail span').textContent)`);
   log('agents tab:', rows.join(' | '));
-  if (!/^claude: .*Available$/.test(rows[0]) || !rows[1].endsWith('Disabled')) throw new Error('rows ' + rows);
+  if (!rows[0].startsWith('claude: 9.9.9') || !await S(`return B.servers.value[0].info.agents.find(a => a.id === 'claude').status === 'ready'`) || !rows[1].endsWith('Disabled')) throw new Error('rows ' + rows);
   const agents = await S(`return (await N.call.configureAgent(B.servers.value[0].view.id, 'codex', null)).map((a) => a.id + ':' + a.status)`);
   if (!agents.includes('codex:disabled')) throw new Error('refresh ' + agents);
   // Fake: an update in progress, as the server's `agents` event would bring it.
@@ -304,14 +312,14 @@ exports.run = async ({ win, openSettings }) => {
   if (process.env.E2E_SHOTS) fs.writeFileSync(path.join(process.env.E2E_SHOTS, 'codex-log.png'), (await sw.webContents.capturePage()).toPNG());
   await S(`document.querySelector('.as-row[data-agent="codex"] .as-updating button').click(); return true`);
   await suntil('cancel returned actual agent state', `return !document.querySelector('.as-row[data-agent="codex"] .as-updating')`);
-  await S(`const s = B.servers.value[0]; const agents = s.info.agents.map((a) => a.id === 'claude' ? { ...a, upgrade: { supported: true, status: 'done', fromVersion: '1', toVersion: '2' } } : a);
+  await S(`const s = B.servers.value[0]; const agents = s.info.agents.map((a) => a.id === 'claude' ? { ...a, version: '2', upgrade: { supported: true, status: 'done', updateAvailable: false, fromVersion: '1', toVersion: '2' } } : a);
     B.servers.value = [{ ...s, info: { ...s.info, agents } }, ...B.servers.value.slice(1)]; return true`);
   if (process.env.E2E_SHOTS) fs.writeFileSync(path.join(process.env.E2E_SHOTS, 'new-session-agents.png'), (await sw.webContents.capturePage()).toPNG());
-  await suntil('done', `return document.querySelector('.as-row[data-agent="claude"] .as-hint.ok')?.textContent === 'Updated to 2'`);
+  await suntil('done', `return document.querySelector('.as-row[data-agent="claude"] .as-detail span')?.textContent === '2 · Up to date'`);
   // Project defaults edited here reach the main window's store (projects.json).
   await suntil('project defaults', `return !!document.querySelector('.as .ad')`);
   sw.close();
-  log('Settings → Agents: rows, a refresh (POST /agents/codex/refresh), fake upgrade progress with the 5-line log, "Updated to 2"');
+  log('Settings → Agents: rows, a refresh (POST /agents/codex/refresh), fake upgrade progress with the 5-line log, "2 · Up to date"');
 
   // 10. Size: the picker with 1,000 projects and the browser with 3,000 folders (opening and typing, measured in the page).
   const many = path.join(work, 'many');

@@ -83,6 +83,20 @@ exports.run = async ({ win, evaluate }) => {
     return;
   }
 
+  // A short tool-only tail must end at the bottom even before a slow history page.
+  await open(image);
+  const centered = await js(`const mid = el => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; };
+    return Math.abs(mid(document.querySelector('.composer .attach .icon-box')) - mid(${box})) <= 0.5`);
+  if (!centered) throw new Error('attachment button is not centered on the text line');
+  await js(`const t = B.transcript();
+    t.onNearTop = null;
+    const rows = Array.from({length: 8}, (_, i) => ({ kind: 'assistant', uuid: 'tool' + i, seq: i + 1,
+      blocks: [{ type: 'tool_use', name: 'swarm_wait', id: 'call' + i, input: {} }] }));
+    ctl.handle({ type: 'cached', hasMore: true, count: rows.length, entriesJson: JSON.stringify(rows) }); return true`);
+  await until('short tail pinned', `const t = B.transcript(), el = t.rowById('tool7-0')?.el;
+    return el && t.scroller.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom < 35`);
+  log('attachment centered, short tool tail pinned during paging');
+
   // A send from scrollback during a long partial must be at the end on
   // its first painted frame, including when the next session is slow to open.
   await open(long);
@@ -379,6 +393,14 @@ exports.run = async ({ win, evaluate }) => {
   await until('mode echoed', `return document.querySelector('.ctl-mode .ctl-value')?.textContent === 'Plan mode' && ctl.summary.value.permissionMode === 'plan'`);
   await js(`await ctl.update({ model: 'fake' }); return true`);
   await until('model echoed', `return document.querySelector('.ctl-model .ctl-value')?.textContent === 'Fake'`);
+  const fastButton = `document.querySelector('.controls .ctl-fast')`;
+  await until('Fast offered for supported model', `return ${fastButton}?.ariaPressed === 'false'`);
+  for (const enabled of [true, false]) {
+    await click(fastButton);
+    await until('Fast setting echoed', `return ctl.summary.value.fastMode === ${enabled} && ${fastButton}?.ariaPressed === '${enabled}'`);
+    if (enabled) await shot('g7-fast');
+  }
+  log('Fast on/off echoed by the server');
   const levels = await js(`return ctl.effortLevels.value`);
   if (!levels.length) throw new Error('no effort levels');
   await js(`B.runAction('raiseEffort'); B.runAction('raiseEffort'); return true`);

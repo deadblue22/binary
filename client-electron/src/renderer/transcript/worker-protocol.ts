@@ -7,7 +7,7 @@ import type { FindOptions } from './items.ts';
 import type { RowMeta } from './prep.ts';
 
 export type ToWorker =
-  | { type: 'open'; view: number; colWidth: number; cwd?: string; home?: string }
+  | { type: 'open'; view: number; agy?: boolean; colWidth: number; cwd?: string; home?: string }
   | { type: 'close'; view: number }
   | { type: 'snapshot'; view: number; json: string; hasMore: boolean; cached?: boolean }
   | { type: 'entries'; view: number; json: string; catchUp?: boolean }

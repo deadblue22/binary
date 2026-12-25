@@ -42,6 +42,7 @@ export interface ContextUsage {
 }
 
 export interface AgentModel {
+  supportsFastMode?: boolean;
   value: string;
   displayName: string;
   description?: string;
@@ -98,6 +99,7 @@ export interface Summary {
   preview?: string;
   model?: string;
   effort?: string;
+  fastMode?: boolean;
   appliedEffort?: string;
   context?: ContextUsage;
   tasks?: BackgroundTask[];
@@ -255,6 +257,7 @@ export interface TaskOutput {
 
 /** GET /info (fields this client reads; the server sends more). */
 export interface ServerInfo {
+  fastMode?: boolean;
   agents?: AgentInfo[];
   /** Claude's plan usage as the server last read it. */
   usage?: PlanUsage;
@@ -299,6 +302,7 @@ export interface SendResult {
 export interface SettingsUpdate {
   model?: string;
   effort?: string;
+  fastMode?: boolean;
   permissionMode?: string;
   title?: string;
   /** Group name; "" removes the session from its group. */
@@ -357,6 +361,7 @@ export interface CreateSessionRequest {
   prompt?: string;
   model?: string;
   effort?: string;
+  fastMode?: boolean;
   permissionMode?: string;
   title?: string;
   tag?: string;

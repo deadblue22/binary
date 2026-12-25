@@ -1441,6 +1441,10 @@ export class Transcript {
 
     // Writes: content height, row positions, scroll offset.
     const ch = this.contentHeight();
+    // Short tails with pending history grow upwards. Keep their last row
+    // at the same screen position when the first older page arrives.
+    const inset = this.hasMore && ch < this.vh ? this.vh - ch + 'px' : '';
+    if (this.column.style.marginTop !== inset) this.column.style.marginTop = inset;
     if (ch !== this.lastCh) {
       this.column.style.height = ch + 'px';
       this.lastCh = ch;

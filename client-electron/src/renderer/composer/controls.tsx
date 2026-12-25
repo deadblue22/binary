@@ -10,7 +10,7 @@ import { tr } from '../../shared/i18n.ts';
 import type { AgentId, Summary } from '../../shared/wire.ts';
 import { AgentIcon, cx, Icon, showMenu, StatusDot, prompt, type MenuItemSpec } from '../ui/kit.ts';
 import { busyTasks, shownState } from '../ui/status.ts';
-import { agentName, contextText, cost, modelSetting, modeLabel, modesFor, processLabel, unrestricted, type ScopedInfo } from './format.ts';
+import { agentName, contextText, cost, modelSetting, modeLabel, modesFor, processLabel, supportsFast, unrestricted, type ScopedInfo } from './format.ts';
 import type { SettingSteps } from './steps.ts';
 import { EffortButton } from './effort.tsx';
 
@@ -23,6 +23,8 @@ export interface ControlsModel {
   setMode(mode: string): void;
   lastModel?: string;
   setModel(model: string): void;
+  fastMode: boolean;
+  setFastMode(enabled: boolean): void;
   /** Effort and model, with what is pending (steps.effort(), steps.model()). */
   steps: SettingSteps;
   /** The effort levels the model offers; none: no effort button. */
@@ -156,6 +158,16 @@ export function ControlsBar({ m, leading }: { m: ControlsModel; leading?: Compon
           </span>
         )}
         <ControlLabel icon="cpu" text={model.value} note={model.note} help={tr('Model. Switches right away while the process runs.')} onClick={modelMenu} class="ctl-model" />
+        {supportsFast(m.info, m.steps.model()) && (
+          <button type="button" class="ctl-label ctl-fast" aria-pressed={m.fastMode} aria-label={tr('Fast mode')}
+            disabled={m.steps.modelDraft.value !== undefined} title={tr('Fast mode for this session. May use more quota or cost more.')}
+            onClick={() => m.setFastMode(!m.fastMode)}>
+            <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M9.5 1 3 9h4l-.5 6L13 7H9z" fill={m.fastMode ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+            </svg>
+            <span class="not-icons">Fast</span>
+          </button>
+        )}
         {m.levels.length > 0 && <EffortButton m={m} showText />}
       </div>
     </div>

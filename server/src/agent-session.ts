@@ -798,13 +798,15 @@ export class AgentSession extends Session {
         const policy = codexPolicy(opts?.permissionMode);
         const models = this.registry.info.codex.models;
         const model = opts?.model === '' ? models.find(m => m.isDefault)?.value : opts?.model;
-        const chosen = models.find(m => m.value === (model || this.lastModel));
+        const chosen = models.find(m => m.value === (model || this.lastModel)) ?? (!model && !this.lastModel ? models.find(m => m.isDefault) : undefined);
         const effort = opts?.effort === '' ? chosen?.defaultEffort : opts?.effort;
         if (model) this.lastModel = model;
         if (effort) this.appliedEffort = effort;
         const started = this.startedAt;
         const result = await rpc.call('turn/start', {
           threadId: this.native, input, model, effort,
+          // A per-turn override avoids changing the native thread's defaults.
+          ...(opts?.fastMode !== undefined && { serviceTierForTurn: opts.fastMode && chosen?.supportsFastMode ? 'priority' : 'default' }),
           approvalPolicy: policy.approvalPolicy, approvalsReviewer: policy.approvalsReviewer,
           sandboxPolicy: policy.sandbox === 'danger-full-access' ? { type: 'dangerFullAccess' } :
             policy.sandbox === 'read-only' ? { type: 'readOnly', networkAccess: false } :

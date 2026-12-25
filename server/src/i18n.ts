@@ -13,6 +13,7 @@ export const DEFAULT_LANG: Lang = 'en';
 
 const CATALOG = {
   unknownAgent: 'Unsupported agent',
+  fastUnsupported: 'Fast mode is unavailable for this model',
   agentUnavailable: '{agent} is disabled, unavailable or needs sign-in',
   handoffRequired: 'Confirm the original process has stopped, or fork this session',
   agentBusy: 'Wait for the current turn to finish or interrupt it first',

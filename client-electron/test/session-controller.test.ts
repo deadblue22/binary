@@ -258,3 +258,11 @@ test('older pages go through the stream; marking seen and the folder probe', asy
   assert.equal(calls.length, n, 'seen already: no request');
   await tick();
 });
+
+test('a draining server that ignores Fast cannot silently confirm the change', async () => {
+  const { c } = await open();
+  answer = () => ({ ok: true, value: { session: summary() } });
+  await c.update({ fastMode: true });
+  assert.match(c.notice.value ?? '', /Fast mode was not applied/);
+  c.close();
+});

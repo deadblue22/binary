@@ -10,6 +10,7 @@ import { prepareItem, KIND, LONG_TEXT, notificationParts, ST, type RowMeta } fro
 import { lineSummary, toolIcon, toolSummary } from '../src/renderer/transcript/tool-info.ts';
 import { SlotTree } from '../src/renderer/transcript/fenwick.ts';
 import { dotKind, dotTitle, pillLabel } from '../src/renderer/ui/status.ts';
+import { initialTail } from '../src/shared/protocol.ts';
 import type { Entry } from '../src/shared/wire.ts';
 
 let seq = 0;
@@ -145,4 +146,20 @@ test('command groups join across pages and live results, keeping failures and ot
   assert.equal(group(2), undefined);
   assert.equal(group(3), undefined);
   assert.equal(group(1)?.commands, 3);
+});
+
+test('Antigravity retains a full swarm tail and strips only the assistant terminal footer', () => {
+  const hint = 'Run /swarm board (default shortcut alt+s) to open the live board.';
+  const line = (text: string) => e({ kind: 'assistant', blocks: [{ type: 'text', text }] });
+  const row = line('done\n\n' + hint);
+  const t = new TranscriptModel(true);
+  t.reset([row], true);
+  t.prepend([line('before\r\n\r\n' + hint)], false);
+  t.append([line(hint), line('quoted: ' + hint), e({ kind: 'user', blocks: [{ type: 'text', text: hint }] })]);
+  assert.deepEqual(t.items.map(i => 'text' in i && i.text), ['before', 'done', 'quoted: ' + hint, hint]);
+  const other = new TranscriptModel();
+  other.reset([row], false);
+  assert.equal(other.find(hint, { thinking: false, tools: false }).length, 1);
+  assert.equal(initialTail('agy-session'), 200);
+  assert.equal(initialTail('codex-session'), 60);
 });

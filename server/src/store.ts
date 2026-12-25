@@ -15,6 +15,7 @@ export interface SessionRecord {
   agyAutoTitle?: boolean;
   model?: string;
   effort?: string;
+  fastMode?: boolean;
   permissionMode?: string;
   /** The desktop app's mode when permissionMode was chosen here; once it differs, the desktop's newer choice wins. */
   desktopModeAtChoice?: string;

@@ -15,7 +15,9 @@ import type {
 import type { GitHubReference } from './github-refs.ts';
 
 /** Initial transcript window shared by foreground and background subscriptions. */
-export const INITIAL_TAIL = 60;
+// Antigravity's swarm tools consume two entries per compact line. Retain
+// a full disk tail on return so a tall window needn't wait for a remote page.
+export const initialTail = (id: string) => id.startsWith('agy-') ? 200 : 60;
 
 /** A configured server as renderers see it (no token). */
 export interface ServerView {

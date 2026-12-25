@@ -525,3 +525,21 @@ test('Antigravity background tasks, running subagents, and task output log taili
   await waitFor('bgtask stopped', () => s.state === 'idle' && s.tasks.size === 0);
   assert.equal(m.summary(id)?.tasks, undefined);
 });
+
+test('Codex fast mode uses the advertised priority tier per turn', async t => {
+  const { h, m } = await setup(t);
+  await assert.rejects(m.create({ cwd: h.cwd, agent: 'agy', fastMode: true }), /Fast mode/);
+  await assert.rejects(m.create({ cwd: h.cwd, agent: 'codex', model: 'gpt', fastMode: true }), /Fast mode/);
+  const { id } = await m.create({ cwd: h.cwd, agent: 'codex', fastMode: true });
+  const s = m.session(id)!;
+  for (const tier of ['priority', 'default']) {
+    await s.send('report speed');
+    await waitFor('turn settled', () => s.state === 'idle');
+    assert.equal(s.preview, tier);
+    await m.update(id, { fastMode: false });
+  }
+  await m.update(id, { fastMode: true });
+  await m.update(id, { model: 'gpt' });
+  assert.equal(m.summary(id)?.fastMode, false);
+  await assert.rejects(m.update(id, { fastMode: true }), /Fast mode/);
+});

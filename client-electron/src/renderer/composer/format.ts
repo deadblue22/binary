@@ -46,6 +46,7 @@ export function agentStatusLabel(a: AgentInfo | undefined): string {
 
 /** The model and effort lists of one agent (ServerInfo.scoped): Claude uses the server's own, others their descriptor's, or the session's options. */
 export interface ScopedInfo {
+  fastMode?: boolean;
   models: ModelInfo[];
   effortLevels: string[];
   permissionModes: string[];
@@ -54,15 +55,24 @@ export interface ScopedInfo {
 
 export function scoped(info: ServerInfo | undefined, kind: AgentId, options?: Summary['agentOptions']): ScopedInfo {
   if (kind === 'claude') {
-    return { models: info?.models ?? [], effortLevels: info?.effortLevels ?? [], permissionModes: info?.permissionModes ?? [], defaultPermissionMode: info?.defaultPermissionMode ?? 'default' };
+    return { fastMode: info?.fastMode, models: info?.models ?? [], effortLevels: info?.effortLevels ?? [], permissionModes: info?.permissionModes ?? [], defaultPermissionMode: info?.defaultPermissionMode ?? 'default' };
   }
   const a = agentOf(info, kind);
   return {
+    fastMode: kind === 'codex' && info?.fastMode,
     models: options?.models ?? a?.models ?? [],
     effortLevels: options?.effortLevels ?? a?.effortLevels ?? [],
     permissionModes: options?.permissionModes ?? a?.permissionModes ?? [],
     defaultPermissionMode: kind === 'codex' ? 'on-request' : 'default',
   };
+}
+
+// Older servers may forward the SDK's model flag but cannot set the speed.
+export function supportsFast(info: ScopedInfo, model?: string): boolean {
+  if (!info.fastMode) return false;
+  const choice = model && model !== 'default' ? info.models.find(m => m.value === model)
+    : info.models.find(m => m.isDefault || m.value === 'default');
+  return choice?.supportsFastMode === true;
 }
 
 /** The effort levels for a model: its own list when the server gives one, else the agent's. */

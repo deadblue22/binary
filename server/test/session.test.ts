@@ -46,7 +46,7 @@ test('without a session nothing starts claude; a starting session refreshes mode
 
     await h.manager.create({ cwd: h.cwd, prompt: 'hello' });
     await waitFor('models from the started process', () => modelEvents().length >= 2);
-    const models = [{ value: 'fake', displayName: 'Fake', description: 'test model' }];
+    const models = [{ value: 'fake', displayName: 'Fake', description: 'test model', supportsFastMode: true }];
     assert.deepEqual(modelEvents()[1], models);
     assert.deepEqual(h.manager.models(), models);
   } finally {
@@ -450,4 +450,23 @@ test('Claude import stays external until Binary actually starts it, including af
   assert.equal(h.manager.store.get(id)?.agentSource, 'Binary');
   assert.notEqual(h.manager.summary(id)?.agentSource, 'External');
   assert.ok(!h.manager.store.get(id)?.created, 'resume did not rewrite the creator');
+});
+
+test('Claude fast mode reaches launch and live settings and resets on unsupported models', async t => {
+  const h = await harness();
+  t.after(() => h.close());
+  const m = h.manager;
+  m.store.setModels([{ value: 'fake', supportsFastMode: true }]);
+  await assert.rejects(m.create({ cwd: h.cwd, model: 'other', fastMode: true }), /Fast mode/);
+  const { id } = await m.create({ cwd: h.cwd, model: 'fake', fastMode: true, prompt: 'hello' });
+  const s = m.session(id)!;
+  await waitFor('first turn', () => s.state === 'idle' && s.log.entries.length >= 3);
+  assert.match(h.launches()[0], /"fastMode":true/);
+  assert.equal(m.summary(id)?.fastMode, true);
+  await m.update(id, { fastMode: false });
+  await m.update(id, { fastMode: true });
+  await m.update(id, { model: 'other' });
+  assert.equal(m.summary(id)?.fastMode, false);
+  assert.deepEqual(readFileSync(join(h.configDir, 'fast.log'), 'utf8').trim().split('\n'), ['false', 'true', 'false']);
+  assert.equal(h.launches().length, 1);
 });

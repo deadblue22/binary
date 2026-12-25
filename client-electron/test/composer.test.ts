@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Summary, PermissionRequest, SlashCommand } from '../src/shared/wire.ts';
-import { banner, canStart, cost, contextText, effortSetting, heldHint, modelLabel, modelSetting, modeLabel, modesFor, nativeId, placeholder, processLabel, queuedPreview, resumeCommand, scoped, sendHelp, levelsFor, unrestricted } from '../src/renderer/composer/format.ts';
+import { banner, canStart, cost, contextText, effortSetting, heldHint, modelLabel, modelSetting, modeLabel, modesFor, nativeId, placeholder, processLabel, queuedPreview, resumeCommand, scoped, sendHelp, levelsFor, supportsFast, unrestricted } from '../src/renderer/composer/format.ts';
 import { acceptCommand, matchCommands, slashKey, slashQuery, SlashSuggestions, windowStart } from '../src/renderer/composer/slash.ts';
 import { ladderIndex, ladderRows, nextEffort, SettingSteps, StepHud, version, type HudState, type StepSource } from '../src/renderer/composer/steps.ts';
 import { addWithin, afterPng, fitSize, kindOf, passesThrough, pasteChoice, prepare, fitsLimit, PICK_EXTENSIONS, type ImageWorkerApi } from '../src/renderer/composer/attachments.ts';
@@ -123,6 +123,13 @@ test('words: modes per agent, risky modes, models, effort settings, cost, contex
     effortLevels: ['low', 'medium', 'high', 'xhigh', 'max'], permissionModes: ['default', 'plan'],
     agents: [{ id: 'codex' as const, status: 'ready' as const, models: [{ value: 'gpt', displayName: 'GPT' }], effortLevels: ['low', 'high'], permissionModes: ['on-request', 'read-only'], canFork: false },
       { id: 'agy' as const, status: 'missing' as const, models: [], effortLevels: [], permissionModes: [], canFork: false }] };
+  const fast = { ...info, models: [{ value: 'x', displayName: 'X', isDefault: true, supportsFastMode: true }] };
+  assert.equal(supportsFast(scoped(fast, 'claude'), 'x'), false, 'old server');
+  const capable = { ...fast, fastMode: true };
+  assert.equal(supportsFast(scoped(capable, 'claude'), 'x'), true);
+  assert.equal(supportsFast(scoped(capable, 'claude'), 'unknown'), false);
+  assert.equal(supportsFast(scoped(capable, 'codex', { models: fast.models }), ''), true);
+  assert.equal(supportsFast(scoped(capable, 'agy', { models: fast.models }), 'x'), false);
   const claude = scoped(info, 'claude');
   assert.deepEqual(modesFor(claude), ['default', 'plan']);
   assert.deepEqual(levelsFor(claude, 'opus'), ['low', 'high']);
@@ -514,7 +521,7 @@ test('bottom bar: exactly one of view-only, agent unavailable, handoff, composer
   assert.match(effortFootnote({ level: 'high', agent: 'claude', live: true }), /lower or raise it from anywhere\.$/);
 });
 
-test('strings: every tr() key of the composer and session views is in the Swift zh-Hans table, but the listed new ones', async () => {
+test('strings: every tr() key of the composer and session views is in the shared or Mac zh-Hans table', async () => {
   const { readFileSync, readdirSync } = await import('node:fs');
   const root = new URL('../', import.meta.url);
   const zh = JSON.parse(readFileSync(new URL('../client/Resources/zh-Hans.json', root), 'utf8'));
@@ -523,13 +530,13 @@ test('strings: every tr() key of the composer and session views is in the Swift 
     ...readdirSync(new URL('src/renderer/session/', root)).map((f) => 'src/renderer/session/' + f),
     'src/main/composer.ts', 'src/renderer/state/session.ts',
   ];
-  const NEW = new Set(['Images and documents']);
+  const mac = JSON.parse(readFileSync(new URL('src/zh-Hans.port.json', root), 'utf8'));
   const missing: string[] = [];
   for (const f of files) {
     const src = readFileSync(new URL(f, root), 'utf8');
     for (const m of src.matchAll(/\btr\(\s*(['"])((?:\\.|(?!\1).)*)\1/g)) {
       const k = m[2].replace(/\\'/g, "'").replace(/\\n/g, '\n');
-      if (!(k in zh) && !NEW.has(k)) missing.push(`${k} (${f})`);
+      if (!(k in zh) && !(k in mac)) missing.push(`${k} (${f})`);
     }
   }
   assert.deepEqual(missing, []);

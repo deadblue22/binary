@@ -38,7 +38,7 @@
 }
 :root[data-style="primary"] .composer-box { border-radius: 10px; }
 .composer-box.focused { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--focus) 80%, transparent), 0 2px 8px var(--shadow); }
-.composer-box .attach { align-self: flex-end; height: 28px; font-weight: 600; }
+.composer-box .attach { align-self: flex-end; height: calc(var(--composer-line) + 10px); font-weight: 600; }
 .composer-field { position: relative; flex: 1 1 auto; min-width: 0; padding: 5px 0; display: flex; }
 .composer {
   /* One line of the editor: the body font's line height plus the theme's spacing (MessageInput). */
@@ -97,6 +97,8 @@
 .ctl-lock { font-size: var(--small); color: var(--text-faint); }
 .ctl-spacer { flex: 1 1 8px; min-width: 8px; }
 .ctl-label { display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; border: 0; background: transparent; border-radius: calc(var(--control-radius) - 2px); corner-shape: var(--corner-shape); font: 500 var(--caption) / 1.2 var(--font); color: var(--text-muted); cursor: default; max-width: 260px; min-width: 0; }
+.ctl-label.ctl-fast { flex: none; gap: 3px; padding-inline: 5px; }
+.ctl-label.ctl-fast[aria-pressed=true] { color: var(--link); background: color-mix(in srgb, var(--link) 12%, transparent); }
 .ctl-label:hover { background: var(--hover); color: var(--text); }
 .ctl-label[style*="color"]:hover { color: inherit; }
 .ctl-icon { font-size: var(--caption); }

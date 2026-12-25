@@ -33,6 +33,8 @@ Agent settings checks versions when opened. Choose **Check for updates** to bypa
 
 Choose the model before choosing reasoning effort. For example, GPT-6.3-Astra offers Persistent for long-running tasks when the server reports that level. If a model or option is missing, check the CLI version and account on the selected server, then refresh the agent in **Agent settings**.
 
+On Mac, **Fast** appears beside the model when the server and selected model support it. It requests fast mode for this session and can use more quota or cost more. Claude Code uses the SDK’s session settings. Codex requests priority service on each new turn. Switching to an unsupported model turns Fast off. New sessions start without a Binary speed override.
+
 ### Sending messages and resuming history
 
 A Mac and phone connected to the same binaryd can send, approve and interrupt turns. The first approval decision resolves the request for both clients. While a native turn runs, sending queues the message for the next turn. Choose **Add to current turn** to steer it instead.

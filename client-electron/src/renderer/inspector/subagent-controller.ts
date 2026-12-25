@@ -59,7 +59,7 @@ export class SubagentController {
       const p = this.parent.value;
       return !!p && isBusy(status(p));
     });
-    this.source = new EntriesSource(transcript, '[]', { cwd: this.parent.peek()?.cwd, home: ctx.home });
+    this.source = new EntriesSource(transcript, '[]', { agy: ref.session.startsWith('agy-'), cwd: this.parent.peek()?.cwd, home: ctx.home });
     transcript.imageUrl = (key) => imageUrl(ref.server, ref.session, key);
     this.poller = new Poller(() => this.refresh(), () => subagentDelay(this.parentBusy.peek()));
   }

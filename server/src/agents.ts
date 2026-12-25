@@ -60,7 +60,7 @@ export function agyPlanUsage(r: Payload, plan?: string): PlanUsage | undefined {
 }
 
 export type Agent = 'claude' | RemoteAgent;
-export interface AgentModel { value: string; displayName: string; supportedEffortLevels?: string[]; defaultEffort?: string; isDefault?: boolean }
+export interface AgentModel { value: string; supportsFastMode?: boolean; displayName: string; supportedEffortLevels?: string[]; defaultEffort?: string; isDefault?: boolean }
 export interface AgentInfo {
   id: Agent;
   status: 'ready' | 'checking' | 'disabled' | 'missing' | 'login' | 'error';
@@ -312,6 +312,7 @@ export class AgentRegistry {
           const models = await rpc.call('model/list');
           info.models = (models.data ?? []).filter((m: Payload) => !m.hidden).map((m: Payload) => ({
             value: m.model || m.id, displayName: m.displayName || m.model || m.id,
+            supportsFastMode: m.serviceTiers?.some((t: Payload) => t.id === 'priority') || m.additionalSpeedTiers?.includes('fast') || undefined,
             isDefault: m.isDefault, defaultEffort: m.defaultReasoningEffort,
             supportedEffortLevels: m.supportedReasoningEfforts?.map((e: Payload) => e.reasoningEffort),
           }));

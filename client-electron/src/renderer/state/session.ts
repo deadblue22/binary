@@ -11,10 +11,10 @@
 // `refreshing` until the server answers with a snapshot or delta.
 
 import { computed, signal, type ReadonlySignal } from '@preact/signals';
-import { INITIAL_TAIL, imageUrl, type StreamEvent } from '../../shared/protocol.ts';
+import { initialTail, imageUrl, type StreamEvent } from '../../shared/protocol.ts';
 import type { Decision, McpResponse, PartialBlock, PermissionRequest, SettingsUpdate, SlashCommand, Summary, WireImage } from '../../shared/wire.ts';
 import { tr } from '../../shared/i18n.ts';
-import type { FindOptions } from '../transcript/items.ts';
+import { withoutBoardHint, type FindOptions } from '../transcript/items.ts';
 import { closeWorkerView, findInWorker, openWorkerView, postToWorker, type TranscriptSource } from '../transcript/source.ts';
 import type { PendingImage } from '../composer/attachments.ts';
 import type { Transcript } from '../transcript/transcript.ts';
@@ -118,7 +118,7 @@ export class SessionController {
       apply: (u) => this.update(u),
     });
     this.view = openWorkerView((m) => this.fromWorker(m));
-    this.post({ type: 'open', view: this.view, colWidth: transcript.colWidth, cwd: this.summary.value?.cwd, home: ctx.home });
+    this.post({ type: 'open', view: this.view, agy: id.startsWith('agy-'), colWidth: transcript.colWidth, cwd: this.summary.value?.cwd, home: ctx.home });
     transcript.clear();
     transcript.imageUrl = (key) => imageUrl(server, id, key);
     transcript.cwd = this.summary.value?.cwd;
@@ -171,7 +171,7 @@ export class SessionController {
 
   async open(): Promise<void> {
     try {
-      this.sub = await net.call.openSession(this.server, this.id, INITIAL_TAIL);
+      this.sub = await net.call.openSession(this.server, this.id, initialTail(this.id));
     } catch (err) {
       this.loaded.value = true;
       this.notice.value = (err as Error).message;
@@ -306,7 +306,8 @@ export class SessionController {
     this.partial.value = p;
     if (p) {
       this.endStreamWhenIdle = false;
-      this.tr.stream(p.type, p.text ?? '', p.name, p.messageId, p.size);
+      const text = p.type === 'text' && this.id.startsWith('agy-') ? withoutBoardHint(p.text ?? '') : p.text ?? '';
+      this.tr.stream(p.type, text, p.name, p.messageId, p.size);
     } else if (this.inflight) {
       // The block's final entry is still in the worker: keep showing the
       // stream until its row arrives, so the text never blinks out.
@@ -544,6 +545,10 @@ export class SessionController {
       const r = await net.call.update(this.server, this.id, u);
       if (r.session) this.setSummary(r.session);
       if (r.warnings?.length) this.notice.value = r.warnings.join('\n');
+      else if (u.fastMode !== undefined && r.session?.fastMode !== u.fastMode) {
+        // During a hot upgrade a busy session can still belong to the old runtime.
+        this.notice.value = tr('Fast mode was not applied. Try again after the current process finishes.');
+      }
     } catch (err) {
       this.notice.value = (err as Error).message;
     }

@@ -9,7 +9,7 @@ import { LocalCache } from './cache.ts';
 import { ServerConnection } from './connection.ts';
 import { BackgroundSessions } from './background.ts';
 import { SessionStream } from './session-stream.ts';
-import { INITIAL_TAIL } from '../shared/protocol.ts';
+import { initialTail } from '../shared/protocol.ts';
 import type { ConnStatus, FolderCheck, NetCalls, NetToRenderer, RendererToNet, ServerConfig, ServerView, StreamEvent, SubagentEntries } from '../shared/protocol.ts';
 import type { Entry, TaskOutput } from '../shared/wire.ts';
 import type { Decision, EntriesPage, ForkRequest, GlobalEvent, Layout, McpResponse, SearchResult, SendResult, ServerInfo, SettingsUpdate, SlashCommand, SubagentInfo, Summary, TakeoverResult, UpdateResult, WireImage } from '../shared/wire.ts';
@@ -90,7 +90,7 @@ export class NetCore {
       this.conns.set(s.id, conn);
       if (conn.api) this.background.set(s.id, new BackgroundSessions(
         id => [...this.streams.values()].some(v => v.server === s.id && v.stream.session === id),
-        id => this.createStream(s.id, id, INITIAL_TAIL),
+        id => this.createStream(s.id, id, initialTail(id)),
       ));
       this.loadSavedList(s.id, conn);
       conn.start();

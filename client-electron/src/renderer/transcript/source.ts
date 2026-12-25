@@ -84,7 +84,7 @@ export class EntriesSource implements TranscriptSource {
   private closed = false;
   private readonly transcript: Transcript;
 
-  constructor(transcript: Transcript, entriesJson: string, ctx: { cwd?: string; home?: string } = {}) {
+  constructor(transcript: Transcript, entriesJson: string, ctx: { cwd?: string; home?: string; agy?: boolean } = {}) {
     this.transcript = transcript;
     this.view = openWorkerView((m) => {
       if (this.closed) return;
@@ -94,7 +94,7 @@ export class EntriesSource implements TranscriptSource {
     transcript.cwd = ctx.cwd;
     transcript.home = ctx.home;
     transcript.pager = this;
-    postToWorker({ type: 'open', view: this.view, colWidth: transcript.colWidth, cwd: ctx.cwd, home: ctx.home });
+    postToWorker({ type: 'open', view: this.view, agy: ctx.agy, colWidth: transcript.colWidth, cwd: ctx.cwd, home: ctx.home });
     postToWorker({ type: 'snapshot', view: this.view, json: entriesJson, hasMore: false });
     transcript.setLoaded(true);
   }

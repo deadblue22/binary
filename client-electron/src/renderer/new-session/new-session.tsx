@@ -26,7 +26,7 @@ import { AttachmentStrip, MessageBox } from '../composer/input.tsx';
 import { ControlLabel, ControlsBar, type ControlsModel } from '../composer/controls.tsx';
 import { StepHudView } from '../composer/effort.tsx';
 import { SettingSteps, StepHud } from '../composer/steps.ts';
-import { agentName, canStart, levelsFor, scoped, type ScopedInfo } from '../composer/format.ts';
+import { agentName, canStart, levelsFor, scoped, supportsFast, type ScopedInfo } from '../composer/format.ts';
 import { projects } from './store.ts';
 import { displayName } from './names.ts';
 import { defaultName, emptyConfig, envDictionary, newProject, providerOf, selectAgent, withStartConfig, type Project, type StartConfig, type StartTarget } from './model.ts';
@@ -72,6 +72,8 @@ const failedStarts: NewSessionModel[] = [];
 /** The screen's state; one per draft (the view is keyed on its serial). */
 export class NewSessionModel {
   readonly target = signal<StartTarget | null>(null);
+  // Opt in per conversation. Never save a paid speed preference into a project.
+  readonly fastMode = signal(false);
   readonly config = signal<StartConfig>(emptyConfig());
   readonly git = signal<GitInfo | null>(null);
   readonly parent = signal<SessionRef | undefined>(undefined);
@@ -161,6 +163,7 @@ export class NewSessionModel {
 
   setTarget(t: StartTarget, c: StartConfig): void {
     const old = this.target.peek();
+    this.fastMode.value = false;
     this.target.value = t;
     this.config.value = c;
     if (old?.server !== t.server) this.readGroups();
@@ -208,10 +211,12 @@ export class NewSessionModel {
   }
 
   setModel(model: string): void {
+    if (!supportsFast(this.scoped.peek(), model)) this.fastMode.value = false;
     this.config.value = withModel(this.config.peek(), model, this.scoped.peek());
   }
 
   selectAgent(kind: AgentId): void {
+    if (this.agent.peek() !== kind) this.fastMode.value = false;
     this.config.value = selectAgent(this.config.peek(), kind);
   }
 
@@ -277,6 +282,7 @@ export class NewSessionModel {
       config, target, git, text: sentText, mode: effectiveMode(config, this.scoped.peek()), parentId: this.parentSummary.peek()?.id, group,
       env: project ? envDictionary(project.env) : {}, images: sentImages.map(toWire),
     });
+    if (this.fastMode.peek() && supportsFast(this.scoped.peek(), req.model)) req.fastMode = true;
     const first = {
       text: [...sentImages.filter((a) => a.name).map((a) => `📎 ${a.name}`), sentText.trim()].filter(Boolean).join('\n\n'),
       images: sentImages.filter(hasThumbnail),
@@ -529,6 +535,8 @@ function Composer({ m, focusKey, projectBtn }: { m: NewSessionModel; focusKey: n
     agent, info, mode: effectiveMode(config, info),
     setMode: (permissionMode) => (m.config.value = { ...m.config.peek(), permissionMode }),
     setModel: (v) => m.setModel(v),
+    fastMode: m.fastMode.value,
+    setFastMode: enabled => (m.fastMode.value = enabled),
     steps: m.steps,
     levels: m.levels.value,
     live: false,

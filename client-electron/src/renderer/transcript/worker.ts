@@ -84,7 +84,7 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
       return;
     }
     if (m.type === 'open') {
-      views.set(m.view, { model: new TranscriptModel(), colWidth: m.colWidth, cwd: m.cwd, home: m.home, outgoing: new OutgoingSettler() });
+      views.set(m.view, { model: new TranscriptModel(m.agy), colWidth: m.colWidth, cwd: m.cwd, home: m.home, outgoing: new OutgoingSettler() });
       return;
     }
     if (m.type === 'close') {

@@ -84,6 +84,7 @@ export interface CreateRequest {
   prompt?: string;
   model?: string;
   effort?: string;
+  fastMode?: boolean;
   permissionMode?: string;
   title?: string;
   tag?: string;
@@ -117,6 +118,7 @@ export interface Summary {
   preview?: string;
   model?: string;
   effort?: string;
+  fastMode?: boolean;
   /** The effort Claude Code actually applied last turn (what "default" resolves to). */
   appliedEffort?: string;
   /** How full the context window was after the latest turn Binary ran. */
@@ -1335,6 +1337,7 @@ export class Manager implements SessionHost, SessionToolHost {
       ...(exists ? { resume: s.id } : { sessionId: s.id }),
       ...(rec?.model && rec.model !== 'default' ? { model: rec.model } : {}),
       ...(rec?.effort ? { effort: rec.effort as EffortLevel } : {}),
+      ...(rec?.fastMode !== undefined && { settings: { fastMode: rec.fastMode && this.supportsFast('claude', rec.model) } }),
       permissionMode: mode as PermissionMode,
       allowDangerouslySkipPermissions: this.cfg.data.allowBypassPermissions,
       // Without this the SDK uses a minimal prompt; match the CLI instead.
@@ -1546,6 +1549,7 @@ export class Manager implements SessionHost, SessionToolHost {
     }
     if (rec?.model) sum.model = rec.model;
     if (rec?.effort) sum.effort = rec.effort;
+    if (rec?.fastMode !== undefined) sum.fastMode = rec.fastMode;
     const context = s?.context ?? rec?.context;
     if (context) sum.context = context;
     const applied = s?.appliedEffort ?? rec?.appliedEffort;
@@ -1661,6 +1665,18 @@ export class Manager implements SessionHost, SessionToolHost {
     if (mode && !this.permissionModes().includes(mode)) throw new HttpError(400, T('modeNotAllowed', { value: mode }));
   }
 
+  private supportsFast(agent: Agent, model?: string): boolean {
+    const models = agent === 'claude' ? this.models() as AgentInfo['models'] : this.registry.info[agent].models;
+    const choice = model && model !== 'default' ? models.find(m => m.value === model)
+      : models.find(m => m.isDefault || m.value === 'default');
+    return agent !== 'agy' && choice?.supportsFastMode === true;
+  }
+
+  private checkFast(agent: Agent, model: string | undefined, fast: boolean | undefined): void {
+    if (fast === undefined) return;
+    if (typeof fast !== 'boolean' || (fast && !this.supportsFast(agent, model))) throw new HttpError(400, T('fastUnsupported'));
+  }
+
   async create(req: CreateRequest): Promise<Summary> {
     const given = expandPath(req.cwd);
     if (!isDir(given)) throw new HttpError(400, T('dirMissing', { path: given }));
@@ -1670,6 +1686,7 @@ export class Manager implements SessionHost, SessionToolHost {
     if (!this.registry.enabled(a)) throw new HttpError(409, T('agentUnavailable', { agent: a }));
     if (a !== 'claude') await this.registry.ready(a);
     this.validate(req.effort, req.permissionMode, a, undefined, req.model);
+    this.checkFast(a, req.model, req.fastMode);
     if (req.parentId && (backend(req.parentId) ?? 'claude') !== a) throw new HttpError(400, T('unknownAgent'));
     if (req.parentId && !this.summary(req.parentId)) throw new HttpError(400, T('parentNotFound', { id: req.parentId }));
     const images = checkImages(req.images);
@@ -1703,6 +1720,7 @@ export class Manager implements SessionHost, SessionToolHost {
       if (req.title?.trim()) r.title = req.title.trim();
       if (req.model) r.model = req.model;
       if (req.effort) r.effort = req.effort;
+      if (req.fastMode !== undefined) r.fastMode = req.fastMode;
       if (req.permissionMode) r.permissionMode = req.permissionMode;
       if (req.tag) r.tag = req.tag;
       if (req.parentId) r.parentId = req.parentId;
@@ -1796,8 +1814,16 @@ export class Manager implements SessionHost, SessionToolHost {
   async update(id: string, u: SettingsUpdate): Promise<{ session: Summary; warnings: Msg[] }> {
     const s = this.session(id);
     if (!s) throw new HttpError(404, T('sessionNotFound'));
+    const agent = s instanceof AgentSession ? s.agent : 'claude';
+    const rec = this.store.get(id);
+    if (u.fastMode !== undefined) {
+      const model = u.model ?? rec?.model ?? (s instanceof AgentSession ? this.summary(id)?.model ?? s.lastModel : undefined);
+      this.checkFast(agent, model, u.fastMode);
+    } else if (u.model !== undefined && rec?.fastMode && !this.supportsFast(agent, u.model)) {
+      u = { ...u, fastMode: false };
+    }
     if (s instanceof AgentSession) {
-      const configure = u.model !== undefined || u.effort !== undefined || u.permissionMode !== undefined;
+      const configure = u.fastMode !== undefined || u.model !== undefined || u.effort !== undefined || u.permissionMode !== undefined;
       if (u.permissionMode !== undefined && s.busy && (u.permissionMode === 'turbo' || this.modeFor(id) === 'turbo' ||
           u.permissionMode === 'full-access' || this.modeFor(id) === 'full-access')) throw new HttpError(409, T('agentBusy'));
       if (configure && !s.owned) throw new HttpError(409, T('handoffRequired'));
@@ -1816,6 +1842,7 @@ export class Manager implements SessionHost, SessionToolHost {
           if (r.effort && levels && !levels.includes(r.effort)) r.effort = '';
         }
         if (u.effort !== undefined) r.effort = u.effort;
+        if (u.fastMode !== undefined) r.fastMode = u.fastMode;
         if (u.permissionMode !== undefined) r.permissionMode = u.permissionMode || undefined;
       });
       this.markDirty(id);
@@ -1826,6 +1853,7 @@ export class Manager implements SessionHost, SessionToolHost {
     this.store.update(id, (r) => {
       if (!r.cwd) r.cwd = this.cwdFor(id) || undefined;
       if (u.model !== undefined) r.model = u.model || undefined;
+      if (u.fastMode !== undefined) r.fastMode = u.fastMode;
       if (u.effort !== undefined) {
         r.effort = u.effort || undefined;
         delete r.appliedEffort; // known again after the next turn

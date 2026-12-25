@@ -119,6 +119,7 @@ function attachmentBlock(a: ImageInput) {
 export interface SettingsUpdate {
   model?: string;
   effort?: string;
+  fastMode?: boolean;
   permissionMode?: string;
   title?: string;
   tag?: string;
@@ -838,6 +839,13 @@ export class Session {
         await p.q.setModel(u.model && u.model !== 'default' ? u.model : undefined);
       } catch (err) {
         warnings.push(T('modelSwitchFailed', { detail: message(err) }));
+        this.restart = true;
+      }
+    }
+    if (u.fastMode !== undefined) {
+      try {
+        await p.q.applyFlagSettings({ fastMode: u.fastMode });
+      } catch {
         this.restart = true;
       }
     }
