@@ -82,12 +82,14 @@ function finish(text, cancelled = false) {
     notify('turn/completed', { threadId, turn: { id: turnId, status: cancelled ? 'interrupted' : 'completed' } });
   }
 }
+let notifyURL;
 for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params: p, result } = JSON.parse(line);
   if (!method) {
     if (pending) finish(result?.action ? JSON.stringify(result) : (result?.decision ?? result?.outcome?.optionId ?? 'cancelled'));
     continue;
   }
+  notifyURL = p?.mcpServers?.find(s => s.name === 'binary_notify')?.url ?? p?.config?.['mcp_servers.binary_notify']?.url ?? notifyURL;
   switch (method) {
     case 'initialize':
       reply(id, acp ? { agentInfo: { version }, agentCapabilities: { loadSession: true, sessionCapabilities: { list: {}, fork: {}, resume: {}, close: {} } } }
@@ -140,7 +142,14 @@ for await (const line of createInterface({ input: process.stdin })) {
         notify('turn/started', { threadId: p.threadId, turn: { id: turnId } });
         notify('item/completed', { threadId: p.threadId, turnId, item: { id: 'prompt', type: 'userMessage', content: p.input } });
       }
-      if (text === 'report speed') {
+      if (text === 'notify user') {
+        const response = await fetch(notifyURL, {
+          method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call',
+            params: { name: 'notify_user', arguments: { title: 'Review', message: 'Please check the plan.' } } }),
+        });
+        finish((await response.json()).result.content[0].text);
+      } else if (text === 'report speed') {
         finish(p.serviceTierForTurn ?? 'inherited');
       } else if (text === 'report process') {
         finish(`${version} pid=${process.pid}`);

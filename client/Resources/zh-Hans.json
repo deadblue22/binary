@@ -1,4 +1,9 @@
 {
+ "Agent update": "Agent 发来提醒",
+ "Agent needs attention": "Agent 需要关注",
+ "Open Binary to view the session.": "打开 Binary 查看会话。",
+ "Show agent notification previews": "显示 Agent 通知预览",
+ "Include the title and message written by the agent. They may appear on the lock screen.": "显示 Agent 编写的标题和正文。锁屏时也可能显示这些内容。",
  "Today": "今天",
  "Yesterday": "昨天",
  "Last 7 days": "近 7 天",

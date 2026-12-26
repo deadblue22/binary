@@ -6,6 +6,7 @@ import { connect, type ClientHttp2Session } from 'node:http2';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { writeFileAtomic, type Config } from './config.js';
+import type { Notice } from './notify.js';
 import type { Lang } from './i18n.js';
 
 const config = z.object({
@@ -16,6 +17,7 @@ const config = z.object({
 });
 export const registration = z.object({
   server: z.uuid(),
+  agentPreviews: z.boolean().optional(),
   token: z.string().regex(/^(?:[0-9a-f]{2}){16,256}$/),
 });
 const device = registration.extend({ lang: z.enum(['en', 'zh']), at: z.number() });
@@ -23,8 +25,8 @@ type Device = z.infer<typeof device>;
 type State = { state: string; pendingCount: number };
 type Session = State & { id: string; live: boolean; errMsg?: unknown };
 const labels = {
-  en: { approval: 'Approval needed', finished: 'Turn finished', error: 'Turn failed' },
-  zh: { approval: '需要审批', finished: '任务已完成', error: '任务出错' },
+  en: { agent: 'Agent update', urgent: 'Agent needs attention', approval: 'Approval needed', finished: 'Turn finished', error: 'Turn failed' },
+  zh: { agent: 'Agent 发来提醒', urgent: 'Agent 需要关注', approval: '需要审批', finished: '任务已完成', error: '任务出错' },
 };
 type Notify = (token: string, payload: string) => Promise<string>;
 
@@ -110,11 +112,21 @@ export class Push {
     if (kind) void this.send(s.id, kind).catch(() => this.log('APNs: cannot read device registrations'));
   }
 
-  private async send(session: string, kind: keyof typeof labels.en) {
+  agent(n: Notice) {
+    void this.send(n.session, n.priority === 'high' ? 'urgent' : 'agent', n)
+      .catch(() => this.log('APNs: cannot read device registrations'));
+  }
+
+  private async send(session: string, kind: keyof typeof labels.en, notice?: Notice) {
     for (const d of this.devices()) {
-      // Never include a prompt, path, tool arguments, error details or access token.
+      // Device opt-in only. Never send raw session data to APNs.
+      const label = labels[d.lang][kind];
+      const alert = notice && d.agentPreviews
+        ? { title: label, subtitle: notice.title, body: notice.message }
+        : label;
       const payload = JSON.stringify({
-        aps: { alert: labels[d.lang][kind], sound: 'default' }, server: d.server, session,
+        aps: { alert, sound: 'default' }, server: d.server, session,
+        ...(notice && { agentNotification: notice.id }),
       });
       void this.notify(d.token, payload).then(reason => {
         if (reason === 'Success') return;

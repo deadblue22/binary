@@ -73,3 +73,21 @@ test('APNs delivery failures do not affect session updates or log tokens', async
   await setImmediate();
   assert.deepEqual(logs, ['APNs delivery failed']);
 });
+
+test('agent push defaults to a generic label, with previews per registered device', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'binary-apns-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const sent: string[] = [];
+  const push = new Push('test', join(dir, 'devices.json'), async (_, data) => {
+    sent.push(data);
+    return 'Success';
+  }, () => {});
+  const server = randomUUID();
+  push.register({ server, token: 'ac'.repeat(32) }, 'en', false);
+  push.register({ server: randomUUID(), token: 'de'.repeat(32), agentPreviews: true }, 'zh', false);
+  const n = { id: randomUUID(), session: 's', title: 'My project', message: 'Please review', at: Date.now() };
+  push.agent(n);
+  assert.equal(sent.length, 2);
+  assert.deepEqual(JSON.parse(sent[0]), { server, session: 's', agentNotification: n.id, aps: { alert: 'Agent update', sound: 'default' } });
+  assert.deepEqual(JSON.parse(sent[1]).aps.alert, { title: 'Agent 发来提醒', subtitle: n.title, body: n.message });
+});

@@ -37,6 +37,7 @@ export function compatible(a: Build, b: Build): boolean {
 }
 
 export interface Snapshot {
+  notices?: import('./notify.js').Notice[];
   usage?: PlanUsage;
   busy: string[];
   sessions: { summary: Summary; record?: SessionRecord }[];

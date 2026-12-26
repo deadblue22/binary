@@ -27,6 +27,7 @@ final class ServerStore {
     private(set) var servers: [ServerConfig] = []
     private(set) var connections: [UUID: ServerConnection] = [:]
 
+    @ObservationIgnored var onAgentNotification: ((ServerConnection, AgentNotification) -> Void)?
     @ObservationIgnored var onConnected: ((ServerConnection) -> Void)?
     @ObservationIgnored var onRemoving: ((ServerConnection) -> Void)?
 
@@ -92,6 +93,7 @@ final class ServerStore {
 
     private func connect(_ config: ServerConfig) {
         let conn = ServerConnection(config: config)
+        conn.onAgentNotification = { [weak self] c, ev in self?.onAgentNotification?(c, ev) }
         conn.onConnected = { [weak self] c in self?.onConnected?(c) }
         conn.onTransition = onTransition
         conn.onLayout = { [weak self] c, l in self?.layoutObservers.forEach { $0(c, l) } }

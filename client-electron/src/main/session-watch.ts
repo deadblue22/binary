@@ -25,8 +25,8 @@ export function slim(s: Summary): Slim {
   };
 }
 
-/** The three kinds, in English (the title goes through tr()). */
-export type NoteKind = 'Needs approval' | 'Finished' | 'Error';
+/** Notification kinds, in English (the title goes through tr()). */
+export type NoteKind = 'Needs approval' | 'Finished' | 'Error' | 'Agent update' | 'Agent needs attention';
 
 /**
  * Notifier.transition: what to post when a session known before (`old`)
@@ -58,6 +58,8 @@ export interface Note {
 export interface WatchHooks {
   /** Whether the app is active (frontmost): nothing is posted then. */
   active(): boolean;
+  viewing?(server: string, session: string): boolean;
+  previews?(): boolean;
   notify(n: Note): void;
   /** The sum of pending approvals over every server changed. */
   badge(total: number): void;
@@ -113,7 +115,16 @@ export class SessionWatch {
       if (msg.info?.name) this.server(msg.server).infoName = msg.info.name;
     } else if (msg.t === 'global') {
       const ev = msg.ev;
-      if (ev.type === 'sessions') {
+      if (ev.type === 'agentNotification') {
+        const server = msg.server;
+        if (this.hooks.viewing?.(server, ev.session)) return;
+        const kind = ev.priority === 'high' ? 'Agent needs attention' : 'Agent update';
+        const show = this.hooks.previews?.();
+        this.hooks.notify({
+          id: 'agent-' + server + '-' + ev.id, kind, server, session: ev.session,
+          title: tr(kind), subtitle: show ? ev.title : '', body: show ? ev.message : tr('Open Binary to view the session.'),
+        });
+      } else if (ev.type === 'sessions') {
         const s = this.server(msg.server);
         s.sessions = new Map();
         s.pending = 0;

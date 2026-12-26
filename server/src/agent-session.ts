@@ -116,12 +116,13 @@ export class AgentSession extends Session {
     const rpc = registry.connect(a, cwd, env, a === 'agy' && settings.permissionMode === 'turbo');
     try {
       await rpc.initialize();
+      const notifications = await rpc.notificationConfig();
       const result = a === 'codex'
         ? await rpc.call(from ? 'thread/fork' : 'thread/start', {
-            cwd, model: settings.model || undefined, ...codexPolicy(settings.permissionMode),
+            ...notifications, cwd, model: settings.model || undefined, ...codexPolicy(settings.permissionMode),
             ...(from ? { threadId: from, excludeTurns: true } : {}),
           })
-        : await rpc.call(from ? 'session/fork' : 'session/new', { cwd, mcpServers: [], sessionId: from });
+        : await rpc.call(from ? 'session/fork' : 'session/new', { cwd, ...notifications, sessionId: from });
       return { id: nativeID(a, result.thread?.id ?? result.sessionId), rpc, result };
     } catch (e) { rpc.close(); throw e; }
   }
@@ -130,6 +131,10 @@ export class AgentSession extends Session {
     this.rpc = rpc;
     this.rpcStartedAt = Date.now();
     this.lastActive = Date.now();
+    rpc.onNotify = input => {
+      if (this.rpc !== rpc || !this.owned || !this.busy) throw Error('Inactive session');
+      return this.host.notifyUser(this.id, input);
+    };
     rpc.onRequest = (m, p, id) => this.approve(m, p, id);
     rpc.onEvent = (m, p) => this.receive(m, p);
     rpc.onClose = err => {
@@ -199,8 +204,8 @@ export class AgentSession extends Session {
     const rpc = await this.connect(turbo);
     if (!this.attached) {
       const result = this.agent === 'codex'
-        ? await rpc.call('thread/resume', { threadId: this.native, cwd: this.cwd, excludeTurns: true, ...codexPolicy(opts?.permissionMode) })
-        : await rpc.call('session/resume', { sessionId: this.native, cwd: this.cwd, mcpServers: [] });
+        ? await rpc.call('thread/resume', { ...await rpc.notificationConfig(), threadId: this.native, cwd: this.cwd, excludeTurns: true, ...codexPolicy(opts?.permissionMode) })
+        : await rpc.call('session/resume', { sessionId: this.native, cwd: this.cwd, ...await rpc.notificationConfig() });
       this.didAttach(result);
     }
     return rpc;
@@ -259,7 +264,8 @@ export class AgentSession extends Session {
         this.counter = 0;
         this.tools.clear();
         this.toolStarted.clear();
-        const result = await rpc.call('session/load', { sessionId: this.native, cwd: this.cwd, mcpServers: [] }, 120_000);
+        const config = this.owned ? await rpc.notificationConfig() : { mcpServers: [] };
+        const result = await rpc.call('session/load', { sessionId: this.native, cwd: this.cwd, ...config }, 120_000);
         this.flushFragment();
         for (const e of this.replay) log.append(e);
         this.didAttach(result);

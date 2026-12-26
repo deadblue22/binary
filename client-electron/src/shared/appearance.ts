@@ -24,6 +24,7 @@ export interface Appearance {
   wheelGlide: boolean;
   /** The performance overlay over the conversation (View → Show Performance, renderer/app/performance-hud.ts). */
   performanceHUD: boolean;
+  agentPreviews: boolean;
 }
 
 export const STYLES: readonly ThemeStyle[] = ['binary', 'primary'];
@@ -32,7 +33,7 @@ export const FONT_SIZES: readonly FontSizeLevel[] = ['small', 'medium', 'large',
 export const LANGUAGES: readonly AppLanguage[] = ['en', 'zh'];
 
 /** Defaults: Binary style, the system's mode, medium text, English (no locale detection), inspector open, wheel glide on, no performance overlay. */
-export const DEFAULT_APPEARANCE: Appearance = { style: 'binary', mode: 'system', fontSize: 'medium', language: 'en', inspector: true, wheelGlide: true, performanceHUD: false };
+export const DEFAULT_APPEARANCE: Appearance = { style: 'binary', mode: 'system', fontSize: 'medium', language: 'en', inspector: true, wheelGlide: true, performanceHUD: false, agentPreviews: false };
 
 /** Body text size in points per level (FontSizeLevel.base). */
 export const BASE_SIZE: Record<FontSizeLevel, number> = { small: 13, medium: 14.5, large: 16, xlarge: 18 };
@@ -49,13 +50,14 @@ export function normalizeAppearance(raw: unknown): Appearance {
     language: pick(LANGUAGES, o.language, DEFAULT_APPEARANCE.language),
     inspector: typeof o.inspector === 'boolean' ? o.inspector : DEFAULT_APPEARANCE.inspector,
     wheelGlide: typeof o.wheelGlide === 'boolean' ? o.wheelGlide : DEFAULT_APPEARANCE.wheelGlide,
+    agentPreviews: o.agentPreviews === true,
     performanceHUD: typeof o.performanceHUD === 'boolean' ? o.performanceHUD : DEFAULT_APPEARANCE.performanceHUD,
   };
 }
 
 /** The file's shape, keys sorted as the Swift client writes them. */
 export function storedAppearance(a: Appearance): Record<string, unknown> {
-  return { fontSize: a.fontSize, inspector: a.inspector, language: a.language, mode: a.mode, performanceHUD: a.performanceHUD, style: a.style, wheelGlide: a.wheelGlide };
+  return { fontSize: a.fontSize, inspector: a.inspector, language: a.language, mode: a.mode, performanceHUD: a.performanceHUD, style: a.style, wheelGlide: a.wheelGlide, agentPreviews: a.agentPreviews };
 }
 
 /** One text size up (+1) or down (-1), stopping at the ends (AppearanceStore.step). */

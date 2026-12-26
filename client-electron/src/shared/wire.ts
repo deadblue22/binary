@@ -425,6 +425,7 @@ export interface SharedProject {
 
 /** GET /events */
 export type GlobalEvent =
+  | { type: 'agentNotification'; id: string; session: string; title: string; message: string; priority: 'normal' | 'high'; at: number }
   | { type: 'sessions'; sessions: Summary[] }
   | { type: 'session'; session: Summary }
   | { type: 'removed'; id: string }

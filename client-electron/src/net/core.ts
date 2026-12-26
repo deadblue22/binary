@@ -276,7 +276,7 @@ export class NetCore {
     } else if (ev.type === 'removed') {
       st.sessions?.delete(ev.id);
       this.saveList(server);
-    } else st.other.set(ev.type === 'agentUsage' ? `agentUsage:${ev.agent}` : ev.type, ev);
+    } else if (ev.type !== 'agentNotification') st.other.set(ev.type === 'agentUsage' ? `agentUsage:${ev.agent}` : ev.type, ev);
     this.broadcast({ t: 'global', server, ev });
     if (this.clients.size) this.background.get(server)?.update(ev);
   }

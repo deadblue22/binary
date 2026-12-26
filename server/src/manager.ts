@@ -2,6 +2,7 @@
 // ones are running elsewhere through Claude Code's session records, owns the runtime
 // Session objects and fans out list changes.
 
+import { Notices, type Notice } from './notify.js';
 import { loadPush, type Push } from './push.js';
 import { AgentRegistry, asAgent, backend, type Agent, type AgentInfo } from './agents.js';
 import { AgentSession, checkFiles } from './agent-session.js';
@@ -1357,7 +1358,7 @@ export class Manager implements SessionHost, SessionToolHost {
       env: { ...this.opts.env, ...(rec?.env ?? {}) },
       ...(this.opts.claudePath ? { pathToClaudeCodeExecutable: this.opts.claudePath } : {}),
       ...(!exists && rec?.title ? { title: rec.title } : {}),
-      // get_session / set_session_title, as the Claude desktop app gives its sessions.
+      // Binary session metadata, title updates and proactive notifications.
       mcpServers: { [SESSION_TOOL_SERVER]: sessionTools(s.id, this) },
       allowedTools: SESSION_TOOLS,
       // Claude in Chrome: off in SDK mode unless asked for. Its tools need no
@@ -1391,6 +1392,20 @@ export class Manager implements SessionHost, SessionToolHost {
     const { title, cwd, gitBranch, worktree, model, lastModel, effort, permissionMode, state, tag, parentId, createdAt, updatedAt } = sum;
     const info = { id, title, cwd, gitBranch, worktree, model: model || lastModel, effort, permissionMode, state, group: tag, parentSessionId: parentId, createdAt, updatedAt };
     return JSON.parse(encode(info, 'en')) as Record<string, unknown>;
+  }
+
+  readonly notices = new Notices();
+
+  notifyUser(id: string, input: unknown): string {
+    if (this.closing || !this.sessions.has(id) || this.remote.has(id)) throw Error('Inactive session');
+    return this.notices.request(id, input, n => {
+      this.emitNotice(n);
+      this.push?.agent(n);
+    });
+  }
+
+  emitNotice(n: Notice) {
+    this.broadcastGlobal(event('agentNotification', n));
   }
 
   /** set_session_title: the same rename a client does. */

@@ -62,6 +62,24 @@ The Claude-specific features below include transcript indexing for full-text sea
 | Permission approval | Approve tool permission requests in the client with Allow / Always Allow / Deny (with an optional reason); `AskUserQuestion` appears as a form of options, `ExitPlanMode` shows the plan for approval |
 | Notifications | While Binary is in the background, it posts a system notification when a session needs approval, finishes or fails; the Dock icon badge shows the number of pending approvals |
 
+### Agent notifications
+
+Claude Code, Codex and Antigravity sessions started or resumed by Binary can call `notify_user` through MCP. Claude uses the `binary` server. Codex and Antigravity use `binary_notify`, scoped to their current connection. No changes to global agent settings are required. Sessions running on an older runtime pick up the tool on their next attachment.
+
+For example, add this instruction to a project or prompt:
+
+> Call `notify_user` when a review is ready, a decision blocks progress, or a release fails. Include a brief title and the action needed. Omit secrets, raw logs and private paths.
+
+```json
+{"title":"Review ready","message":"Please choose a rollout date.","priority":"normal"}
+```
+
+The title and message are required (up to 80 and 360 characters). Optional priority `high` labels the alert as needing attention. It does not bypass system notification settings. Binary selects the originating session automatically. It accepts one alert per session every 30 seconds and suppresses identical content for five minutes. Acceptance does not confirm delivery.
+
+Clicking an alert opens its session. A focused client already showing that session suppresses the alert. The Mac app must be running and connected. For background delivery to iPhone, configure APNs separately on each server. Alerts go to clients of that server, so only share a server with trusted users.
+
+Agent notification previews default to off. Enable **Show agent notification previews** in Settings → Appearance on Mac or in Settings on iPhone. When enabled, the agent's title and message may appear on the lock screen. On iPhone the preference is sent to each server on registration, so reconnect after changing it offline.
+
 ## Quick start (local)
 
 Requirements: Node.js 22+ (20+ on a machine that only runs the server), and Claude Code signed in (`claude` works in your terminal). Building the app downloads Electron (about 100MB, once) through `npm install` in `client-electron/`. Xcode is needed only for the iOS app and `make test`'s Swift package.
@@ -206,7 +224,7 @@ In Apple Developer, create a **Sandbox, Topic Specific** APNs key limited to thi
 {"teamId":"TEAMID","keyId":"KEYID","topic":"dev.binary.ios.teamid","environment":"development"}
 ```
 
-Start the updated server with those files present. If adding or changing configuration on the same running build, use `./server/bin/binaryd upgrade --force` on a managed server to load it. Allow notifications on the phone and connect over HTTPS. The app registers its device token with each matching server over the authenticated API. Registrations renew on connection and expire after 30 days without refresh. APNs receives an event label and server and session IDs for navigation. Alerts omit message text, project paths and tool details. Tapping an alert opens the session. The server needs outbound HTTPS to `api.sandbox.push.apple.com`.
+Start the updated server with those files present. If adding or changing configuration on the same running build, use `./server/bin/binaryd upgrade --force` on a managed server to load it. Allow notifications on the phone and connect over HTTPS. The app registers its device token with each matching server over the authenticated API. Registrations renew on connection and expire after 30 days without refresh. APNs receives an event label and server and session IDs for navigation. Automatic status alerts omit message text, project paths and tool details. Agent alerts include the supplied title and message only for devices that opted into previews. Tapping an alert opens the session. The server needs outbound HTTPS to `api.sandbox.push.apple.com`.
 
 **How it differs from the Mac client:**
 

@@ -199,6 +199,16 @@ exports.run = async ({ win: first, shell, openSettings }) => {
   await until('clicked note selected its session', async () => (await sel()) === chat);
   log('notifications: none while active; a click selected the session');
 
+  await js('B.select(null); return true');
+  await until('no selected session', async () => !(await sel()));
+  shell.notifier.watch.handle({ t: 'global', server: servers[0].id, ev: {
+    type: 'agentNotification', id: 'notify-test', session: chat, title: 'Review', message: 'Decision pending', priority: 'normal',
+  } });
+  const proactive = sink.notes.find(n => n.kind === 'Agent update');
+  if (!proactive || proactive.body.includes('Decision') || !shell.notifier.click(proactive.id)) throw new Error('agent notification');
+  await until('agent notification opens its session', async () => (await sel()) === chat);
+  log('agent notification hides private text and opens the right session');
+
   // 7. The main window closed: the app runs on, its streams too (a notification arrives); the Dock icon reopens it on the same session.
   const closed = new Promise((r) => win.once('closed', r));
   win.close();

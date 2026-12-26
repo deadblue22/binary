@@ -127,7 +127,7 @@ export async function gateway(cfg: Config, claudeOverride?: string) {
     for (const { usage: u } of parts) {
       if (u?.available && u.windows.length && (!usage || u.at > usage.at)) usage = u;
     }
-    return { busy: [...busy], sessions, usage };
+    return { busy: [...busy], sessions, usage, notices: parts.flatMap(p => p.notices ?? []) };
   }
 
   async function upgrade(expected: Build, force = false) {

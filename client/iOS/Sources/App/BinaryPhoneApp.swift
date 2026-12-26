@@ -98,6 +98,7 @@ final class PhoneNotifier: NSObject, UNUserNotificationCenterDelegate {
         store.onTransition = { [weak self] conn, old, new in self?.transition(conn, old, new) }
         let center = UNUserNotificationCenter.current()
         guard DebugHooks.env["BINARY_NO_NOTIFICATIONS"] != "1" else { return }
+        store.onAgentNotification = { [weak self] conn, ev in self?.agentNotification(conn, ev) }
         store.onConnected = { [weak self] conn in self?.sync(conn) }
         store.onRemoving = { [weak self] conn in self?.sync(conn, remove: true) }
         Task {
@@ -114,6 +115,25 @@ final class PhoneNotifier: NSObject, UNUserNotificationCenterDelegate {
         for conn in store?.orderedConnections ?? [] { sync(conn) }
     }
 
+    private var previews = UserDefaults.standard.bool(forKey: "agentPreviews")
+
+    func updatePreviews(_ enabled: Bool) {
+        previews = enabled
+        for conn in store?.orderedConnections ?? [] { sync(conn) }
+    }
+
+    private func agentNotification(_ conn: ServerConnection, _ ev: AgentNotification) {
+        guard !registered.contains(conn.id) else { return } // APNs delivers this one.
+        let content = UNMutableNotificationContent()
+        content.title = tr(ev.priority == "high" ? "Agent needs attention" : "Agent update")
+        content.subtitle = previews ? ev.title : ""
+        content.body = previews ? ev.message : tr("Open Binary to view the session.")
+        content.sound = .default
+        content.userInfo = ["server": conn.id.uuidString, "session": ev.session, "agentNotification": ev.id]
+        let req = UNNotificationRequest(identifier: ev.id, content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(req)
+    }
+
     private func sync(_ conn: ServerConnection, remove: Bool = false) {
         let id = conn.id
         requests[id]?.cancel()
@@ -122,7 +142,8 @@ final class PhoneNotifier: NSObject, UNUserNotificationCenterDelegate {
             registered.remove(id)
             return
         }
-        let body = ["server": id.uuidString, "token": token]
+        struct Registration: Encodable { let server: String; let token: String; let agentPreviews: Bool }
+        let body = Registration(server: id.uuidString, token: token, agentPreviews: previews)
         struct Reply: Decodable { var registered: Bool }
         if remove {
             registered.remove(id)
@@ -187,9 +208,16 @@ final class PhoneNotifier: NSObject, UNUserNotificationCenterDelegate {
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         let remote = notification.request.trigger is UNPushNotificationTrigger
+        let info = notification.request.content.userInfo
+        let agentAlert = info["agentNotification"] != nil
+        let server = (info["server"] as? String).flatMap(UUID.init(uuidString:))
+        let session = info["session"] as? String
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
-                completionHandler(remote && self.active ? [] : [.banner, .sound])
+                let selected = self.nav?.selection
+                let viewing = selected?.server == server && selected?.session == session
+                let suppress = self.active && (agentAlert ? viewing : remote)
+                completionHandler(suppress ? [] : [.banner, .sound])
             }
         }
     }

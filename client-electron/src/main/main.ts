@@ -88,7 +88,11 @@ let secondInstances = 0;
 
 const mainWindow = () => (win && !win.isDestroyed() ? win : undefined);
 
-const notifier = new Notifier({ open: (server, session) => openSession(server, session), sink });
+const notifier = new Notifier({
+  open: (server, session) => openSession(server, session), sink,
+  viewing: (server, session) => !!mainWindow()?.isFocused() && lastSelection?.server === server && lastSelection.session === session,
+  previews: () => appearance.value.agentPreviews,
+});
 const menu = new AppMenu({
   shortcuts,
   appearance,

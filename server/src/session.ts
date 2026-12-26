@@ -127,6 +127,7 @@ export interface SettingsUpdate {
 
 /** What a session needs from the manager. */
 export interface SessionHost {
+  notifyUser(id: string, input: unknown): string;
   queryOptions(s: Session): Promise<Options>;
   /** Slash commands Claude Code says only a terminal can run. */
   onTerminalCommands?(names: string[]): void;

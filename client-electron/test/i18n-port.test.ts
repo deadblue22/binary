@@ -25,7 +25,7 @@ function sources(dir: string, out: string[] = []): string[] {
 
 const LITERAL = /\btr\(\s*('(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\$]|\\.)*`)/g;
 /** tr() calls with a computed key, and where their keys come from (each checked below). */
-const COMPUTED = new Set(['tr(key', 'tr(ACTION_TITLES[id]', 'tr(g.title', 'tr(d.kind', 'tr(COULD_NOT_LOAD']);
+const COMPUTED = new Set(['tr(key', 'tr(ACTION_TITLES[id]', 'tr(g.title', 'tr(d.kind', 'tr(kind', 'tr(COULD_NOT_LOAD']);
 
 /** Every key the port's code can pass to tr(), with a file it is used in. */
 function portKeys(): Map<string, string> {

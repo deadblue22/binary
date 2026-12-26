@@ -543,3 +543,25 @@ test('Codex fast mode uses the advertised priority tier per turn', async t => {
   assert.equal(m.summary(id)?.fastMode, false);
   await assert.rejects(m.update(id, { fastMode: true }), /Fast mode/);
 });
+
+test('native notification tools are bound to the calling session and survive resume', async t => {
+  const { h, m } = await setup(t);
+  const notices: { session: string; title: string }[] = [];
+  m.subscribeGlobal((type, data) => {
+    if (type === 'agentNotification') notices.push(JSON.parse(data));
+    return true;
+  }, 'en', true);
+  for (const agent of ['codex', 'agy'] as const) {
+    for (const resume of [false, true]) {
+      const { id } = await m.create({ cwd: h.cwd, agent });
+      const s = m.session(id)!;
+      if (resume) await s.stop();
+      await s.send('notify user');
+      await waitFor('notification ' + agent, () => s.state === 'idle' || s.state === 'error');
+      assert.equal(s.state, 'idle');
+      assert.equal(notices.at(-1)?.session, id);
+      assert.equal(notices.at(-1)?.title, 'Review');
+    }
+  }
+  assert.equal(notices.length, 4);
+});

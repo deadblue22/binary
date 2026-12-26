@@ -245,3 +245,25 @@ test('window frame: minimum sizes, a frame off every display is dropped', () => 
   assert.deepEqual(usableFrame('junk', displays), {});
   assert.deepEqual(usableFrame({ bounds: { x: 'a' } }, displays), { maximized: false, fullScreen: false });
 });
+
+test('agent notifications: hide previews by default and only suppress the visible session', () => {
+  const notes: Note[] = [];
+  let previews = false;
+  const w = new SessionWatch({
+    active: () => true, viewing: (server, session) => server === 'mac' && session === 's',
+    previews: () => previews, notify: n => notes.push(n), badge: () => {},
+  });
+  const ev = { type: 'agentNotification', title: 'Review', message: 'Check CI', session: 's', id: 'x', at: 1, priority: 'normal' } as const;
+  w.handle({ t: 'global', server: 'mac', ev });
+  assert.equal(notes.length, 0);
+  w.handle({ t: 'global', server: 'ssh', ev });
+  assert.equal(notes[0].title, 'Agent update');
+  assert.equal(notes[0].session, 's');
+  assert.equal(notes[0].server, 'ssh');
+  assert.doesNotMatch(JSON.stringify(notes[0]), /Review|Check CI/);
+  previews = true;
+  w.handle({ t: 'global', server: 'mac', ev: { ...ev, session: 'other', priority: 'high' } });
+  assert.equal(notes[1].title, 'Agent needs attention');
+  assert.equal(notes[1].subtitle, 'Review');
+  assert.equal(notes[1].body, 'Check CI');
+});

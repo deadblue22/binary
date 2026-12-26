@@ -13,11 +13,13 @@ function call(defs: unknown[], name: string, args: Record<string, string>) {
 test('session tools: self, other sessions, errors', async () => {
   const titles = new Map([['s1', 'One'], ['s2', 'Two']]);
   const host: SessionToolHost = {
+    notifyUser: id => id,
     sessionInfo: (id) => (titles.has(id) ? { id, title: titles.get(id) } : undefined),
     setTitle: async (id, t) => (titles.set(id, t), t),
   };
   const defs = sessionToolDefs('s1', host);
-  assert.deepEqual(SESSION_TOOLS, ['mcp__binary__get_session', 'mcp__binary__set_session_title']);
+  assert.deepEqual(SESSION_TOOLS, ['mcp__binary__get_session', 'mcp__binary__set_session_title', 'mcp__binary__notify_user']);
+  assert.equal((await call(defs, 'notify_user', { title: 'News', message: 'Ready' })).content[0].text, 's1');
   assert.equal(JSON.parse((await call(defs, 'get_session', { session_id: 'self' })).content[0].text).title, 'One');
   assert.equal(JSON.parse((await call(defs, 'get_session', { session_id: 's2' })).content[0].text).title, 'Two');
   assert.equal((await call(defs, 'get_session', { session_id: 'nope' })).isError, true);
@@ -72,4 +74,44 @@ test('sessions start with Claude in Chrome unless the config turns it off', asyn
   } finally {
     await h.close();
   }
+});
+
+test('Claude notify_user: own session, no recipient input, bounded alerts, no repeated delivery', async t => {
+  const h = await harness();
+  t.after(() => h.close());
+  const m = h.manager;
+  const { id } = await m.create({ cwd: h.cwd });
+  const defs = sessionToolDefs(id, m);
+  const notices: string[] = [];
+  m.subscribeGlobal((type, data) => {
+    if (type === 'agentNotification') notices.push(data);
+    return true;
+  });
+  const input = { title: 'Review', message: 'Ready', priority: 'high' };
+  for (const invalid of [{ ...input, session: 'foreign' }, { ...input, title: ' ' }, { ...input, message: 'X'.repeat(361) }]) {
+    assert.ok((await call(defs, 'notify_user', invalid)).isError);
+  }
+  await call(defs, 'notify_user', input);
+  assert.equal(JSON.parse(notices[0]).session, id);
+  assert.equal(JSON.parse(notices[0]).priority, 'high');
+  assert.match((await call(defs, 'notify_user', input)).content[0].text, /Duplicate/);
+  assert.match((await call(defs, 'notify_user', { ...input, title: 'New' })).content[0].text, /Rate limited/);
+  assert.equal(notices.length, 1);
+});
+
+test('a notification from a draining runtime is forwarded only once, without another APNs request', async t => {
+  const h = await harness();
+  t.after(() => h.close());
+  const m = h.manager;
+  const { id } = await m.create({ cwd: h.cwd });
+  const input = { title: 'Check', message: 'Ready' };
+  const n = { ...input, id: 'a', session: id, at: Date.now() };
+  const sent: string[] = [];
+  m.subscribeGlobal((type, data) => {
+    if (type === 'agentNotification') sent.push(data);
+    return true;
+  });
+  for (let i = 0; i < 2; i++) m.notices.import([n], notice => m.emitNotice(notice));
+  assert.match(m.notifyUser(id, input), /Duplicate/);
+  assert.equal(sent.length, 1);
 });

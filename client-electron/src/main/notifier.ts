@@ -23,6 +23,8 @@ export interface NotifierDeps {
   open(server: string, session: string): void;
   /** Tests: record instead of posting. */
   sink?: NotifierSink;
+  viewing(server: string, session: string): boolean;
+  previews(): boolean;
 }
 
 export interface NotifierSink {
@@ -43,6 +45,7 @@ export class Notifier {
     this.deps = deps;
     this.watch = new SessionWatch({
       active: () => this.active(),
+      viewing: deps.viewing, previews: deps.previews,
       notify: (n) => this.post(n),
       badge: (n) => this.badge(n),
     });

@@ -2,6 +2,14 @@ import Foundation
 import Observation
 import SwiftUI
 
+struct AgentNotification: Decodable, Sendable {
+    let id: String
+    let session: String
+    let title: String
+    let message: String
+    let priority: String
+}
+
 enum ConnectionStatus: Equatable {
     case connecting
     case online
@@ -76,6 +84,7 @@ final class ServerConnection: Identifiable {
 
     /// Called when a session's state changes, for notifications.
     @ObservationIgnored var onConnected: ((ServerConnection) -> Void)?
+    @ObservationIgnored var onAgentNotification: ((ServerConnection, AgentNotification) -> Void)?
     @ObservationIgnored var onTransition: ((ServerConnection, SessionSummary?, SessionSummary) -> Void)?
     /// Pinned, archived and group order as the server keeps them; nil until it
     /// sends them (older servers never do).
@@ -204,6 +213,8 @@ final class ServerConnection: Identifiable {
         case "usage":
             struct UsageEvent: Decodable { var usage: PlanUsage }
             if let ev = try? dec.decode(UsageEvent.self, from: data) { usage = ev.usage }
+        case "agentNotification":
+            if let ev = try? dec.decode(AgentNotification.self, from: data) { onAgentNotification?(self, ev) }
         case "agentUsage":
             struct AgentUsageEvent: Decodable { var agent: String; var usage: PlanUsage }
             if let ev = try? dec.decode(AgentUsageEvent.self, from: data) { agentUsage[ev.agent] = ev.usage }

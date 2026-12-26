@@ -5,13 +5,15 @@
 // through Binary's own update path, so every client sees the new title.
 
 import { createSdkMcpServer, tool, type McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-sdk';
+import { notifyDescription, notifyInput, toolResult } from './notify.js';
 import { z } from 'zod';
 
 export const SESSION_TOOL_SERVER = 'binary';
 /** Full tool names, auto-allowed for Binary's sessions. */
-export const SESSION_TOOLS = ['get_session', 'set_session_title'].map((n) => `mcp__${SESSION_TOOL_SERVER}__${n}`);
+export const SESSION_TOOLS = ['get_session', 'set_session_title', 'notify_user'].map((n) => `mcp__${SESSION_TOOL_SERVER}__${n}`);
 
 export interface SessionToolHost {
+  notifyUser(id: string, input: unknown): string;
   /** What get_session reports, or undefined for an unknown session. */
   sessionInfo(id: string): Record<string, unknown> | undefined;
   /** Renames a session; resolves to its title afterwards. */
@@ -29,6 +31,9 @@ export function sessionToolDefs(self: string, host: SessionToolHost) {
   const resolve = (id: string) => (!id || id === 'self' ? self : id);
   const sessionId = z.string().describe('The session id, or the literal string "self" for this session.');
   return [
+    tool('notify_user', notifyDescription, notifyInput.shape,
+      async input => toolResult(data => host.notifyUser(self, data), input),
+      { alwaysLoad: true, searchHint: 'notify user alert' }),
     tool(
       'get_session',
       'Get metadata for a session by id, or for this session with "self": title, working directory, git branch and worktree, model, effort, permission mode, state, group and parent. Metadata only, no conversation content.',

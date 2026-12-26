@@ -7,6 +7,7 @@ struct SettingsSheet: View {
     @Environment(AppearanceStore.self) private var appearance
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("agentPreviews") private var agentPreviews = false
     @State private var cacheBytes: Int64?
     @State private var confirmClear = false
 
@@ -51,6 +52,15 @@ struct SettingsSheet: View {
                     } footer: {
                         Text(tr("Hidden on this device only. Binary stays connected: notifications and pending requests still come through."))
                     }
+                }
+
+                Section {
+                    Toggle(tr("Show agent notification previews"), isOn: $agentPreviews)
+                        .onChange(of: agentPreviews) { _, enabled in
+                            PhoneNotifier.shared.updatePreviews(enabled)
+                        }
+                } footer: {
+                    Text(tr("Include the title and message written by the agent. They may appear on the lock screen."))
                 }
 
                 Section(tr("Appearance")) {

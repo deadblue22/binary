@@ -1,5 +1,6 @@
 // Both local clients speak newline-delimited JSON over stdio. Request IDs
 // belong to one connection and can overlap the peer's ID space.
+import { notificationServer, type NotifyUser } from './notify.js';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface } from 'node:readline';
 
@@ -76,6 +77,20 @@ export class AgentRPC {
     });
   }
 
+  private alerts?: Awaited<ReturnType<typeof notificationServer>>;
+  onNotify?: NotifyUser;
+  async notificationConfig() {
+    this.alerts ??= await notificationServer(input => {
+      if (this.closed || !this.onNotify) throw Error('Not attached');
+      return this.onNotify(input);
+    });
+    if (this.closed) { this.alerts.close(); throw Error('Disconnected'); }
+    const { url } = this.alerts;
+    return this.agent === 'codex'
+      ? { config: { 'mcp_servers.binary_notify': { url } } }
+      : { mcpServers: [{ type: 'http', name: 'binary_notify', url, headers: [] }] };
+  }
+
   async initialize() {
     const clientInfo = { name: 'binary', title: 'Binary', version: '0.2.0' };
     const info = await this.call('initialize', this.agent === 'codex'
@@ -88,6 +103,7 @@ export class AgentRPC {
   close(err = new Error(`${this.agent} disconnected`)) {
     if (this.closed) return;
     this.closed = true;
+    this.alerts?.close();
     for (const cb of this.calls.values()) cb(err);
     const child = this.child;
     child.stdin.end();

@@ -60,6 +60,10 @@ export function AppearanceSettings() {
           <Switch label={tr('Glide mouse wheel scrolling')} checked={a.wheelGlide} onChange={(wheelGlide) => setAppearance({ wheelGlide })} />
           <div class="ap-caption">{tr('Mouse wheel steps travel further and ease to a stop. Trackpads are not affected.')}</div>
         </div>
+        <div class="ap-glide">
+          <Switch label={tr('Show agent notification previews')} checked={a.agentPreviews} onChange={(agentPreviews) => setAppearance({ agentPreviews })} />
+          <div class="ap-caption">{tr('Include the title and message written by the agent. They may appear on the lock screen.')}</div>
+        </div>
         <div class="ap-notes">
           <div>{tr("The Primary style's colors and type settings follow Primary for Obsidian (Cecilia May). Only color values and style parameters are used, none of its CSS.")}</div>
           <div>{fontNote()}</div>
