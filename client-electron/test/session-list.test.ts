@@ -69,7 +69,7 @@ test('grouped like the Swift sidebar: pinned and groups merged across servers, t
   assert.deepEqual(all(m).slice(5, 10), ['# This Mac', 'a1', 'a3', 'a4', 'older 1 showing']);
 });
 
-test('pinned shortcuts keep their original group visible even when its other sessions are archived', () => {
+test('pinned sessions appear only in Pinned and leave an empty group beside archived members', () => {
   const { m, org } = model();
   org.set('grouping', 'project');
   org.setPinnedCollapsed(true);
@@ -81,26 +81,28 @@ test('pinned shortcuts keep their original group visible even when its other ses
   org.receive('B', layout({ pinned: ['6111', '6119'], archived: ['6092'], groupOrder: ['Pending'] }));
   const first = { server: 'B', session: '6111' };
   const second = { server: 'B', session: '6119' };
-  assert.deepEqual(m.shownGroups(), ['Pending']);
-  assert.deepEqual(ids(m), ['6111', '6119']);
-  assert.deepEqual(m.placeOf(first)?.area, { t: 'group', name: 'Pending' });
-  assert.equal(m.indexOf(first), 2);
+  assert.deepEqual(all(m).slice(0, 3), ['# Pinned (folded)', '# Pending', 'empty drop']);
+  assert.deepEqual(ids(m), []);
+  assert.deepEqual(m.placeOf(first)?.area, { t: 'pinned' });
+  assert.equal(m.indexOf(first), -1);
   org.setPinnedCollapsed(false);
-  assert.deepEqual(ids(m), ['6111', '6119', '6111', '6119']);
+  assert.deepEqual(all(m).slice(0, 5), ['# Pinned', '6111', '6119', '# Pending', 'empty drop']);
   assert.deepEqual(m.visibleOrder(), [first, second]);
   assert.equal(m.indexOf(first), 1);
-  assert.deepEqual(m.step(second, 1), second);
   org.toggleCollapsed('Pending');
   assert.deepEqual(ids(m), ['6111', '6119']);
   org.setPinnedCollapsed(true);
-  assert.equal(m.indexOf(first), -1);
+  assert.deepEqual(all(m).slice(0, 2), ['# Pinned (folded)', '# Pending (folded)']);
   org.toggleCollapsed('Pending');
   org.setPinned([first, second], false);
-  assert.equal(all(m)[0], '# Pending');
-  org.setPinned([first], true);
-  assert.equal(all(m)[0], '# Pinned (folded)');
+  assert.deepEqual(all(m).slice(0, 3), ['# Pending', '6111', '6119']);
+  org.setArchived([first, second], true);
+  assert.deepEqual(all(m).slice(0, 2), ['# Pending', 'empty drop']);
   m.setServerScope('A');
-  assert.deepEqual(ids(m), []);
+  assert.deepEqual(m.shownGroups(), []);
+  m.upsert('A', sum('local', { tag: 'Pending', updatedAt: ago(7 * DAY) }));
+  assert.deepEqual(m.shownGroups(), ['Pending']);
+  m.upsert('A', sum('local'));
   assert.deepEqual(m.shownGroups(), []);
 });
 
@@ -113,12 +115,13 @@ test('a pinned group tree is visited once by arrows, range selection and search'
   m.setSessions('B', [sum('last')]);
   org.setPinned([root], true);
   org.setExpanded('A', 'root', true);
-  assert.deepEqual(ids(m), ['root', 'kid', 'root', 'kid', 'last']);
+  assert.deepEqual(ids(m), ['root', 'kid', 'last']);
   assert.deepEqual(m.range(root, last), [root, kid, last]);
   assert.deepEqual(m.step(kid, 1), last);
   assert.deepEqual(m.step(last, -1), kid);
   org.setPinnedCollapsed(true);
-  assert.deepEqual(m.step(kid, 1), last);
+  assert.deepEqual(ids(m), ['last']);
+  assert.deepEqual(m.shownGroups(), ['G']);
   org.setPinnedCollapsed(false);
   m.setQuery('root');
   assert.deepEqual(ids(m), ['root']);

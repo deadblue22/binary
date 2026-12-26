@@ -316,13 +316,15 @@ exports.run = async ({ win, evaluate }) => {
   await js(`B.sidebar.organizer.set('grouping','groups'); return true`);
   await until('grouping restored', `return !document.querySelector('.lrow.header.project')`);
 
-  // 11. A group whose only member is pinned still has a row when Pinned folds.
+  // 11. A group whose only member is pinned stays visible without duplicating the session.
   await scrollTo(p1);
   pickLabel('Move to Group', 'E2E Beta');
   await click(rowEl(p1), { button: 'right' });
-  await until('pin and group both visible', `return ${rowsDesc}.filter(x => x === ${JSON.stringify(p1)}).length === 2`);
+  const emptyBeta = `[...document.querySelectorAll('.lrow.sb-placeholder')].some(e => e._row?.zone === 'g:E2E Beta')`;
+  await until('only one copy in Pinned and an empty group', `return ${rowEl(p1)}?._row.node.group === 'E2E Beta' &&
+    ${rowEl(p1)}?._row.zone === 'pinned' && ${rowsDesc}.filter(x => x === ${JSON.stringify(p1)}).length === 1 && ${emptyBeta}`);
   await click(headerEl('pinned', 'Pinned'));
-  await until('pinned member still rendered in its group', `return ${rowEl(p1)}?._row.zone === 'g:E2E Beta'`);
+  await until('empty group still rendered', `return !${rowsDesc}.includes(${JSON.stringify(p1)}) && ${emptyBeta}`);
   log('group with only a pinned member stays visible when Pinned folds');
 
   // 12. Folds and options persist across a restart.
