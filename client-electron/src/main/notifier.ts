@@ -2,8 +2,8 @@
 // App/BinaryApp.swift). The rules are in session-watch.ts; this posts what it
 // decides and shows its total.
 //
-// - Notifications: Electron's Notification with the Swift identifier
-//   ("<session>-<kind>"), so a repeat replaces the earlier one (macOS and
+// - Notifications: Electron's Notification uses the server and notice ID,
+//   so a repeat replaces the earlier one (macOS and
 //   Windows; elsewhere the earlier one is closed first). The subtitle is
 //   macOS only, so elsewhere it leads the body. A click brings the app
 //   forward and selects the session.
@@ -30,8 +30,6 @@ export interface NotifierDeps {
 export interface NotifierSink {
   notes: Note[];
   badge: number;
-  /** Overrides "is the app active" (undefined: ask the system). */
-  active?: boolean;
 }
 
 export class Notifier {
@@ -44,19 +42,10 @@ export class Notifier {
   constructor(deps: NotifierDeps) {
     this.deps = deps;
     this.watch = new SessionWatch({
-      active: () => this.active(),
       viewing: deps.viewing, previews: deps.previews,
       notify: (n) => this.post(n),
       badge: (n) => this.badge(n),
     });
-  }
-
-  /** NSApp.isActive: frontmost on macOS; a focused window of the app elsewhere. */
-  active(): boolean {
-    const forced = this.deps.sink?.active;
-    if (forced !== undefined) return forced;
-    if (process.platform === 'darwin') return app.isActive();
-    return !!BrowserWindow.getFocusedWindow();
   }
 
   /** A new window gets the current badge (the Windows overlay is per window). */

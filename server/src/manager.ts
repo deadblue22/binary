@@ -1484,8 +1484,6 @@ export class Manager implements SessionHost, SessionToolHost {
 
   markDirty(id: string): void {
     this.dirty.add(id);
-    const session = this.sessions.get(id);
-    if (session && !this.remote.has(id) && !this.closing) this.push?.observe(session);
   }
 
   private flushDirty(): void {

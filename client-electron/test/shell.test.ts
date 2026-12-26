@@ -5,7 +5,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SessionWatch, decide, slim, type Note } from '../src/main/session-watch.ts';
+import { SessionWatch, type Note } from '../src/main/session-watch.ts';
 import { flatItems, menuTemplate, type MenuItemData } from '../src/main/menu-template.ts';
 import { ShortcutSet, type ActionId } from '../src/shared/shortcuts.ts';
 import { setLanguage } from '../src/shared/i18n.ts';
@@ -26,32 +26,10 @@ function sum(id: string, over: Partial<Summary> = {}): Summary {
   };
 }
 
-test('notification rules: first match wins, only for known sessions, only inactive', () => {
-  const s = (o: Partial<Summary>) => slim(sum('a', o));
-  assert.equal(decide(undefined, s({ pending: 1 }), false), null);
-  assert.equal(decide(s({}), s({ pending: 1 }), true), null);
-  assert.deepEqual(decide(s({ state: 'running' }), s({ state: 'waiting', pending: 1, activity: 'Write' }), false), { kind: 'Needs approval', body: 'Write' });
-  assert.deepEqual(decide(s({}), s({ pending: 1 }), false), { kind: 'Needs approval', body: 'T a' });
-  assert.deepEqual(decide(s({ state: 'running' }), s({ state: 'idle', lastSummary: 'Done', preview: 'p' }), false), { kind: 'Finished', body: 'Done' });
-  assert.deepEqual(decide(s({ state: 'waiting' }), s({ state: 'idle', preview: 'p' }), false), { kind: 'Finished', body: 'p' });
-  assert.deepEqual(decide(s({ state: 'starting' }), s({ state: 'idle' }), false), { kind: 'Finished', body: 'T a' });
-  // Not live any more: the process ended, nothing finished.
-  assert.equal(decide(s({ state: 'running' }), s({ state: 'idle', live: false }), false), null);
-  assert.deepEqual(decide(s({ state: 'running' }), s({ state: 'error', error: 'boom' }), false), { kind: 'Error', body: 'boom' });
-  assert.deepEqual(decide(s({ state: 'idle' }), s({ state: 'error' }), false), { kind: 'Error', body: 'T a' });
-  assert.equal(decide(s({ state: 'error', pending: 0 }), s({ state: 'error', pending: 0, title: 'x' }), false), null);
-  // Pending going up wins over finishing.
-  assert.equal(decide(s({ state: 'running' }), s({ state: 'idle', pending: 2 }), false)?.kind, 'Needs approval');
-  // Pending going down: nothing.
-  assert.equal(decide(s({ state: 'waiting', pending: 1 }), s({ state: 'waiting', pending: 0 }), false), null);
-  // Only a change of state or pending counts.
-  assert.equal(decide(s({ state: 'external', requiresHandoff: true }), s({ state: 'external', requiresHandoff: false }), false), null);
-});
-
-function watch(active = false) {
+function watch() {
   const notes: Note[] = [];
   const badges: number[] = [];
-  const w = new SessionWatch({ active: () => active, notify: (n) => notes.push(n), badge: (n) => badges.push(n) });
+  const w = new SessionWatch({ notify: (n) => notes.push(n), badge: (n) => badges.push(n) });
   return { w, notes, badges };
 }
 
@@ -83,33 +61,17 @@ test('badge: incremental per update, full lists, removals and server removal', (
   assert.deepEqual(badges, [0, 2, 3, 1, 0, 4, 5, 1, 0]);
 });
 
-test('notifications: title, subtitle, identifier, replacing, server names, language', () => {
-  const { w, notes } = watch();
-  w.handle({ t: 'servers', servers: [{ id: 's1', name: '', url: 'http://a', local: true }] });
-  w.handle({ t: 'status', server: 's1', status: { kind: 'online' }, info: { name: 'studio' } as never });
-  w.handle({ t: 'global', server: 's1', ev: { type: 'sessions', sessions: [sum('a', { state: 'running', title: 'Fix it' })] } });
-  // A full list never notifies; an unknown session doesn't either.
-  w.handle({ t: 'global', server: 's1', ev: { type: 'session', session: sum('new', { pending: 1 }) } });
-  assert.equal(notes.length, 0);
-  w.handle({ t: 'global', server: 's1', ev: { type: 'session', session: sum('a', { state: 'waiting', pending: 1, activity: 'Write file', title: 'Fix it' }) } });
-  assert.deepEqual(notes[0], { id: 'a-Needs approval', kind: 'Needs approval', title: 'Needs approval · Fix it', subtitle: 'studio · proj', body: 'Write file', server: 's1', session: 'a' });
-  w.handle({ t: 'global', server: 's1', ev: { type: 'session', session: sum('a', { state: 'idle', pending: 0, title: 'Fix it', lastSummary: 'All done' }) } });
-  assert.equal(notes[1].title, 'Finished · Fix it');
-  assert.equal(notes[1].body, 'All done');
-  assert.equal(notes[1].id, 'a-Finished');
-  setLanguage('zh', zh);
-  try {
-    w.handle({ t: 'global', server: 's1', ev: { type: 'session', session: sum('a', { state: 'error', title: 'Fix it', error: 'x' }) } });
-    assert.equal(notes[2].title, `${zh['Error']} · Fix it`);
-    assert.equal(notes[2].id, `a-${zh['Error']}`);
-  } finally {
-    setLanguage('en');
-  }
-  const active = watch(true);
-  active.w.handle({ t: 'global', server: 's1', ev: { type: 'sessions', sessions: [sum('a')] } });
-  active.w.handle({ t: 'global', server: 's1', ev: { type: 'session', session: sum('a', { pending: 1 }) } });
-  assert.equal(active.notes.length, 0);
-  assert.equal(active.w.total(), 1);
+test('approval, completion, and failure only update the badge, never post notifications', () => {
+  const { w, notes, badges } = watch();
+  w.handle({ t: 'global', server: 's1', ev: { type: 'sessions', sessions: [sum('a', { state: 'running' })] } });
+  for (const session of [
+    sum('a', { state: 'waiting', pending: 1, activity: 'Write' }),
+    sum('a', { state: 'running' }),
+    sum('a', { state: 'idle', lastSummary: 'Done' }),
+    sum('a', { state: 'error', error: 'Failed' }),
+  ]) w.handle({ t: 'global', server: 's1', ev: { type: 'session', session } });
+  assert.deepEqual(badges, [0, 1, 0]);
+  assert.deepEqual(notes, []);
 });
 
 function find(items: MenuItemData[], id: string): MenuItemData | undefined {
@@ -250,7 +212,7 @@ test('agent notifications: hide previews by default and only suppress the visibl
   const notes: Note[] = [];
   let previews = false;
   const w = new SessionWatch({
-    active: () => true, viewing: (server, session) => server === 'mac' && session === 's',
+    viewing: (server, session) => server === 'mac' && session === 's',
     previews: () => previews, notify: n => notes.push(n), badge: () => {},
   });
   const ev = { type: 'agentNotification', title: 'Review', message: 'Check CI', session: 's', id: 'x', at: 1, priority: 'normal' } as const;

@@ -167,7 +167,6 @@ exports.run = async ({ win: first, shell, openSettings }) => {
 
   // 6. Notifications (recorded by the hook) and the badge.
   const sink = shell.sink;
-  sink.active = false;
   const servers = readJson('servers.json');
   const api = async (method, p, body) => {
     const r = await fetch(`${servers[0].url}/api/v1${p}`, { method, headers: { Authorization: `Bearer ${servers[0].token}`, 'Content-Type': 'application/json', 'X-Binary-Agents': '1' }, body: body ? JSON.stringify(body) : undefined });
@@ -177,27 +176,13 @@ exports.run = async ({ win: first, shell, openSettings }) => {
   await js(`B.select({ server: B.servers.value[0].view.id, session: ${JSON.stringify(chat)} }); return true`);
   await page('chat open', `return B.session()?.loaded.value`);
   await api('POST', `/sessions/${chat}/messages`, { text: 'please ask permission', steer: false });
-  const approval = await until('Needs approval note', () => sink.notes.find((n) => n.id === `${chat}-Needs approval`));
-  if (!approval.title.startsWith('Needs approval · ') || !/ · /.test(approval.subtitle) || !approval.body) throw new Error('note ' + JSON.stringify(approval));
   await until('badge 1', () => sink.badge === 1);
   await page('permission card', `return !!document.querySelector('.perm-card')`, 20000);
   await js(`[...document.querySelectorAll('.perm-card button')].find((b) => b.textContent === 'Allow').click(); return true`);
-  const finished = await until('Finished note', () => sink.notes.find((n) => n.id === `${chat}-Finished`), 30000);
   await until('badge 0', () => sink.badge === 0);
-  log(`notifications: "${approval.title}" / "${approval.subtitle}" / "${approval.body}"; then "${finished.title}"; badge 1 then 0`);
-  // While active nothing is posted.
-  sink.active = true;
-  const n0 = sink.notes.length;
-  await api('POST', `/sessions/${chat}/messages`, { text: 'hello while active', steer: false });
-  await page('reply while active', `return [...document.querySelectorAll('.transcript .row.md')].some((e) => e.textContent.includes('echo: hello while active'))`, 20000);
-  await sleep(800);
-  if (sink.notes.length !== n0) throw new Error('posted while active: ' + JSON.stringify(sink.notes.slice(n0)));
-  sink.active = false;
-  // A click selects the session (and brings the app forward).
-  await js(`B.select(null); return true`);
-  if (!shell.notifier.click(approval.id)) throw new Error('no note to click');
-  await until('clicked note selected its session', async () => (await sel()) === chat);
-  log('notifications: none while active; a click selected the session');
+  await page('turn completed', `return B.session()?.summary.value.state === 'idle'`, 30000);
+  if (sink.notes.length) throw new Error('unexpected status notification: ' + JSON.stringify(sink.notes));
+  log('approval and completion stay silent; badge 1 then 0');
 
   await js('B.select(null); return true');
   await until('no selected session', async () => !(await sel()));
@@ -209,7 +194,7 @@ exports.run = async ({ win: first, shell, openSettings }) => {
   await until('agent notification opens its session', async () => (await sel()) === chat);
   log('agent notification hides private text and opens the right session');
 
-  // 7. The main window closed: the app runs on, its streams too (a notification arrives); the Dock icon reopens it on the same session.
+  // 7. The main window closed: the app runs on, its streams too (the badge updates); the Dock icon reopens it on the same session.
   const closed = new Promise((r) => win.once('closed', r));
   win.close();
   await closed;
@@ -219,9 +204,9 @@ exports.run = async ({ win: first, shell, openSettings }) => {
   if (item('action:nextSession').enabled) throw new Error('Next enabled with no window');
   if (!item('action:biggerText').enabled) throw new Error('Bigger Text disabled with no window');
   await api('POST', `/sessions/${chat}/messages`, { text: 'please ask permission again', steer: false });
-  const again = await until('a note with no window open', () => sink.notes.find((n) => n.id === `${chat}-Needs approval` && n !== approval), 20000);
-  await until('badge with no window', () => sink.badge === 1);
-  log('window closed: the app stays, window.json saved', JSON.stringify(frame.bounds), '; streams alive:', again.title);
+  await until('badge with no window', () => sink.badge === 1, 20000);
+  if (sink.notes.length !== 1) throw new Error('unexpected approval notification with no window');
+  log('window closed: the app stays, window.json saved', JSON.stringify(frame.bounds), '; streams alive');
   require('electron').app.emit('activate');
   win = await until('main window again', () => shell.mainWindow());
   await new Promise((r) => (win.webContents.isLoading() ? win.webContents.once('did-finish-load', r) : r()));

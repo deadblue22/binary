@@ -25,34 +25,21 @@ test('APNs registrations persist, rotate and expire without disclosing session c
   make().register(d, 'zh', false);
   assert.equal(statSync(file).mode & 0o777, 0o600);
   const push = make();
-  const s = { id: 'codex:123', state: 'idle', pendingCount: 0, live: true, title: 'secret' };
-  function observe(state: string, pendingCount = 0) {
-    Object.assign(s, { state, pendingCount });
-    push.observe(s);
-  }
-  observe('starting');
-  observe('idle');
-  observe('running');
-  observe('waiting', 1);
-  observe('waiting', 1);
-  observe('running');
-  observe('idle');
-  observe('idle');
-  observe('running');
-  observe('error');
-  observe('error');
-  assert.deepEqual(sent, ['需要审批', '任务已完成', '任务出错'].map(alert => ({
-    token: d.token, payload: JSON.stringify({ aps: { alert, sound: 'default' }, server: d.server, session: s.id }),
-  })));
+  const notice = { id: randomUUID(), session: 'codex:123', title: 'Private', message: 'Secret', at: Date.now(), priority: 'high' as const };
+  push.agent(notice);
+  assert.deepEqual(sent, [{
+    token: d.token, payload: JSON.stringify({ aps: { alert: 'Agent 需要关注', sound: 'default' },
+      server: d.server, session: notice.session, agentNotification: notice.id }),
+  }]);
   push.register(d, 'zh', true);
-  observe('waiting', 1);
-  assert.equal(sent.length, 3);
+  push.agent(notice);
+  assert.equal(sent.length, 1);
   push.register(d, 'en', false);
   reason = 'Unregistered';
-  observe('error');
+  push.agent(notice);
   await setImmediate();
-  observe('waiting', 1);
-  assert.equal(sent.length, 4);
+  push.agent(notice);
+  assert.equal(sent.length, 2);
 });
 
 test('APNs delivery failures do not affect session updates or log tokens', async t => {
@@ -63,13 +50,7 @@ test('APNs delivery failures do not affect session updates or log tokens', async
     throw Error('failed for ' + token);
   }, line => logs.push(line));
   push.register({ server: randomUUID(), token: 'bc'.repeat(32) }, 'en', false);
-  const s = { id: '123', live: true, state: 'running', pendingCount: 0 };
-  push.observe(s);
-  s.live = false;
-  s.state = 'idle';
-  push.observe(s);
-  s.state = 'error';
-  push.observe(s);
+  push.agent({ id: randomUUID(), session: '123', at: Date.now(), title: 'Update', message: 'Ready' });
   await setImmediate();
   assert.deepEqual(logs, ['APNs delivery failed']);
 });

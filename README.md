@@ -60,7 +60,7 @@ The Claude-specific features below include transcript indexing for full-text sea
 | Session tools | In sessions Binary starts, Claude can use `get_session` / `set_session_title` to read and change the session title (same names and parameters as in the Claude desktop app), so project instructions that ask it to maintain the title still work |
 | Claude in Chrome | Sessions Binary starts get the `mcp__claude-in-chrome__*` tools, as in interactive Claude Code and the desktop app, so Claude can work in your own Chrome with your logins instead of a blank automated browser |
 | Permission approval | Approve tool permission requests in the client with Allow / Always Allow / Deny (with an optional reason); `AskUserQuestion` appears as a form of options, `ExitPlanMode` shows the plan for approval |
-| Notifications | While Binary is in the background, it posts a system notification when a session needs approval, finishes or fails; the Dock icon badge shows the number of pending approvals |
+| Notifications | Only an explicit `notify_user` call can trigger a system notification. The Dock badge shows the number of pending approvals. |
 
 ### Agent notifications
 
@@ -76,7 +76,7 @@ For example, add this instruction to a project or prompt:
 
 The title and message are required (up to 80 and 360 characters). Optional priority `high` labels the alert as needing attention. It does not bypass system notification settings. Binary selects the originating session automatically. It accepts one alert per session every 30 seconds and suppresses identical content for five minutes. Acceptance does not confirm delivery.
 
-Clicking an alert opens its session. A focused client already showing that session suppresses the alert. The Mac app must be running and connected. For background delivery to iPhone, configure APNs separately on each server. Alerts go to clients of that server, so only share a server with trusted users.
+Approvals, turn completion and errors remain visible in the app without triggering alerts. Clicking an alert opens its session. A focused client already showing that session suppresses the alert. The Mac app must be running and connected. For background delivery to iPhone, configure APNs separately on each server. Alerts go to clients of that server, so only share a server with trusted users.
 
 Agent notification previews default to off. Enable **Show agent notification previews** in Settings → Appearance on Mac or in Settings on iPhone. When enabled, the agent's title and message may appear on the lock screen. On iPhone the preference is sent to each server on registration, so reconnect after changing it offline.
 
@@ -224,7 +224,7 @@ In Apple Developer, create a **Sandbox, Topic Specific** APNs key limited to thi
 {"teamId":"TEAMID","keyId":"KEYID","topic":"dev.binary.ios.teamid","environment":"development"}
 ```
 
-Start the updated server with those files present. If adding or changing configuration on the same running build, use `./server/bin/binaryd upgrade --force` on a managed server to load it. Allow notifications on the phone and connect over HTTPS. The app registers its device token with each matching server over the authenticated API. Registrations renew on connection and expire after 30 days without refresh. APNs receives an event label and server and session IDs for navigation. Automatic status alerts omit message text, project paths and tool details. Agent alerts include the supplied title and message only for devices that opted into previews. Tapping an alert opens the session. The server needs outbound HTTPS to `api.sandbox.push.apple.com`.
+Start the updated server with those files present. If adding or changing configuration on the same running build, use `./server/bin/binaryd upgrade --force` on a managed server to load it. Allow notifications on the phone and connect over HTTPS. The app registers its device token with each matching server over the authenticated API. Registrations renew on connection and expire after 30 days without refresh. APNs receives an event label and server and session IDs for navigation. Alerts include the supplied title and message only for devices that opted into previews. Tapping an alert opens the session. The server needs outbound HTTPS to `api.sandbox.push.apple.com`.
 
 **How it differs from the Mac client:**
 
@@ -233,7 +233,7 @@ Start the updated server with those files present. If adding or changing configu
 | Layout | Session list → conversation → subagent, as a navigation stack. Tap the title for the session menu (rename, child session, copy ID / resume command / directory, stop process); ⓘ opens the info panel as a sheet |
 | Session list | The sidebar's sections: pinned, groups across servers, each server's sessions, with child sessions and subagents nested under the count at the end of a row; one line per session, plus what it's doing while it runs, waits or failed. Swipe right to pin, left to archive; long press for groups, rename and the rest; Show and Sort → Group Order… to drag groups into order; pull down to reconnect |
 | Message box | Return inserts a new line; send with the button. + attaches from Photos or pastes an image from the clipboard. Permission mode, model and effort sit below it and scroll sideways |
-| Background | Configured servers send APNs alerts for approvals, finished turns and errors. Other servers use local notifications while iOS still allows the app to run. Returning to the app reconnects and catches up. |
+| Background | Only `notify_user` triggers alerts. Configured servers use APNs. Other servers use local notifications while iOS still allows the app to run. Returning to the app reconnects and catches up. |
 | Not on iOS | Menu keyboard shortcuts, drag and drop, multiple selection, Finder actions; files linked in messages open in the preview sheet only |
 
 The app keeps its settings, projects and cache in its own container, in the same files as the Mac client, separately from it.

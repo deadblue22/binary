@@ -1,5 +1,4 @@
-// Optional provider for development-signed iOS builds. Only the runtime
-// owning a session observes its transitions, even during a rolling update.
+// Optional APNs delivery for explicit notify_user calls from the owning runtime.
 import { createHash, createPrivateKey, sign } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { connect, type ClientHttp2Session } from 'node:http2';
@@ -22,11 +21,9 @@ export const registration = z.object({
 });
 const device = registration.extend({ lang: z.enum(['en', 'zh']), at: z.number() });
 type Device = z.infer<typeof device>;
-type State = { state: string; pendingCount: number };
-type Session = State & { id: string; live: boolean; errMsg?: unknown };
 const labels = {
-  en: { agent: 'Agent update', urgent: 'Agent needs attention', approval: 'Approval needed', finished: 'Turn finished', error: 'Turn failed' },
-  zh: { agent: 'Agent 发来提醒', urgent: 'Agent 需要关注', approval: '需要审批', finished: '任务已完成', error: '任务出错' },
+  en: { agent: 'Agent update', urgent: 'Agent needs attention' },
+  zh: { agent: 'Agent 发来提醒', urgent: 'Agent 需要关注' },
 };
 type Notify = (token: string, payload: string) => Promise<string>;
 
@@ -81,7 +78,6 @@ export function loadPush(cfg: Config, log: (message: string) => void): Push | un
 }
 
 export class Push {
-  private previous = new WeakMap<Session, State>();
   constructor(
     readonly topic: string, private file: string, private notify: Notify,
     private log: (message: string) => void,
@@ -100,33 +96,22 @@ export class Push {
     writeFileAtomic(this.file, JSON.stringify(list), 0o600);
   }
 
-  observe(s: Session) {
-    const old = this.previous.get(s);
-    this.previous.set(s, { state: s.state, pendingCount: s.pendingCount });
-    // Starting Claude briefly enters idle before the first message is sent.
-    const completed = s.live && s.state === 'idle' && (old?.state === 'running' || old?.state === 'waiting');
-    const kind = s.pendingCount > (old?.pendingCount ?? 0) ? 'approval'
-      : s.state === 'error' && old?.state !== 'error' ? 'error'
-      : completed ? (s.errMsg ? 'error' : 'finished')
-      : undefined;
-    if (kind) void this.send(s.id, kind).catch(() => this.log('APNs: cannot read device registrations'));
-  }
-
   agent(n: Notice) {
-    void this.send(n.session, n.priority === 'high' ? 'urgent' : 'agent', n)
+    void this.send(n)
       .catch(() => this.log('APNs: cannot read device registrations'));
   }
 
-  private async send(session: string, kind: keyof typeof labels.en, notice?: Notice) {
+  private async send(notice: Notice) {
+    const kind = notice.priority === 'high' ? 'urgent' : 'agent';
     for (const d of this.devices()) {
       // Device opt-in only. Never send raw session data to APNs.
       const label = labels[d.lang][kind];
-      const alert = notice && d.agentPreviews
+      const alert = d.agentPreviews
         ? { title: label, subtitle: notice.title, body: notice.message }
         : label;
       const payload = JSON.stringify({
-        aps: { alert, sound: 'default' }, server: d.server, session,
-        ...(notice && { agentNotification: notice.id }),
+        aps: { alert, sound: 'default' }, server: d.server, session: notice.session,
+        agentNotification: notice.id,
       });
       void this.notify(d.token, payload).then(reason => {
         if (reason === 'Success') return;

@@ -416,8 +416,8 @@ BENCH_PERFORMANCE_HUD=1 node ../bench/run.mjs --stack electron-app              
 - Menus (File, Edit, View, Session, Window, Help) with the configurable
   keys; View → Show Performance (the performance overlay); Toggle Sidebar, Previous / Next session, New Session (the draft in
   `state/navigation.ts`) and Session Info (the inspector setting) registered
-  by the window; notifications (Needs approval, Finished, Error) and the
-  pending badge.
+  by the window. Only `notify_user` triggers a notification. The Dock badge
+  counts pending approvals.
 - Inspector, subagents, task output, usage (`renderer/inspector/`, PARITY WP-H):
   - The column right of the detail (`inspector.tsx`): shown with the
     inspector setting on, no draft and a session open; width 280 × min(scale,

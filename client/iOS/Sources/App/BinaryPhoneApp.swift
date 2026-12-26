@@ -49,7 +49,7 @@ final class PhoneDelegate: NSObject, UIApplicationDelegate {
 }
 
 /// Keeps the live streams running for the short while iOS allows after the
-/// app goes to the background, so a turn that ends then still notifies.
+/// app goes to the background, so agent notifications can still arrive.
 @MainActor
 final class BackgroundGrace {
     static let shared = BackgroundGrace()
@@ -70,9 +70,7 @@ final class BackgroundGrace {
     }
 }
 
-/// Posts a notification when a session needs approval, finishes or fails
-/// while the app is in the background (as long as iOS keeps it running), and
-/// keeps the app icon badge at the number of pending approvals.
+/// Only explicit agent requests post alerts. Pending approvals update the badge.
 @MainActor
 final class PhoneNotifier: NSObject, UNUserNotificationCenterDelegate {
     static let shared = PhoneNotifier()
@@ -83,7 +81,7 @@ final class PhoneNotifier: NSObject, UNUserNotificationCenterDelegate {
     private var token: String?
     private var registered = Set<UUID>()
     private var requests: [UUID: Task<Void, Never>] = [:]
-    /// Set from the scene phase: notifications are only for when the app isn't in front.
+    /// Suppress alerts for the session currently on screen.
     var active = true
 
     func attach(store: ServerStore, nav: Navigation) {
@@ -95,7 +93,7 @@ final class PhoneNotifier: NSObject, UNUserNotificationCenterDelegate {
         }
         guard !attached else { return }
         attached = true
-        store.onTransition = { [weak self] conn, old, new in self?.transition(conn, old, new) }
+        store.onTransition = { [weak self] _, _, _ in self?.updateBadge() }
         let center = UNUserNotificationCenter.current()
         guard DebugHooks.env["BINARY_NO_NOTIFICATIONS"] != "1" else { return }
         store.onAgentNotification = { [weak self] conn, ev in self?.agentNotification(conn, ev) }
@@ -159,29 +157,6 @@ final class PhoneNotifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    private func transition(_ conn: ServerConnection, _ old: SessionSummary?, _ new: SessionSummary) {
-        updateBadge()
-        guard let old, !active, !registered.contains(conn.id) else { return }
-        if new.pending > old.pending {
-            post(conn, new, title: tr("Needs approval"), body: new.activity ?? new.title)
-        } else if old.status.isBusy && new.status == .idle && new.live {
-            post(conn, new, title: tr("Finished"), body: new.lastSummary ?? new.preview ?? new.title)
-        } else if new.status == .error && old.status != .error {
-            post(conn, new, title: tr("Error"), body: new.error ?? new.title)
-        }
-    }
-
-    private func post(_ conn: ServerConnection, _ s: SessionSummary, title: String, body: String) {
-        let content = UNMutableNotificationContent()
-        content.title = "\(title) · \(s.title)"
-        content.subtitle = "\(conn.displayName) · \(s.project)"
-        content.body = body
-        content.sound = .default
-        content.userInfo = ["server": conn.id.uuidString, "session": s.id]
-        let req = UNNotificationRequest(identifier: "\(s.id)-\(title)", content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(req)
-    }
-
     func updateBadge() {
         let total = store?.orderedConnections.reduce(0) { $0 + $1.pendingCount } ?? 0
         UNUserNotificationCenter.current().setBadgeCount(total)
@@ -207,16 +182,19 @@ final class PhoneNotifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        let remote = notification.request.trigger is UNPushNotificationTrigger
         let info = notification.request.content.userInfo
-        let agentAlert = info["agentNotification"] != nil
+        // Older servers can still send automatic status alerts during a rollout.
+        guard info["agentNotification"] is String else {
+            completionHandler([])
+            return
+        }
         let server = (info["server"] as? String).flatMap(UUID.init(uuidString:))
         let session = info["session"] as? String
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
                 let selected = self.nav?.selection
                 let viewing = selected?.server == server && selected?.session == session
-                let suppress = self.active && (agentAlert ? viewing : remote)
+                let suppress = self.active && viewing
                 completionHandler(suppress ? [] : [.banner, .sound])
             }
         }

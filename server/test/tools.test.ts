@@ -76,6 +76,21 @@ test('sessions start with Claude in Chrome unless the config turns it off', asyn
   }
 });
 
+test('a normal turn stays silent and only a notify_user call reaches push', async t => {
+  const h = await harness();
+  t.after(() => h.close());
+  const m = h.manager;
+  const deliveries: string[] = [];
+  Object.assign(m, { push: { agent: (n: { session: string }) => deliveries.push(n.session) } });
+  const { id } = await m.create({ cwd: h.cwd });
+  const s = m.session(id)!;
+  await s.send('hi');
+  await waitFor('the turn ends', () => s.state === 'idle' && s.log.entries.some(e => e.kind === 'result'));
+  assert.deepEqual(deliveries, []);
+  await call(sessionToolDefs(id, m), 'notify_user', { title: 'Review', message: 'Ready' });
+  assert.deepEqual(deliveries, [id]);
+});
+
 test('Claude notify_user: own session, no recipient input, bounded alerts, no repeated delivery', async t => {
   const h = await harness();
   t.after(() => h.close());

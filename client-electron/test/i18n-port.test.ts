@@ -25,7 +25,7 @@ function sources(dir: string, out: string[] = []): string[] {
 
 const LITERAL = /\btr\(\s*('(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\$]|\\.)*`)/g;
 /** tr() calls with a computed key, and where their keys come from (each checked below). */
-const COMPUTED = new Set(['tr(key', 'tr(ACTION_TITLES[id]', 'tr(g.title', 'tr(d.kind', 'tr(kind', 'tr(COULD_NOT_LOAD']);
+const COMPUTED = new Set(['tr(key', 'tr(ACTION_TITLES[id]', 'tr(g.title', 'tr(kind', 'tr(COULD_NOT_LOAD']);
 
 /** Every key the port's code can pass to tr(), with a file it is used in. */
 function portKeys(): Map<string, string> {
@@ -59,7 +59,7 @@ const placeholders = (s: string) => [...s.matchAll(/\{\d+\}/g)].map((m) => m[0])
 test('every tr() key in the port has Chinese, in the Swift table or the port\'s own', () => {
   const keys = portKeys();
   assert.ok(keys.size > 500, `found ${keys.size} keys`);
-  for (const k of ['Needs approval', 'Could not load history. Check the agent on this server.', 'Effort and Model', 'Show Log in Finder']) assert.ok(keys.has(k), k);
+  for (const k of ['Agent update', 'Agent needs attention', 'Could not load history. Check the agent on this server.', 'Effort and Model', 'Show Log in Finder']) assert.ok(keys.has(k), k);
   const missing = [...keys].filter(([k]) => !(k in swift) && !(k in port)).map(([k, f]) => `${JSON.stringify(k)} (${f.slice(root.length)})`);
   assert.deepEqual(missing, [], 'no Chinese for these: add them to src/zh-Hans.port.json');
 });
