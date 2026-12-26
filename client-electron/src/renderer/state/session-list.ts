@@ -302,7 +302,7 @@ export type Period = 'today' | 'yesterday' | 'week' | 'month' | 'older';
 export type ListRow =
   | { t: 'header'; h: HeaderKind; key: string; title: string; collapsed: boolean; list?: RootList; server?: string; folder?: string; period?: Period; others?: RootList[]; indent: number; zone?: string; count: number }
   | { t: 'session'; node: Node; depth: number; pos?: TreePos; kids: number; childPending: number; expanded: boolean; expandable: boolean; zone?: string; tag: boolean; pin: boolean; indent: number }
-  | { t: 'subagent'; server: string; session: string; info: SubagentInfo; depth: number; pos: TreePos; parent: Node }
+  | { t: 'subagent'; server: string; session: string; info: SubagentInfo; zone?: string; depth: number; pos: TreePos; parent: Node }
   | { t: 'more'; parent: Node; depth: number; pos: TreePos; text: 'all' | 'latest'; total: number }
   | { t: 'loading'; parent: Node; depth: number; supported: boolean }
   | { t: 'snippet'; node: Node; snippet: Snippet }
@@ -464,6 +464,7 @@ export class SessionListModel {
   servers: ServerEntry[] = [];
   private byId = new Map<string, ServerEntry>();
   private lists = new Map<string, RootList>();
+  private readonly pinnedView: RootList = { key: 'pinned', kind: 'pinned', roots: [], version: 0, busy: 0, extra: new Set() };
   /** Nodes by session id across servers (mirrors). */
   private ids = new Map<string, Node[]>();
   /** Group names in use on the shown servers. */
@@ -1048,8 +1049,8 @@ export class SessionListModel {
     const e = n.e;
     if (this.mode === 'timeline') return this.list('timeline', 'timeline');
     if (this.mode === 'flat') return this.list('f:' + e.id, 'flat', { server: e.id });
-    if (n.pinned) return this.list('pinned', 'pinned');
     if (n.group) return this.list('g:' + n.group, 'group', { name: n.group });
+    if (n.pinned) return this.list('pinned', 'pinned');
     if (this.org.grouping === 'project') return this.list(`p:${e.id}|${n.folder}`, 'project', { server: e.id, folder: n.folder });
     return this.list('u:' + e.id, 'ungrouped', { server: e.id });
   }
@@ -1330,6 +1331,27 @@ export class SessionListModel {
 
   // ---- display blocks --------------------------------------------------------------------------
 
+  // Tagged pins still belong to their group. Build shortcuts from just the pinned IDs,
+  // using the already filtered roots so counts and expansion follow the original trees.
+  private refreshPinnedView(): void {
+    const P = this.pinnedView;
+    const hadPins = P.roots.length > 0;
+    P.roots.length = P.busy = 0;
+    P.extra.clear();
+    for (const e of this.servers) {
+      for (const id of this.org.layout(e.id).pinned) {
+        const n = e.nodes.get(id);
+        if (!n?.list) continue;
+        P.roots.push(n);
+        P.busy += n.listB;
+        if (n.list.extra.has(n)) P.extra.add(n);
+      }
+    }
+    P.roots.sort((a, b) => this.cmp(a.k!, b.k!));
+    P.version++;
+    if (hadPins !== (P.roots.length > 0)) this.orderDirty = true;
+  }
+
   private orderSections(): void {
     const out: Block[] = [];
     const blank = (b: Partial<Block> & { key: string }): Block => ({
@@ -1358,8 +1380,8 @@ export class SessionListModel {
       return;
     }
     if (this.mode === 'grouped') {
-      const P = this.lists.get('pinned');
-      if (P?.roots.length) {
+      const P = this.pinnedView;
+      if (P.roots.length) {
         const collapsed = org.pinnedCollapsed;
         out.push(blank({ key: 'pinned', head: { t: 'header', h: 'pinned', key: 'pinned', title: this.labels.pinned, collapsed, list: P, indent: 0, zone: 'pinned', count: 0 }, list: collapsed ? null : P, zone: 'pinned', tag: multi, pin: false }));
       }
@@ -1531,7 +1553,7 @@ export class SessionListModel {
         walk(c, depth + 1, [...next, !pos.isLast]);
       });
       agents.forEach((a, i) => {
-        out.push({ t: 'subagent', server: n.server, session: n.s.id, info: a, depth: depth + 1, pos: { isLast: kids.length + i === count - 1, continues: next }, parent: n });
+        out.push({ t: 'subagent', server: n.server, session: n.s.id, info: a, zone: b.zone, depth: depth + 1, pos: { isLast: kids.length + i === count - 1, continues: next }, parent: n });
       });
       if (canToggle) out.push({ t: 'more', parent: n, depth: depth + 1, pos: { isLast: true, continues: next }, text: agents.length < all.length ? 'all' : 'latest', total: all.length });
       if (!all.length && !kids.length) out.push({ t: 'loading', parent: n, depth: depth + 1, supported: n.e.supportsSubagents });
@@ -1571,6 +1593,7 @@ export class SessionListModel {
 
   private layout(): void {
     if (this.laid === this.version) return;
+    if (this.mode === 'grouped') this.refreshPinnedView();
     if (this.mode === 'timeline') this.blocks = this.timelineBlocks();
     else if (this.orderDirty) this.orderSections();
     let i = 0;
@@ -1797,13 +1820,19 @@ export class SessionListModel {
     return null;
   }
 
+  /** Prefer the first visible copy, falling back to the group when Pinned is folded. */
+  private navigationList(root: Node): RootList {
+    const L = root.list!;
+    return L.kind === 'pinned' || (L.kind === 'group' && root.pinned && !this.org.pinnedCollapsed) ? this.pinnedView : L;
+  }
+
   /** Where a session's row sits (SidebarBuilder.place): the area holding it and the rows above it. */
   placeOf(ref: SessionRef): RowPlace | null {
     const n = this.node(ref.server, ref.session);
     if (!n) return null;
     const h = this.holder(n);
     if (!h) return null;
-    const L = h.root.list!;
+    const L = this.navigationList(h.root);
     const area: RowPlace['area'] =
       L.kind === 'pinned' ? { t: 'pinned' } :
       L.kind === 'group' ? { t: 'group', name: L.name! } :
@@ -1820,7 +1849,7 @@ export class SessionListModel {
     const h = this.holder(n);
     if (!h) return -1;
     this.layout();
-    const L = h.root.list!;
+    const L = this.navigationList(h.root);
     const rank = (() => {
       let i = lowerBound(L.roots, h.root.k!, this.cmp);
       if (L.roots[i] !== h.root) i = L.roots.indexOf(h.root);
@@ -1845,12 +1874,23 @@ export class SessionListModel {
     return -1;
   }
 
+  // A shortcut and its group row share one SessionRef. Skip the second copy of the
+  // whole tree, otherwise stepping past it can jump back up to Pinned indefinitely.
+  private navigationRef(r: ListRow): SessionRef | null {
+    if (r.t !== 'session' && r.t !== 'subagent') return null;
+    if (r.zone?.startsWith('g:') && !this.org.pinnedCollapsed) {
+      const n = r.t === 'session' ? r.node : r.parent;
+      if (this.holder(n)?.root.pinned) return null;
+    }
+    return r.t === 'session' ? { server: r.node.server, session: r.node.s.id } : { server: r.server, session: r.session, agent: r.info.id };
+  }
+
   /** Session and subagent rows in display order: what arrows step over and ⇧-click ranges span. */
   visibleOrder(): SessionRef[] {
     const out: SessionRef[] = [];
     for (const r of this.rows(0, this.count())) {
-      if (r.t === 'session') out.push({ server: r.node.server, session: r.node.s.id });
-      else if (r.t === 'subagent') out.push({ server: r.server, session: r.session, agent: r.info.id });
+      const ref = this.navigationRef(r);
+      if (ref) out.push(ref);
     }
     return out;
   }
@@ -1859,28 +1899,26 @@ export class SessionListModel {
   step(ref: SessionRef | null, d: number): SessionRef | null {
     const total = this.count();
     if (!total) return null;
-    const isTarget = (r: ListRow) => r.t === 'session' || r.t === 'subagent';
-    const refOf = (r: ListRow): SessionRef => (r.t === 'session' ? { server: r.node.server, session: r.node.s.id } : { server: (r as { server: string }).server, session: (r as { session: string }).session, agent: (r as { info: SubagentInfo }).info.id });
     let i = ref ? this.indexOf(ref) : -1;
     if (i < 0) {
       // No selection (or not listed): the first row going down, the last going up.
       const range = d > 0 ? [0, total, 1] : [total - 1, -1, -1];
       for (let j = range[0]; j !== range[1]; j += range[2]) {
-        const r = this.rows(j, j + 1)[0];
-        if (isTarget(r)) return refOf(r);
+        const target = this.navigationRef(this.rows(j, j + 1)[0]);
+        if (target) return target;
       }
       return null;
     }
-    let last: ListRow | null = null;
+    let last: SessionRef | null = null;
     let left = Math.abs(d);
     const dir = Math.sign(d) || 1;
     for (let j = i + dir; j >= 0 && j < total && left > 0; j += dir) {
-      const r = this.rows(j, j + 1)[0];
-      if (!isTarget(r)) continue;
-      last = r;
+      const target = this.navigationRef(this.rows(j, j + 1)[0]);
+      if (!target) continue;
+      last = target;
       left--;
     }
-    return last ? refOf(last) : ref;
+    return last ?? ref;
   }
 
   /** Session rows between two refs in display order (inclusive), for ⇧-click; null when either is not listed. */

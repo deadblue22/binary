@@ -316,9 +316,17 @@ exports.run = async ({ win, evaluate }) => {
   await js(`B.sidebar.organizer.set('grouping','groups'); return true`);
   await until('grouping restored', `return !document.querySelector('.lrow.header.project')`);
 
-  // 11. Folds and options persist: fold E2E Beta and Pinned, sort by title (checked after the restart).
-  await click(headerEl('group', 'E2E Beta'));
+  // 11. A group whose only member is pinned still has a row when Pinned folds.
+  await scrollTo(p1);
+  pickLabel('Move to Group', 'E2E Beta');
+  await click(rowEl(p1), { button: 'right' });
+  await until('pin and group both visible', `return ${rowsDesc}.filter(x => x === ${JSON.stringify(p1)}).length === 2`);
   await click(headerEl('pinned', 'Pinned'));
+  await until('pinned member still rendered in its group', `return ${rowEl(p1)}?._row.zone === 'g:E2E Beta'`);
+  log('group with only a pinned member stays visible when Pinned folds');
+
+  // 12. Folds and options persist across a restart.
+  await click(headerEl('group', 'E2E Beta'));
   await js(`B.sidebar.organizer.set('sort', 'title'); return true`);
   for (let i = 0; i < 40 && !(readJson('sidebar.json')?.pinnedCollapsed && readJson('sidebar.json')?.sort === 'title'); i++) await sleep(100);
   const side = readJson('sidebar.json');

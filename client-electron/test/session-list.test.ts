@@ -69,6 +69,62 @@ test('grouped like the Swift sidebar: pinned and groups merged across servers, t
   assert.deepEqual(all(m).slice(5, 10), ['# This Mac', 'a1', 'a3', 'a4', 'older 1 showing']);
 });
 
+test('pinned shortcuts keep their original group visible even when its other sessions are archived', () => {
+  const { m, org } = model();
+  org.set('grouping', 'project');
+  org.setPinnedCollapsed(true);
+  m.setSessions('B', [
+    sum('6111', { tag: 'Pending', updatedAt: ago(MIN) }),
+    sum('6119', { tag: 'Pending' }),
+    sum('6092', { tag: 'Pending' }),
+  ]);
+  org.receive('B', layout({ pinned: ['6111', '6119'], archived: ['6092'], groupOrder: ['Pending'] }));
+  const first = { server: 'B', session: '6111' };
+  const second = { server: 'B', session: '6119' };
+  assert.deepEqual(m.shownGroups(), ['Pending']);
+  assert.deepEqual(ids(m), ['6111', '6119']);
+  assert.deepEqual(m.placeOf(first)?.area, { t: 'group', name: 'Pending' });
+  assert.equal(m.indexOf(first), 2);
+  org.setPinnedCollapsed(false);
+  assert.deepEqual(ids(m), ['6111', '6119', '6111', '6119']);
+  assert.deepEqual(m.visibleOrder(), [first, second]);
+  assert.equal(m.indexOf(first), 1);
+  assert.deepEqual(m.step(second, 1), second);
+  org.toggleCollapsed('Pending');
+  assert.deepEqual(ids(m), ['6111', '6119']);
+  org.setPinnedCollapsed(true);
+  assert.equal(m.indexOf(first), -1);
+  org.toggleCollapsed('Pending');
+  org.setPinned([first, second], false);
+  assert.equal(all(m)[0], '# Pending');
+  org.setPinned([first], true);
+  assert.equal(all(m)[0], '# Pinned (folded)');
+  m.setServerScope('A');
+  assert.deepEqual(ids(m), []);
+  assert.deepEqual(m.shownGroups(), []);
+});
+
+test('a pinned group tree is visited once by arrows, range selection and search', () => {
+  const { m, org } = model();
+  const root = { server: 'A', session: 'root' };
+  const kid = { server: 'A', session: 'kid' };
+  const last = { server: 'B', session: 'last' };
+  m.setSessions('A', [sum('root', { tag: 'G' }), sum('kid', { tag: 'G', parentId: 'root' })]);
+  m.setSessions('B', [sum('last')]);
+  org.setPinned([root], true);
+  org.setExpanded('A', 'root', true);
+  assert.deepEqual(ids(m), ['root', 'kid', 'root', 'kid', 'last']);
+  assert.deepEqual(m.range(root, last), [root, kid, last]);
+  assert.deepEqual(m.step(kid, 1), last);
+  assert.deepEqual(m.step(last, -1), kid);
+  org.setPinnedCollapsed(true);
+  assert.deepEqual(m.step(kid, 1), last);
+  org.setPinnedCollapsed(false);
+  m.setQuery('root');
+  assert.deepEqual(ids(m), ['root']);
+  assert.deepEqual(m.visibleOrder(), [root]);
+});
+
 test('Recent keeps pinned, live, busy, waiting, recent and open-status sessions; the rest count as older', () => {
   const { m, org } = model([{ id: 'A', name: 'A' }]);
   const old = ago(5 * DAY);
