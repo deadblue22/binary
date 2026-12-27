@@ -137,6 +137,7 @@ export interface NetCalls {
   /** POST /sessions/{id}/mcp/{name}/reconnect. */
   reconnectMcp(server: string, session: string, name: string): void;
   reconnect(server: string): void;
+  readNotifications(server: string, ids: string[]): void;
   /** POST /sessions/{id}/seen: the user has seen the session as it is now. Returns the server's summary. */
   markSeen(server: string, session: string): Summary;
   /** GET /fs/dirs?path=: whether the server says a session's folder is gone. */

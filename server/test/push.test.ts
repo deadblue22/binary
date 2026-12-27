@@ -67,8 +67,8 @@ test('agent push defaults to a generic label, with previews per registered devic
   push.register({ server, token: 'ac'.repeat(32) }, 'en', false);
   push.register({ server: randomUUID(), token: 'de'.repeat(32), agentPreviews: true }, 'zh', false);
   const n = { id: randomUUID(), session: 's', title: 'My project', message: 'Please review', at: Date.now() };
-  push.agent(n);
+  push.agent(n, 2);
   assert.equal(sent.length, 2);
-  assert.deepEqual(JSON.parse(sent[0]), { server, session: 's', agentNotification: n.id, aps: { alert: 'Agent update', sound: 'default' } });
+  assert.deepEqual(JSON.parse(sent[0]), { server, session: 's', agentNotification: n.id, aps: { alert: 'Agent update', sound: 'default', badge: 2 } });
   assert.deepEqual(JSON.parse(sent[1]).aps.alert, { title: 'Agent 发来提醒', subtitle: n.title, body: n.message });
 });

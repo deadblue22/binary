@@ -2,12 +2,13 @@ import Foundation
 import Observation
 import SwiftUI
 
-struct AgentNotification: Decodable, Sendable {
+struct AgentNotification: Decodable, Sendable, Identifiable {
+    let at: Double
     let id: String
     let session: String
     let title: String
     let message: String
-    let priority: String
+    let priority: String?
 }
 
 enum ConnectionStatus: Equatable {
@@ -82,10 +83,10 @@ final class ServerConnection: Identifiable {
     /// it predates that feature.
     private(set) var supportsSubagents = true
 
-    /// Called when a session's state changes, for notifications.
+    private(set) var unread: [AgentNotification] = []
     @ObservationIgnored var onConnected: ((ServerConnection) -> Void)?
     @ObservationIgnored var onAgentNotification: ((ServerConnection, AgentNotification) -> Void)?
-    @ObservationIgnored var onTransition: ((ServerConnection, SessionSummary?, SessionSummary) -> Void)?
+    @ObservationIgnored var onInboxChange: (() -> Void)?
     /// Pinned, archived and group order as the server keeps them; nil until it
     /// sends them (older servers never do).
     @ObservationIgnored private(set) var layout: SharedLayout?
@@ -213,6 +214,12 @@ final class ServerConnection: Identifiable {
         case "usage":
             struct UsageEvent: Decodable { var usage: PlanUsage }
             if let ev = try? dec.decode(UsageEvent.self, from: data) { usage = ev.usage }
+        case "notificationInbox":
+            struct Inbox: Decodable { var unread: [AgentNotification] }
+            if let inbox = try? dec.decode(Inbox.self, from: data) {
+                unread = inbox.unread
+                onInboxChange?()
+            }
         case "agentNotification":
             if let ev = try? dec.decode(AgentNotification.self, from: data) { onAgentNotification?(self, ev) }
         case "agentUsage":
@@ -239,9 +246,11 @@ final class ServerConnection: Identifiable {
         if old == s { return }
         sessions[s.id] = s
         saveSessions()
-        if old?.state != s.state || old?.pending != s.pending {
-            onTransition?(self, old, s)
-        }
+    }
+
+    func readNotifications(_ ids: [String]) async throws {
+        struct Reply: Decodable { let ok: Bool }
+        let _: Reply = try await requireAPI().send("POST", "/notifications/read", body: ["ids": ids])
     }
 
     private func received(_ l: SharedLayout) {

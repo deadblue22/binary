@@ -391,3 +391,37 @@ test('push registration requires authentication and an enabled provider', async 
   }
   assert.equal((await call('GET', '/api/v1/info')).json.pushTopic, undefined);
 });
+
+test('notification inbox: offline replay stays silent, explicit reads sync and do not eat newer alerts', async () => {
+  const m = h.manager;
+  const { id } = await m.create({ cwd: h.cwd });
+  m.notifyUser(id, { title: 'One', message: 'Review' });
+  const [first] = m.store.unread();
+  m.store.flush();
+  assert.deepEqual(new Store(join(h.root, 'home')).unread(), [first]);
+  const inboxes: string[][] = [];
+  const alerts: string[] = [];
+  const sub = m.subscribeGlobal((type, data) => {
+    if (type === 'notificationInbox') inboxes.push(JSON.parse(data).unread.map((n: { id: string }) => n.id));
+    if (type === 'agentNotification') alerts.push(JSON.parse(data).id);
+    return true;
+  });
+  try {
+    assert.deepEqual(inboxes, [[first.id]]);
+    assert.deepEqual(alerts, []);
+    const second = { ...first, id: randomUUID(), title: 'Two', at: first.at + 1 };
+    m.emitNotice(second);
+    assert.deepEqual(inboxes.at(-1), [second.id, first.id]);
+    assert.equal((await call('POST', '/api/v1/notifications/read', { ids: 'all' })).status, 400);
+    for (let i = 0; i < 2; i++) assert.equal((await call('POST', '/api/v1/notifications/read', { ids: [first.id] })).status, 200);
+    m.emitNotice(first);
+    assert.deepEqual(inboxes.at(-1), [second.id]);
+    assert.deepEqual(alerts, [second.id]);
+    m.markSeen(id);
+    assert.equal(m.store.unread().length, 1);
+    await call('POST', '/api/v1/notifications/read', { ids: [second.id] });
+    m.store.flush();
+    assert.deepEqual(new Store(join(h.root, 'home')).unread(), []);
+    assert.deepEqual(inboxes.at(-1), []);
+  } finally { sub.close(); }
+});

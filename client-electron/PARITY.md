@@ -41,7 +41,7 @@ Conventions:
    - `done` DESIGN:209 says a status filter flattens the list. The code keeps the grouped layout (`SidebarModel.swift:357`).
 4. `n/a` **NativeTranscript (`BINARY_TRANSCRIPT=native`) is experimental.** Port from `TableTranscript` plus the SwiftUI row views.
    - *Port:* Port is built from TableTranscript + row views (renderer/transcript); no native-transcript mode
-5. `diff` **The Dock badge can go stale.** It only updates on per-session state or pending changes, not on a full `sessions` list, on `removed`, or at launch (`App/BinaryApp.swift:184-187`).
+5. `done` **Dock badge.** The global stream carries the current unread notification list on connection and after each change. Removing a server drops its count.
    - *Port:* Port fixes it: badge follows full lists, removals and the saved list at launch (main/session-watch.ts)
 6. `done` **Smaller inconsistencies:**
    - `done` Links inside Markdown quotes and tables skip the file-link router.
@@ -64,7 +64,7 @@ Conventions:
 | `done` A7 | Closing the last window keeps the app running; clicking the Dock icon reopens a window | system default | – | [mac] Handle `window-all-closed` and `activate`. Add a single-instance lock; macOS gets one from LaunchServices and the code has none. |
 | `diff` A8 | No URL schemes, deep links, `onOpenURL` or Services | `client/Resources/Info.plist` | – | Nothing to port. Bundle id `dev.binary.client`, macOS 14 or later. ATS allows arbitrary loads, so plain-HTTP servers must work. **Port:** No URL schemes; bundle id dev.binary.client, the native app's (the Electron app replaced it); no LSMinimumSystemVersion 14 set (Electron default); plain HTTP works (Node fetch, no ATS) |
 | `diff` A9 | Only explicit `notify_user` calls trigger system notifications. | `notifier.ts`, `session-watch.ts` | `agentNotification` on the global stream | The focused session suppresses its own alerts. Previews are off by default. A click brings the app forward and selects the originating session. |
-| `done` A10 | Dock badge is the sum of `pending` over all connections, or empty when zero | `BinaryApp.swift:184-187` | – | [mac] Use `app.dock.setBadge` and pick equivalents for Windows and Linux. See §0.5. |
+| `done` A10 | The Dock badge totals unread agent notifications across servers and clears at zero. | `session-watch.ts` | `notificationInbox` | The bell opens the shared inbox. Approval counts stay in the session list. |
 | `diff` A11 | Environment variables: `BINARY_CLIENT_DIR` (client data directory), `BINARY_HOME` (where the local binaryd's `server.json` lives), `BINARY_BENCH_SCENARIO` (runs a benchmark app instead) | `Views/Theme.swift:245-264`, `Stores/ServerStore.swift:117`, `BinaryApp.swift:5-12` | – | – **Port:** BINARY_ELECTRON_DIR replaces BINARY_CLIENT_DIR (never shares the Swift folder); BINARY_HOME same; bench is a separate entry (bench/run.mjs) |
 | `diff` A12 | Debug hooks exist but are not user features. They are driven by about 35 `BINARY_*` variables for select, snapshot, clicks, keys, attach, send text, effort panel, project picker, scroll bench and so on, plus `Bench/*`. | `App/DebugHooks.swift`, `Bench/` | – | Listed only so they are known. **Port:** Test hooks via BINARY_ELECTRON_E2E driver + window.__binary*, gated by hardening.ts testHooksAllowed (off in packaged app unless E2E/DEBUG) |
 

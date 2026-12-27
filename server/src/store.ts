@@ -3,6 +3,7 @@
 // by Claude Code. Transcripts stay where Claude Code keeps them. Same file
 // format as the Go server.
 
+import type { Notice } from './notify.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeFileAtomic } from './config.js';
@@ -69,6 +70,9 @@ export interface LayoutStamps {
 export const LAYOUT_FIELDS = ['pinned', 'archived', 'groupOrder'] as const;
 
 interface StoreFile {
+  unread?: Notice[];
+  /** Keep receipts during the runtime handoff window, without retaining read content. */
+  receipts?: Record<string, number>;
   sessions: Record<string, SessionRecord>;
   models?: unknown[];
   layout?: Layout;
@@ -89,6 +93,7 @@ export class Store {
       const parsed = JSON.parse(readFileSync(this.path, 'utf8')) as StoreFile;
       this.data = {
         sessions: parsed.sessions ?? {}, models: parsed.models, layout: parsed.layout,
+        unread: parsed.unread, receipts: parsed.receipts,
         seen: parsed.seen, seenSince: parsed.seenSince,
       };
     } catch (err) {
@@ -166,6 +171,28 @@ export class Store {
       }
     }
     if (changed) this.schedule();
+  }
+
+  unread(): readonly Notice[] { return this.data.unread ?? []; }
+
+  addNotification(n: Notice): boolean {
+    if (this.data.receipts?.[n.id] || this.unread().some(x => x.id === n.id)) return false;
+    // Bound both the on-disk inbox and its initial SSE snapshot.
+    this.data.unread = [n, ...this.unread()].sort((a, b) => b.at - a.at).slice(0, 500);
+    this.schedule();
+    return true;
+  }
+
+  readNotifications(ids: Set<string>): boolean {
+    const removed = this.unread().filter(n => ids.has(n.id));
+    if (!removed.length) return false;
+    this.data.unread = this.unread().filter(n => !ids.has(n.id));
+    const receipts = this.data.receipts ??= {};
+    for (const n of removed) receipts[n.id] = n.at;
+    const cutoff = Date.now() - 300_000;
+    for (const [id, at] of Object.entries(receipts)) if (at <= cutoff) delete receipts[id];
+    this.schedule();
+    return true;
   }
 
   models(): unknown[] | undefined {

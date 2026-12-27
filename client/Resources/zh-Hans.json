@@ -1,4 +1,10 @@
 {
+ "Unread notifications": "未读通知",
+ "{0} unread": "{0} 条未读",
+ "No unread notifications": "暂无未读通知",
+ "Mark all as read": "全部标为已读",
+ "Mark as read": "标为已读",
+ "Could not mark notifications as read.": "未能将通知标为已读。",
  "Agent update": "Agent 发来提醒",
  "Agent needs attention": "Agent 需要关注",
  "Open Binary to view the session.": "打开 Binary 查看会话。",

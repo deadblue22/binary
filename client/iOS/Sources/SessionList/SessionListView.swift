@@ -21,6 +21,7 @@ struct SessionListView: View {
     @State private var notice: String?
     /// Sessions whose whole subagent list is open.
     @State private var showAllAgents: Set<SessionRef> = []
+    @State private var inbox = false
     @State private var settings = false
     @State private var agentSettings = false
     @State private var addingServer = false
@@ -90,6 +91,7 @@ struct SessionListView: View {
         // Covered by a session: the list waits until it shows again.
         .onDisappear { model.setVisible(false) }
         .onChange(of: inputs) { _, new in model.set(new) }
+        .sheet(isPresented: $inbox) { NotificationInbox() }
         .sheet(isPresented: $settings) { SettingsSheet() }
         .sheet(isPresented: $agentSettings) {
             AgentSettings(initial: org.visible(store.orderedConnections).first?.id ?? store.orderedConnections.first?.id)
@@ -124,6 +126,19 @@ struct SessionListView: View {
             }
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
+            Button { inbox = true } label: {
+                Image(systemName: "bell")
+                    .overlay(alignment: .topTrailing) {
+                        if store.unreadCount > 0 {
+                            Text(store.unreadCount > 99 ? "99+" : String(store.unreadCount))
+                                .font(.system(size: 10, weight: .bold)).monospacedDigit()
+                                .foregroundStyle(.white).padding(.horizontal, 4).frame(minWidth: 16, minHeight: 16)
+                                .background(.red, in: Capsule()).offset(x: 9, y: -7)
+                        }
+                    }
+            }
+            .accessibilityLabel(tr("Unread notifications"))
+            .accessibilityValue(String(store.unreadCount))
             Menu {
                 Picker(tr("Show"), selection: Binding(get: { org.filter }, set: { org.activityView = false; activityFilter = []; org.filter = $0 })) {
                     ForEach(SessionFilter.allCases) { f in Text(f.label).tag(f) }
@@ -596,6 +611,91 @@ enum ListPrompt {
         case .renameSession(_, let t): return t
         case .renameGroup(_, let n): return n
         case .newGroup: return ""
+        }
+    }
+}
+
+private struct NotificationInbox: View {
+    @Environment(ServerStore.self) private var store
+    @Environment(Navigation.self) private var nav
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.theme) private var theme
+    @State private var saving = false
+    @State private var failed = false
+
+    private struct Item: Identifiable {
+        let conn: ServerConnection
+        let note: AgentNotification
+        var id: String { conn.id.uuidString + note.id }
+    }
+
+    var body: some View {
+        let items = store.orderedConnections.flatMap { conn in
+            conn.unread.map { Item(conn: conn, note: $0) }
+        }.sorted { $0.note.at > $1.note.at }
+        NavigationStack {
+            List {
+                if failed { Text(tr("Could not mark notifications as read.")).foregroundStyle(theme.c.warning) }
+                ForEach(items) { item in
+                    Button { read([item], open: item) } label: {
+                        row(item)
+                    }
+                    .buttonStyle(.plain)
+                    .swipeActions {
+                        Button(tr("Mark as read")) { read([item]) }.tint(theme.c.focus)
+                    }
+                }
+            }
+            .disabled(saving)
+            .listStyle(.plain)
+            .overlay {
+                if items.isEmpty {
+                    ContentUnavailableView(tr("No unread notifications"), systemImage: "checkmark.circle")
+                }
+            }
+            .navigationTitle(tr("Unread notifications"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(tr("Done")) { dismiss() }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button(tr("Mark all as read")) { read(items) }.disabled(items.isEmpty || saving)
+                }
+            }
+        }
+    }
+
+    private func row(_ item: Item) -> some View {
+        let n = item.note
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline) {
+                if n.priority == "high" { Image(systemName: "exclamationmark.circle.fill").foregroundStyle(theme.c.warning) }
+                Text(n.title).font(.headline)
+                Spacer()
+                Text(Date(timeIntervalSince1970: n.at / 1000), style: .relative).font(.caption).foregroundStyle(.secondary)
+            }
+            Text(n.message).font(.callout)
+            Text(item.conn.displayName + " · " + (item.conn.sessions[n.session]?.title ?? n.session))
+                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .padding(.vertical, 5).contentShape(Rectangle())
+    }
+
+    private func read(_ items: [Item], open item: Item? = nil) {
+        saving = true
+        failed = false
+        Task {
+            defer { saving = false }
+            for group in Dictionary(grouping: items, by: { $0.conn.id }).values {
+                guard let conn = group.first?.conn else { continue }
+                do { try await conn.readNotifications(group.map { $0.note.id }) }
+                catch { failed = true }
+            }
+            if let item, !failed {
+                dismiss()
+                nav.selection = SessionRef(server: item.conn.id, session: item.note.session)
+            }
         }
     }
 }

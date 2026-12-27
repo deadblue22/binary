@@ -18,7 +18,7 @@ import { ClientFiles } from './files.ts';
 import { AppearanceStore } from './appearance.ts';
 import { installUiIpc } from './ui.ts';
 import { configureSettings, openSettings, settingsWindow, type SettingsTab } from './settings-window.ts';
-import { isLocalUrl, type MainToNet, type NetToMain, type NetToRenderer } from '../shared/protocol.ts';
+import { isLocalUrl, type MainToNet, type NetToMain, type NetToRenderer, type RendererToNet } from '../shared/protocol.ts';
 import { installComposerIpc } from './composer.ts';
 import { installGitHubIpc } from './github.ts';
 import { acceptLanguage, tr } from '../shared/i18n.ts';
@@ -89,7 +89,10 @@ let secondInstances = 0;
 const mainWindow = () => (win && !win.isDestroyed() ? win : undefined);
 
 const notifier = new Notifier({
-  open: (server, session) => openSession(server, session), sink,
+  open: (server, session, noticeId) => {
+    openSession(server, session);
+    watchPort?.postMessage({ t: 'call', id: ++watchCall, method: 'readNotifications', args: [server, [noticeId]] } satisfies RendererToNet);
+  }, sink,
   viewing: (server, session) => !!mainWindow()?.isFocused() && lastSelection?.server === server && lastSelection.session === session,
   previews: () => appearance.value.agentPreviews,
 });
@@ -295,8 +298,9 @@ function startNet(): void {
 }
 
 let watchPort: MessagePortMain | undefined;
+let watchCall = 0;
 
-/** The main process's own port to the network process: session lists for notifications and the badge. */
+/** The main process's own port to the network process: agent notifications and the unread badge. */
 function watchSessions(): void {
   watchPort?.close();
   notifier.watch.reset();

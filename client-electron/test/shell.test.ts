@@ -33,35 +33,23 @@ function watch() {
   return { w, notes, badges };
 }
 
-test('badge: incremental per update, full lists, removals and server removal', () => {
-  const { w, badges } = watch();
-  w.handle({ t: 'servers', servers: [{ id: 's1', name: 'Mac', url: 'http://a', local: true }, { id: 's2', name: '', url: 'http://b', local: false }] });
-  assert.deepEqual(badges, [0]);
-  // The saved list at launch already counts.
-  w.handle({ t: 'global', server: 's1', ev: { type: 'sessions', sessions: [sum('a', { pending: 2 }), sum('b')] } });
-  assert.equal(w.total(), 2);
-  w.handle({ t: 'global', server: 's2', ev: { type: 'session', session: sum('c', { pending: 1 }) } });
-  assert.equal(w.total(), 3);
-  w.handle({ t: 'global', server: 's1', ev: { type: 'session', session: sum('a', { pending: 0 }) } });
-  assert.equal(w.total(), 1);
-  w.handle({ t: 'global', server: 's2', ev: { type: 'removed', id: 'c' } });
-  assert.equal(w.total(), 0);
-  w.handle({ t: 'global', server: 's2', ev: { type: 'removed', id: 'zzz' } });
-  // A full list replaces the server's count.
-  w.handle({ t: 'global', server: 's2', ev: { type: 'sessions', sessions: [sum('d', { pending: 4 })] } });
-  assert.equal(w.total(), 4);
-  w.handle({ t: 'global', server: 's1', ev: { type: 'sessions', sessions: [sum('a', { pending: 1 })] } });
-  assert.equal(w.total(), 5);
-  // A server removed from the list takes its pending with it.
+test('badge counts each unread notice across servers, without posting snapshots or double counting replays', () => {
+  const { w, badges, notes } = watch();
+  const inbox = (server: string, ids: string[]) => w.handle({ t: 'global', server, ev: {
+    type: 'notificationInbox', unread: ids.map(id => ({ id, session: 's', at: 1, title: 'Review', message: 'Ready' })),
+  } });
+  inbox('s1', ['a', 'b']);
+  inbox('s1', ['a', 'b']);
+  inbox('s2', ['a']);
+  inbox('s1', ['a']);
   w.handle({ t: 'servers', servers: [{ id: 's1', name: 'Mac', url: 'http://a', local: true }] });
   assert.equal(w.total(), 1);
   w.reset();
-  assert.equal(w.total(), 0);
-  // Published only on a change.
-  assert.deepEqual(badges, [0, 2, 3, 1, 0, 4, 5, 1, 0]);
+  assert.deepEqual(badges, [2, 3, 2, 1, 0]);
+  assert.deepEqual(notes, []);
 });
 
-test('approval, completion, and failure only update the badge, never post notifications', () => {
+test('approval, completion, and failure never change the unread badge or post notifications', () => {
   const { w, notes, badges } = watch();
   w.handle({ t: 'global', server: 's1', ev: { type: 'sessions', sessions: [sum('a', { state: 'running' })] } });
   for (const session of [
@@ -70,7 +58,7 @@ test('approval, completion, and failure only update the badge, never post notifi
     sum('a', { state: 'idle', lastSummary: 'Done' }),
     sum('a', { state: 'error', error: 'Failed' }),
   ]) w.handle({ t: 'global', server: 's1', ev: { type: 'session', session } });
-  assert.deepEqual(badges, [0, 1, 0]);
+  assert.deepEqual(badges, []);
   assert.deepEqual(notes, []);
 });
 

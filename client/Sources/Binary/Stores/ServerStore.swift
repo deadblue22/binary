@@ -31,10 +31,9 @@ final class ServerStore {
     @ObservationIgnored var onConnected: ((ServerConnection) -> Void)?
     @ObservationIgnored var onRemoving: ((ServerConnection) -> Void)?
 
-    /// Forwarded to every connection; used for notifications.
-    @ObservationIgnored var onTransition: ((ServerConnection, SessionSummary?, SessionSummary) -> Void)? {
-        didSet { for c in connections.values { c.onTransition = onTransition } }
-    }
+    @ObservationIgnored var onInboxChange: (() -> Void)?
+
+    var unreadCount: Int { orderedConnections.reduce(0) { $0 + $1.unread.count } }
 
     /// Called with every server's layout as it arrives; the organizer and the
     /// projects follow the servers through it.
@@ -83,6 +82,7 @@ final class ServerStore {
         servers.removeAll { $0.id == id }
         connections[id]?.stop()
         connections[id] = nil
+        onInboxChange?()
         save()
     }
 
@@ -95,7 +95,7 @@ final class ServerStore {
         let conn = ServerConnection(config: config)
         conn.onAgentNotification = { [weak self] c, ev in self?.onAgentNotification?(c, ev) }
         conn.onConnected = { [weak self] c in self?.onConnected?(c) }
-        conn.onTransition = onTransition
+        conn.onInboxChange = { [weak self] in self?.onInboxChange?() }
         conn.onLayout = { [weak self] c, l in self?.layoutObservers.forEach { $0(c, l) } }
         connections[config.id] = conn
         conn.start()

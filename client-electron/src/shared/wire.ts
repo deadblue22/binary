@@ -424,8 +424,18 @@ export interface SharedProject {
 // ---- events -----------------------------------------------------------------
 
 /** GET /events */
+export interface AgentNotification {
+  id: string;
+  session: string;
+  title: string;
+  message: string;
+  priority?: 'normal' | 'high';
+  at: number;
+}
+
 export type GlobalEvent =
-  | { type: 'agentNotification'; id: string; session: string; title: string; message: string; priority: 'normal' | 'high'; at: number }
+  | { type: 'agentNotification' } & AgentNotification
+  | { type: 'notificationInbox'; unread: AgentNotification[] }
   | { type: 'sessions'; sessions: Summary[] }
   | { type: 'session'; session: Summary }
   | { type: 'removed'; id: string }

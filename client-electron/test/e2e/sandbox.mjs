@@ -229,7 +229,7 @@ function toolKinds(dir, port) {
   return out;
 }
 
-export async function startSandbox({ port = 7399, sessions = 1500, log = () => {} } = {}) {
+export async function startSandbox({ port = 7399, sessions = 1500, inbox = false, log = () => {} } = {}) {
   if (!existsSync(join(SERVER, 'dist/src/main.js'))) throw new Error('build the server first: cd server && npm ci && npm run build');
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'binary-electron-sandbox-')));
   const home = join(root, 'binaryd');
@@ -256,6 +256,13 @@ export async function startSandbox({ port = 7399, sessions = 1500, log = () => {
   const titles = ['Fix the login redirect', 'Speed up the sidebar', '[waiting on review] PR 1271', 'Refactor the cache', '[done] Update docs',
     'Investigate flaky test', '修复滚动时的跳动', 'Add dark mode', 'Write the migration', 'Profile startup'];
   const ids = { long: randomUUID(), chat: randomUUID(), image: randomUUID(), rows: randomUUID(), agents: randomUUID(), tools: randomUUID() };
+  if (inbox) {
+    const unread = ['Release review', 'Check the build', 'Ready for review', 'Deploy complete'].map((title, i) => ({
+      title, id: i === 3 ? 'notify-test' : randomUUID(), message: 'Open the session to review the results.',
+      priority: i === 0 ? 'high' : 'normal', session: ids.chat, at: now - i * 90_000,
+    }));
+    writeFileSync(join(home, 'sessions.json'), JSON.stringify({ sessions: {}, unread }));
+  }
   const files = {};
   if (existsSync(FIXTURE)) {
     const rows = JSON.parse(readFileSync(FIXTURE, 'utf8')).rows;

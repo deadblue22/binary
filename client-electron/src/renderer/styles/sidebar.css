@@ -168,3 +168,25 @@
 .drag-preview { position: fixed; top: -200px; left: 0; display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px;
   background: var(--surface); color: var(--text); font: 500 var(--callout) var(--font); white-space: nowrap; max-width: 320px; overflow: hidden; }
 .drag-preview.group { background: none; border-radius: 6px; padding: 6px; }
+
+/* Agent notifications from all connected servers. */
+.sb-bell, .inbox button { background: transparent; border: 0; padding: 0; color: inherit; font: inherit; }
+.sb-bell { position: relative; flex: none; width: 28px; height: 26px; display: grid; place-items: center; color: var(--text-muted); border-radius: 7px; }
+.sb-bell:hover, .sb-bell[aria-expanded=true], .inbox-item:hover, .inbox-read:hover { background: var(--hover); color: var(--text); }
+.sb-bell .inbox-badge { position: absolute; top: -4px; right: -3px; font: 650 10px/15px var(--font); min-width: 15px; padding: 0 3px; box-sizing: border-box; border-radius: 10px; background: var(--accent); color: var(--on-accent); }
+.k-popover.inbox { display: flex; flex-direction: column; padding: 6px; font: 400 var(--callout)/1.45 var(--font); color: var(--text); }
+.inbox header, .inbox-heading { display: flex; align-items: baseline; gap: 7px; }
+.inbox header { padding: 9px 10px; }
+.inbox .inbox-all { margin-left: auto; font-size: var(--caption); color: var(--link); }
+.inbox-all:hover { text-decoration: underline; }
+.inbox-list { overflow-y: auto; max-height: min(60vh, 438px); }
+.inbox-item { display: flex; align-items: flex-start; border-radius: 9px; }
+.inbox .inbox-open { min-width: 0; flex: 1; padding: 10px 4px 10px 10px; text-align: left; overflow-wrap: anywhere; }
+.inbox-heading strong { flex: 1; }
+.inbox-message, .inbox-origin { display: block; margin-top: 4px; }
+.inbox-origin, .inbox time { font-size: var(--caption); color: var(--text-muted); white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.inbox .inbox-read { flex: none; display: grid; place-items: center; margin: 6px 4px; border-radius: 7px; width: 26px; height: 26px; color: var(--text-muted); }
+.inbox-empty { display: grid; justify-items: center; gap: 8px; padding: 30px 0; color: var(--text-muted); }
+.inbox [role=alert], .inbox-urgent { color: var(--warning); }
+.inbox [role=alert] { padding: 4px 8px; }
+.inbox-urgent { font-weight: 700; }

@@ -70,14 +70,14 @@ final class BackgroundGrace {
     }
 }
 
-/// Only explicit agent requests post alerts. Pending approvals update the badge.
+/// Only explicit agent requests post alerts. Only unread agent notifications count toward the badge.
 @MainActor
 final class PhoneNotifier: NSObject, UNUserNotificationCenterDelegate {
     static let shared = PhoneNotifier()
     private weak var store: ServerStore?
     private weak var nav: Navigation?
     private var attached = false
-    private var pendingSelection: SessionRef?
+    private var pendingSelection: (SessionRef, String?)?
     private var token: String?
     private var registered = Set<UUID>()
     private var requests: [UUID: Task<Void, Never>] = [:]
@@ -87,13 +87,13 @@ final class PhoneNotifier: NSObject, UNUserNotificationCenterDelegate {
     func attach(store: ServerStore, nav: Navigation) {
         self.store = store
         self.nav = nav
-        if let ref = pendingSelection {
-            nav.selection = ref
+        if let (ref, id) = pendingSelection {
+            open(ref, noticeID: id)
             pendingSelection = nil
         }
         guard !attached else { return }
         attached = true
-        store.onTransition = { [weak self] _, _, _ in self?.updateBadge() }
+        store.onInboxChange = { [weak self] in self?.updateBadge() }
         let center = UNUserNotificationCenter.current()
         guard DebugHooks.env["BINARY_NO_NOTIFICATIONS"] != "1" else { return }
         store.onAgentNotification = { [weak self] conn, ev in self?.agentNotification(conn, ev) }
@@ -157,8 +157,19 @@ final class PhoneNotifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    private func open(_ ref: SessionRef, noticeID: String?) {
+        guard let nav else {
+            pendingSelection = (ref, noticeID)
+            return
+        }
+        nav.selection = ref
+        if let noticeID, let conn = store?.connection(ref.server) {
+            Task { try? await conn.readNotifications([noticeID]) }
+        }
+    }
+
     func updateBadge() {
-        let total = store?.orderedConnections.reduce(0) { $0 + $1.pendingCount } ?? 0
+        let total = store?.unreadCount ?? 0
         UNUserNotificationCenter.current().setBadgeCount(total)
     }
 
@@ -167,14 +178,14 @@ final class PhoneNotifier: NSObject, UNUserNotificationCenterDelegate {
     // asserts it's on the main thread (opening a notification crashed).
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo
+        let noticeID = info["agentNotification"] as? String
         let server = (info["server"] as? String).flatMap(UUID.init(uuidString:))
         let session = info["session"] as? String
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
                 if let server, let session {
                     let ref = SessionRef(server: server, session: session)
-                    if let nav = self.nav { nav.selection = ref }
-                    else { self.pendingSelection = ref }
+                    self.open(ref, noticeID: noticeID)
                 }
             }
             completionHandler()

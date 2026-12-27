@@ -176,13 +176,22 @@ exports.run = async ({ win: first, shell, openSettings }) => {
   await js(`B.select({ server: B.servers.value[0].view.id, session: ${JSON.stringify(chat)} }); return true`);
   await page('chat open', `return B.session()?.loaded.value`);
   await api('POST', `/sessions/${chat}/messages`, { text: 'please ask permission', steer: false });
-  await until('badge 1', () => sink.badge === 1);
+  await until('unread badge excludes pending approval', () => sink.badge === 4);
   await page('permission card', `return !!document.querySelector('.perm-card')`, 20000);
   await js(`[...document.querySelectorAll('.perm-card button')].find((b) => b.textContent === 'Allow').click(); return true`);
-  await until('badge 0', () => sink.badge === 0);
+
   await page('turn completed', `return B.session()?.summary.value.state === 'idle'`, 30000);
   if (sink.notes.length) throw new Error('unexpected status notification: ' + JSON.stringify(sink.notes));
-  log('approval and completion stay silent; badge 1 then 0');
+  if (sink.badge !== 4) throw new Error('session updates changed unread count');
+  await js("document.querySelector('.sb-bell').click()");
+  await page('inbox list', "return document.querySelectorAll('.inbox-item').length === 4");
+  await shot('inbox');
+  await js("document.querySelector('.inbox-read').click()");
+  await until('read one', () => sink.badge === 3);
+  await js("B.select(null); return true");
+  await page('open unread notice', "const b = document.querySelector('.inbox-open:not(:disabled)'); if (b) b.click(); return !!b");
+  await until('opens session and reads a single notification', async () => (await sel()) === chat && sink.badge === 2);
+  log('only agent notifications count, inbox actions read one at a time');
 
   await js('B.select(null); return true');
   await until('no selected session', async () => !(await sel()));
@@ -192,9 +201,15 @@ exports.run = async ({ win: first, shell, openSettings }) => {
   const proactive = sink.notes.find(n => n.kind === 'Agent update');
   if (!proactive || proactive.body.includes('Decision') || !shell.notifier.click(proactive.id)) throw new Error('agent notification');
   await until('agent notification opens its session', async () => (await sel()) === chat);
+  await until('system notification click removes exactly one item', () => sink.badge === 1);
+  await js("document.querySelector('.sb-bell').click()");
+  await page('clear inbox', "const b = document.querySelector('.inbox-all'); if (b) b.click(); return !!b");
+  await until('empty badge', () => sink.badge === 0);
+  await page('empty inbox', "return !!document.querySelector('.inbox-empty')");
+  await js("document.querySelector('.sb-bell').click()");
   log('agent notification hides private text and opens the right session');
 
-  // 7. The main window closed: the app runs on, its streams too (the badge updates); the Dock icon reopens it on the same session.
+  // 7. The main window closed: the app runs on, its streams too; the Dock icon reopens it on the same session.
   const closed = new Promise((r) => win.once('closed', r));
   win.close();
   await closed;
@@ -204,8 +219,8 @@ exports.run = async ({ win: first, shell, openSettings }) => {
   if (item('action:nextSession').enabled) throw new Error('Next enabled with no window');
   if (!item('action:biggerText').enabled) throw new Error('Bigger Text disabled with no window');
   await api('POST', `/sessions/${chat}/messages`, { text: 'please ask permission again', steer: false });
-  await until('badge with no window', () => sink.badge === 1, 20000);
-  if (sink.notes.length !== 1) throw new Error('unexpected approval notification with no window');
+  await until('approval pending', async () => (await api('GET', `/sessions/${chat}`)).pending === 1, 20000);
+  if (sink.badge || sink.notes.length !== 1) throw new Error('unexpected approval notification with no window');
   log('window closed: the app stays, window.json saved', JSON.stringify(frame.bounds), '; streams alive');
   require('electron').app.emit('activate');
   win = await until('main window again', () => shell.mainWindow());
@@ -213,7 +228,7 @@ exports.run = async ({ win: first, shell, openSettings }) => {
   await page('reopened on the same session', `return B.selection.value?.session === ${JSON.stringify(chat)} && B.session()?.loaded.value`, 20000);
   await page('permission card after reopening', `return !!document.querySelector('.perm-card')`, 20000);
   await js(`[...document.querySelectorAll('.perm-card button')].find((b) => b.textContent === 'Allow').click(); return true`);
-  await until('badge 0 again', () => sink.badge === 0, 30000);
+  await page('approval settled', `return !document.querySelector('.perm-card')`, 30000);
   await until('menu states from the new window', () => item('action:nextSession')?.enabled);
   log('reopened: same session selected, permission allowed, menus enabled again');
 

@@ -192,6 +192,15 @@ export function createHandler(o: ApiOptions): (req: IncomingMessage, res: Server
     });
   }
 
+  // Read exactly what the client saw, even if another notice arrived in flight.
+  route('POST', '/api/v1/notifications/read', async ({ req }) => {
+    const body = await readJSON<{ ids?: unknown }>(req);
+    if (!Array.isArray(body?.ids) || body.ids.length > 500 || !body.ids.every(id => typeof id === 'string' && id.length <= 64)) {
+      throw new ApiFailure(400, T('badRequest', { detail: 'Invalid notification IDs' }));
+    }
+    return ok(m.readNotifications(body.ids));
+  });
+
   route('GET', '/api/v1/github/issue', async ({ url }) => {
     const repository = url.searchParams.get('repository') ?? '';
     const number = url.searchParams.get('number') ?? '';

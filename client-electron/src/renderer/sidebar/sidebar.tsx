@@ -12,6 +12,7 @@ import { pick, searchRequest, selection } from '../state/navigation.ts';
 import { sidebarProjects } from '../state/sidebar-projects.ts';
 import type { ListRow } from '../state/session-list.ts';
 import { SessionListView } from './list-view.ts';
+import { NotificationInbox } from './notification-inbox.tsx';
 import { FilterBar } from './filter-bar.tsx';
 import { menuFor } from './menus.ts';
 import * as c from './controller.ts';
@@ -61,6 +62,7 @@ function ServerSwitcher() {
         <Icon name="chevron.down" size={10} />
       </button>
       <span class="fill" />
+      <NotificationInbox />
       <IconButton icon="folder.badge.plus" help={tr('New Group…')} onClick={() => void c.newGroup()} />
       <IconButton icon="gearshape.2" help={tr('Sidebar Settings…')} onClick={() => hasBridge() && void bridge().openSettings('sidebar')} />
     </div>

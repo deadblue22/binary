@@ -49,7 +49,7 @@ export class Notices {
     for (const n of notices) {
       if (this.recent.has(n.id)) continue;
       this.recent.set(n.id, n);
-      if (Date.now() - n.at < 30_000) emit(n);
+      emit(n);
     }
   }
 }

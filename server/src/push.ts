@@ -96,12 +96,12 @@ export class Push {
     writeFileAtomic(this.file, JSON.stringify(list), 0o600);
   }
 
-  agent(n: Notice) {
-    void this.send(n)
+  agent(n: Notice, badge?: number) {
+    void this.send(n, badge)
       .catch(() => this.log('APNs: cannot read device registrations'));
   }
 
-  private async send(notice: Notice) {
+  private async send(notice: Notice, badge?: number) {
     const kind = notice.priority === 'high' ? 'urgent' : 'agent';
     for (const d of this.devices()) {
       // Device opt-in only. Never send raw session data to APNs.
@@ -110,7 +110,7 @@ export class Push {
         ? { title: label, subtitle: notice.title, body: notice.message }
         : label;
       const payload = JSON.stringify({
-        aps: { alert, sound: 'default' }, server: d.server, session: notice.session,
+        aps: { alert, sound: 'default', badge }, server: d.server, session: notice.session,
         agentNotification: notice.id,
       });
       void this.notify(d.token, payload).then(reason => {

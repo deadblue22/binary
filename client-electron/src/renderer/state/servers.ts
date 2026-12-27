@@ -5,7 +5,7 @@
 
 import { effect, signal } from '@preact/signals';
 import type { ConnStatus, ServerView } from '../../shared/protocol.ts';
-import type { ServerInfo, Summary } from '../../shared/wire.ts';
+import type { AgentNotification, ServerInfo, Summary } from '../../shared/wire.ts';
 import { NetClient } from './net-client.ts';
 import { SessionListModel } from './session-list.ts';
 import { Organizer } from './sidebar-organizer.ts';
@@ -28,6 +28,7 @@ function netMessage(text: string): string {
 }
 
 export interface ServerState {
+  unread?: AgentNotification[];
   view: ServerView;
   status: ConnStatus;
   info?: ServerInfo;
@@ -74,7 +75,7 @@ export function upsertSummary(server: string, s: Summary): void {
   for (const fn of summaryWatchers.get(server + '\n' + s.id) ?? []) fn(s);
 }
 
-const displayName = (s: ServerState) => s.view.name || s.info?.name || s.view.url;
+export const displayName = (s: ServerState) => s.view.name || s.info?.name || s.view.url;
 
 /** The list model's servers: the configured ones, in order, minus the hidden ones. */
 function syncListServers(): void {
@@ -131,7 +132,7 @@ export function startServers(opts: { sessions?: boolean } = {}): void {
     switch (m.t) {
       case 'servers': {
         const old = new Map(servers.value.map((s) => [s.view.id, s]));
-        servers.value = m.servers.map((v) => ({ view: v, status: old.get(v.id)?.status ?? { kind: 'connecting' }, info: old.get(v.id)?.info }));
+        servers.value = m.servers.map((v) => ({ view: v, unread: old.get(v.id)?.unread, status: old.get(v.id)?.status ?? { kind: 'connecting' }, info: old.get(v.id)?.info }));
         if (!sessions) return;
         syncListServers();
         return;
@@ -151,6 +152,10 @@ export function startServers(opts: { sessions?: boolean } = {}): void {
           return;
         }
         if (!sessions) return;
+        if (ev.type === 'notificationInbox') {
+          setServer(m.server, s => ({ ...s, unread: ev.unread }));
+          return;
+        }
         // Pinned, archived and the group order sync whether the server is shown or not.
         if (ev.type === 'layout') {
           organizer.receive(m.server, ev.layout);

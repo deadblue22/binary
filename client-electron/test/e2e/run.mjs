@@ -55,7 +55,7 @@ const PACKAGED = process.env.E2E_APP ? resolve(process.env.E2E_APP) : '';
 const packagedExe = () => join(PACKAGED, 'Contents/MacOS', execFileSync('plutil', ['-extract', 'CFBundleExecutable', 'raw', join(PACKAGED, 'Contents/Info.plist')]).toString().trim());
 const appCommand = PACKAGED ? [packagedExe(), []] : [join(APP, 'node_modules/.bin/electron'), [APP]];
 if (PACKAGED && !existsSync(appCommand[0])) throw new Error(`no packaged app at ${PACKAGED}`);
-const sb = await startSandbox({ port, sessions: Number(process.env.E2E_SESSIONS ?? 1500), log: process.env.E2E_VERBOSE ? (s) => console.log('[binaryd]', s) : () => {} });
+const sb = await startSandbox({ port, inbox: true, sessions: Number(process.env.E2E_SESSIONS ?? 1500), log: process.env.E2E_VERBOSE ? (s) => console.log('[binaryd]', s) : () => {} });
 console.log(`sandbox binaryd pid ${sb.pid} on ${sb.url}`);
 const clientDir = join(sb.root, 'client');
 const signals = join(sb.root, 'signals');

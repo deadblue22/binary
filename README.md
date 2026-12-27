@@ -60,7 +60,7 @@ The Claude-specific features below include transcript indexing for full-text sea
 | Session tools | In sessions Binary starts, Claude can use `get_session` / `set_session_title` to read and change the session title (same names and parameters as in the Claude desktop app), so project instructions that ask it to maintain the title still work |
 | Claude in Chrome | Sessions Binary starts get the `mcp__claude-in-chrome__*` tools, as in interactive Claude Code and the desktop app, so Claude can work in your own Chrome with your logins instead of a blank automated browser |
 | Permission approval | Approve tool permission requests in the client with Allow / Always Allow / Deny (with an optional reason); `AskUserQuestion` appears as a form of options, `ExitPlanMode` shows the plan for approval |
-| Notifications | Only an explicit `notify_user` call can trigger a system notification. The Dock badge shows the number of pending approvals. |
+| Notifications | Only an explicit `notify_user` call can trigger a system notification. The Dock badge shows unread agent notifications. |
 
 ### Agent notifications
 
@@ -77,6 +77,10 @@ For example, add this instruction to a project or prompt:
 The title and message are required (up to 80 and 360 characters). Optional priority `high` labels the alert as needing attention. It does not bypass system notification settings. Binary selects the originating session automatically. It accepts one alert per session every 30 seconds and suppresses identical content for five minutes. Acceptance does not confirm delivery.
 
 Approvals, turn completion and errors remain visible in the app without triggering alerts. Clicking an alert opens its session. A focused client already showing that session suppresses the alert. The Mac app must be running and connected. For background delivery to iPhone, configure APNs separately on each server. Alerts go to clients of that server, so only share a server with trusted users.
+
+Open the bell in the Mac sidebar or the iPhone session list to see unread notifications across servers, newest first. Each accepted notification counts once, including several from one session. Open a notification to jump to the session and mark that item read. Use the checkmark on Mac or swipe on iPhone to mark one read without opening it. **Mark all as read** applies to the items already listed. Opening a conversation directly leaves the inbox unchanged.
+
+Each server keeps the latest 500 unread notifications, including their text, in its private `sessions.json`. Reading one clears it for every client of that server. Reconnecting restores the inbox silently. While the phone is asleep, an APNs badge reflects the sending server's count. The app totals all connected servers when it reconnects.
 
 Agent notification previews default to off. Enable **Show agent notification previews** in Settings → Appearance on Mac or in Settings on iPhone. When enabled, the agent's title and message may appear on the lock screen. On iPhone the preference is sent to each server on registration, so reconnect after changing it offline.
 

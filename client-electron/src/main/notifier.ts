@@ -1,4 +1,4 @@
-// Notifications and the pending badge (the Swift Notifier,
+// Notifications and the unread badge (the Swift Notifier,
 // App/BinaryApp.swift). The rules are in session-watch.ts; this posts what it
 // decides and shows its total.
 //
@@ -9,7 +9,7 @@
 //   forward and selects the session.
 // - Badge: macOS the Dock label ("3", none at zero); Linux the launcher
 //   count (app.setBadgeCount, Unity-compatible launchers); Windows a taskbar
-//   overlay, a warning-colored dot described as "N pending" (overlays are
+//   overlay, a warning-colored dot described as "N unread" (overlays are
 //   16 px icons, too small for a number), on every window.
 // - Tests (BINARY_ELECTRON_E2E) post nothing and badge nothing: a sink
 //   records what would have been shown.
@@ -20,7 +20,7 @@ import { SessionWatch, type Note } from './session-watch.ts';
 
 export interface NotifierDeps {
   /** Brings the app forward and selects the session (creating the main window when none is open). */
-  open(server: string, session: string): void;
+  open(server: string, session: string, noticeId: string): void;
   /** Tests: record instead of posting. */
   sink?: NotifierSink;
   viewing(server: string, session: string): boolean;
@@ -57,7 +57,7 @@ export class Notifier {
   click(id: string): boolean {
     const n = this.deps.sink?.notes.find((x) => x.id === id);
     if (!n) return false;
-    this.deps.open(n.server, n.session);
+    this.deps.open(n.server, n.session, n.noticeId);
     return true;
   }
 
@@ -82,7 +82,7 @@ export class Notifier {
     });
     note.on('click', () => {
       this.live.delete(n.id);
-      this.deps.open(n.server, n.session);
+      this.deps.open(n.server, n.session, n.noticeId);
     });
     note.on('close', () => {
       if (this.live.get(n.id) === note) this.live.delete(n.id);
@@ -93,7 +93,7 @@ export class Notifier {
   }
 
   private badgeText(): string {
-    return tr('{0} pending', this.total);
+    return tr('{0} unread', this.total);
   }
 
   private badge(total: number): void {

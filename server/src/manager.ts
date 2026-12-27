@@ -1400,12 +1400,23 @@ export class Manager implements SessionHost, SessionToolHost {
     if (this.closing || !this.sessions.has(id) || this.remote.has(id)) throw Error('Inactive session');
     return this.notices.request(id, input, n => {
       this.emitNotice(n);
-      this.push?.agent(n);
+      this.push?.agent(n, this.store.active ? this.store.unread().length : undefined);
     });
   }
 
   emitNotice(n: Notice) {
-    this.broadcastGlobal(event('agentNotification', n));
+    if (!this.store.addNotification(n)) return;
+    this.broadcastGlobal(this.inboxEvent());
+    if (Date.now() - n.at < 30_000) this.broadcastGlobal(event('agentNotification', n));
+  }
+
+  private inboxEvent(): Event {
+    return event('notificationInbox', { unread: this.store.unread() });
+  }
+
+  readNotifications(ids: string[]) {
+    if (this.store.readNotifications(new Set(ids))) this.broadcastGlobal(this.inboxEvent());
+    return { ok: true };
   }
 
   /** set_session_title: the same rename a client does. */
@@ -1666,6 +1677,7 @@ export class Manager implements SessionHost, SessionToolHost {
       if (!sub.closed) this.multi.add(sub);
     }
     sub.send(event('layout', { layout: this.store.layout() }));
+    sub.send(this.inboxEvent());
     sub.send(event('models', { models: this.models() }));
     if (!sub.closed) this.global.add(sub);
     return sub;

@@ -415,6 +415,9 @@ export class NetCore {
       reconnect: (server) => {
         this.conns.get(server)?.reconnect();
       },
+      readNotifications: async (server, ids) => {
+        await this.api(server).post('/notifications/read', { ids });
+      },
       markSeen: async (server, session) => {
         const s = await this.api(server).post<Summary>(`/sessions/${sid(session)}/seen`);
         // Only the mark: the rest of this answer may be older than the stream's.
