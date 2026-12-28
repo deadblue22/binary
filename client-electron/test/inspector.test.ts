@@ -329,10 +329,7 @@ test('Poller: a null delay stops until now() (a task output read once more after
 // ---- strings ------------------------------------------------------------------------------------
 
 /** Strings this package words that the Swift client does not have (listed in the report). */
-const ADDED = new Set([
-  'Back', '{0} used', 'Used', 'Resets in', 'Other limits',
-  '<1m', '{0}m', '{0}h', '{0}d', '{0}h {1}m', '{0}d {1}h',
-]);
+const ADDED = new Set(['Back', '{0} used']);
 
 test('every inspector string has a shared translation or an explicit Mac translation', () => {
   const mac = JSON.parse(readFileSync(new URL('../src/zh-Hans.port.json', import.meta.url), 'utf8')) as Record<string, string>;

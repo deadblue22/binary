@@ -62,7 +62,9 @@
 .lrow.zone-on:not(.selected) { background: color-mix(in srgb, var(--selection) 45%, transparent); }
 .lrow .indent { flex: none; }
 .lrow .disc { flex: none; width: 14px; height: 18px; padding: 0; border: 0; background: none; color: var(--text-faint); display: flex; align-items: center; justify-content: center; cursor: default; }
-.lrow.selected .disc, .lrow.batched .disc { color: color-mix(in srgb, var(--selection-text) 80%, transparent); }
+.lrow:is(.selected, .batched) .disc { color: var(--selection-text); }
+.lrow .disc .k-chevron { color: inherit; }
+.lrow:is(.selected, .batched) .disc .k-chevron { --icon-stroke: 3.4; scale: 1.2; }
 .lrow .disc-space { flex: none; width: 14px; height: 18px; }
 .lrow .agent { flex: none; width: 18px; display: flex; justify-content: center; color: var(--text-muted); }
 .lrow .title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--row-title); color: var(--text); }

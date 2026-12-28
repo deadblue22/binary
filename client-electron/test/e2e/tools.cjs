@@ -94,6 +94,51 @@ exports.run = async ({ win, evaluate }) => {
   if (!continuous) throw new Error('the preparing shimmer restarted or its byte count did not update');
   log('Preparing Agent: same animation across byte count updates');
 
+  // Use the real selected row and the short activity label in both Primary palettes.
+  const savedTheme = nativeTheme.themeSource;
+  const savedStyle = await js(`const root = document.documentElement, style = root.dataset.style;
+    root.dataset.style = 'primary';
+    const ref = B.selection.value, s = B.list.node(ref.server, ref.session).s;
+    B.list.upsert(ref.server, { ...s, subagentCount: 1 });
+    B.listView().scrollTo(ref);
+    B.scheduleList();
+    B.transcript().setBusy(true, 'Thinking…');
+    B.transcript().toBottom();
+    return style`);
+  for (const mode of ['light', 'dark']) {
+    nativeTheme.themeSource = mode;
+    await until('Primary ' + mode + ' activity', `return matchMedia('(prefers-color-scheme: ${mode})').matches &&
+      document.querySelector('.lrow.selected .disc .k-chevron') && !!document.querySelector('.activity .shimmer')`);
+    const colors = await js(`
+      const label = document.querySelector('.activity .shimmer');
+      const arrow = document.querySelector('.lrow.selected .disc svg');
+      const animation = label.getAnimations()[0];
+      if (animation) { animation.pause(); animation.currentTime = 765; }
+      return {
+        arrow: getComputedStyle(arrow).stroke, title: getComputedStyle(document.querySelector('.lrow.selected .title')).color,
+        fill: getComputedStyle(label.parentElement).backgroundColor,
+        gradient: getComputedStyle(label).backgroundImage,
+        motion: matchMedia('(prefers-reduced-motion: no-preference) and (forced-colors: none)').matches,
+      };`);
+    log(mode, colors);
+    if (colors.arrow !== colors.title || (mode === 'light') !== (colors.fill === 'rgba(0, 0, 0, 0)') ||
+        (colors.motion && (mode === 'light') !== colors.gradient.includes('48%'))) throw new Error('activity or disclosure contrast');
+    if (shots) {
+      await js('return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))');
+      for (const [part, selector] of [['activity', '.activity .shimmer'], ['selection', '.lrow.selected']]) {
+        const rect = await js(`const r = document.querySelector('${selector}').getBoundingClientRect();
+          return { x: Math.max(0, Math.floor(r.x) - 18), y: Math.floor(r.y) - 10, width: Math.ceil(r.width) + 36, height: Math.ceil(r.height) + 20 }`);
+        fs.writeFileSync(path.join(shots, part + '-' + mode + '.png'), (await wc.capturePage(rect)).toPNG());
+      }
+    }
+  }
+  nativeTheme.themeSource = savedTheme;
+  await js(`document.documentElement.dataset.style = ${JSON.stringify(savedStyle)};
+    const ref = B.selection.value, s = B.list.node(ref.server, ref.session).s;
+    B.list.upsert(ref.server, { ...s, subagentCount: 0 });
+    B.scheduleList();
+    B.transcript().setBusy(false); return true`);
+
   const fades = await js(`return (async () => {
     const t = B.transcript();
     t.stream('text', 'Stable **bold** ');

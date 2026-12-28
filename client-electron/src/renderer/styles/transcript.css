@@ -251,12 +251,18 @@ html:not(.inactive) .transcript .row.note.has-body:not(.open) .nhdr:hover { back
 /* ActivityRow, PartialView */
 .transcript .row.activity-row { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .transcript .activity { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; box-sizing: border-box; padding: 6px 12px; border-radius: 999px; background: var(--surface-alt); font-size: var(--callout); line-height: 18px; color: var(--text-muted); }
-/* Keep the base label legible throughout the sweep in both light and dark themes. */
+/* Keep the activity row's geometry and the approval pill, but lose the tint behind the light-mode sweep. */
+@media (prefers-color-scheme: light) {
+  .transcript .activity:has(> .shimmer) { background: transparent; }
+}
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   .detail .shimmer,
   .transcript .shimmer,
   .transcript .column.busy .hdr:has(> .st.pend) :is(.nm, .ttl) {
     background: linear-gradient(105deg, var(--text-muted) 36%, var(--text) 50%, var(--text-muted) 64%) 100% 0 / 260% 100% no-repeat;
+    @media (prefers-color-scheme: light) {
+      background-image: linear-gradient(105deg, var(--text-muted) 39%, color-mix(in srgb, var(--heading) 45%, black) 48% 52%, var(--text-muted) 61%);
+    }
     background-clip: text;
     -webkit-text-fill-color: transparent;
     animation: text-sweep 1.8s linear infinite;

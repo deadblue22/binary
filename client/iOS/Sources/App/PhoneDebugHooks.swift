@@ -7,6 +7,7 @@ import SwiftUI
 ///   BINARY_NEW_SESSION=1|child      open a new session (child: of BINARY_SELECT)
 ///   BINARY_INFO=1                   with BINARY_SELECT: open the session info sheet
 ///   BINARY_SETTINGS=1               open Settings
+///   BINARY_USAGE=1                  open plan usage (Debug only)
 ///   BINARY_SET_LANGUAGE=en|zh       switch the UI language
 ///   BINARY_NO_NOTIFICATIONS=1       don't ask for notification permission
 ///   BINARY_SERVER=<url> BINARY_TOKEN=<token>  add this server unless it is there

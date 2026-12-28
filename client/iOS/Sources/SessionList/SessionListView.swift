@@ -9,7 +9,6 @@ struct SessionListView: View {
     @Environment(SessionOrganizer.self) private var org
     @Environment(ProjectStore.self) private var projects
     @Environment(\.theme) private var theme
-    @AppStorage("usageCollapsed") private var usageCollapsed = false
     @State private var model = SessionListModel()
     @State private var agentFilter: AgentKind?
     @State private var activityDate = Date()
@@ -55,7 +54,6 @@ struct SessionListView: View {
             ForEach(content.sections) { section in
                 sectionView(section, content)
             }
-            usageSection
         }
         .listStyle(.plain)
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -120,10 +118,11 @@ struct SessionListView: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) {
+        ToolbarItemGroup(placement: .topBarLeading) {
             Button { settings = true } label: {
                 Label(tr("Settings"), systemImage: "gearshape")
             }
+            if !store.servers.isEmpty { PlanUsageButton() }
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
             Button { inbox = true } label: {
@@ -450,54 +449,6 @@ struct SessionListView: View {
                     do { try await store.connection(n.ref.server)?.stop(s.id) } catch { notice = error.localizedDescription }
                 }
             } label: { Label(tr("Stop Process"), systemImage: "stop.circle") }
-        }
-    }
-
-    // MARK: Plan usage
-
-    @ViewBuilder
-    private var usageSection: some View {
-        let conns = store.orderedConnections
-        if !conns.isEmpty {
-            Section(isExpanded: Binding(get: { !usageCollapsed }, set: { usageCollapsed = !$0 })) {
-                ForEach(conns) { c in
-                    let list = c.usages
-                    if !list.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            if conns.count > 1 {
-                                Text(c.displayName)
-                                    .font(theme.font(.caption).weight(.semibold))
-                                    .foregroundStyle(theme.c.textMuted)
-                            }
-                            ForEach(list, id: \.agent) { item in
-                                if list.count > 1 || item.agent != .claude {
-                                    HStack(spacing: 5) {
-                                        AgentIcon(kind: item.agent, size: 13)
-                                        Text(item.agent.name)
-                                        if let plan = item.usage.plan { Text(plan.capitalized).foregroundStyle(theme.c.textFaint) }
-                                    }
-                                    .font(theme.font(.caption).weight(.medium))
-                                    .foregroundStyle(theme.c.textMuted)
-                                    .padding(.top, 2)
-                                }
-                                ForEach(item.usage.windows, id: \.kind) { w in
-                                    PlanWindowRow(label: Format.planWindowName(w.kind), window: w, showReset: true)
-                                }
-                            }
-                        }
-                        .padding(.vertical, 2)
-                        .compactRow()
-                    } else {
-                        Button { Task { await c.refreshUsage(force: true) } } label: {
-                            Label(c.displayName + " · " + (c.refreshingUsage ? tr("Refreshing…") : tr("Refresh")), systemImage: "arrow.clockwise")
-                        }.disabled(c.refreshingUsage).compactRow()
-                    }
-                }
-            } header: {
-                SectionTitle(icon: "chart.bar.xaxis", title: tr("Plan usage"), count: nil, expanded: !usageCollapsed) {
-                    withAnimation(.easeOut(duration: 0.15)) { usageCollapsed.toggle() }
-                }
-            }
         }
     }
 
