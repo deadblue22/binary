@@ -127,6 +127,15 @@
 .uf-tip-row > span:not(.uf-reset) { color: color-mix(in srgb, currentColor 80%, var(--heading)); }
 .uf-tip-row .uf-reset { grid-column: 1 / -1; font-size: var(--small); color: var(--text-muted); font-weight: 400; }
 .uf-reset:empty { display: none; }
+/* One aligned pair of numeric columns across the Antigravity quota pools. */
+.uf-quota { width: 100%; border-spacing: 0; line-height: 1.4; }
+.uf-quota th, .uf-quota td { padding: 2px 0; font-weight: 400; text-align: left; overflow-wrap: anywhere; }
+.uf-quota tr:first-child th { padding-top: 9px; }
+.uf-quota th[scope=rowgroup] { font-weight: 600; color: var(--heading); }
+.uf-quota th[scope=col], .uf-quota td { text-align: right; padding-left: 8px; }
+.uf-quota th[scope=col], .uf-quota td:nth-child(3) { color: var(--text-muted); font-size: var(--small); }
+.uf-quota td:nth-child(2) { font-weight: 600; color: var(--heading); white-space: nowrap; }
+.uf-quota td.warn { color: var(--warning); }
 /* ---- the subagent view ---- */
 .toolbar .subagent-back { flex: none; }
 .subagent-back .icon-box { transform: rotate(180deg); }

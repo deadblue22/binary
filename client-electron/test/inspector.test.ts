@@ -3,7 +3,7 @@
 // order and output / stop rules, the idle text, the Usage card's values, the
 // Subtasks card's order and preview rule; a subagent's rows replaced only on
 // change; the polling schedule (poll.ts); and that every string the package
-// words is the Swift client's (it has a translation).
+// uses has a translation in the shared or Mac table.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -329,9 +329,13 @@ test('Poller: a null delay stops until now() (a task output read once more after
 // ---- strings ------------------------------------------------------------------------------------
 
 /** Strings this package words that the Swift client does not have (listed in the report). */
-const ADDED = new Set<string>(['Back', '{0} used']);
+const ADDED = new Set([
+  'Back', '{0} used', 'Used', 'Resets in', 'Other limits',
+  '<1m', '{0}m', '{0}h', '{0}d', '{0}h {1}m', '{0}d {1}h',
+]);
 
-test("every string the inspector package words is the Swift client's", () => {
+test('every inspector string has a shared translation or an explicit Mac translation', () => {
+  const mac = JSON.parse(readFileSync(new URL('../src/zh-Hans.port.json', import.meta.url), 'utf8')) as Record<string, string>;
   const zh = JSON.parse(readFileSync(new URL('../../client/Resources/zh-Hans.json', import.meta.url), 'utf8')) as Record<string, string>;
   const dir = new URL('../src/renderer/inspector/', import.meta.url);
   const files = readdirSync(dir).map((f) => new URL(f, dir));
@@ -341,7 +345,7 @@ test("every string the inspector package words is the Swift client's", () => {
     const src = readFileSync(f, 'utf8');
     for (const m of src.matchAll(/\btr\(\s*(['"])((?:\\.|(?!\1).)*)\1/g)) {
       const key = m[2].replace(/\\(['"\\])/g, '$1');
-      if (!(key in zh) && !ADDED.has(key)) missing.push(key);
+      if (!(key in zh) && !(ADDED.has(key) && mac[key])) missing.push(key);
     }
   }
   assert.deepEqual(missing, []);

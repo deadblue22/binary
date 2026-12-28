@@ -487,7 +487,6 @@ exports.run = async ({ win, evaluate }) => {
   if (!await js(`return document.querySelector('.uf-tip')?.textContent.includes('Claude Code')`)) throw new Error('diagonal movement switched rings');
   await click(refresh);
   await until('hover refresh updated the Claude reading', `return !!${refresh} && document.querySelector('.uf-tip').textContent.includes('37% used')`, 20000);
-  await js(`document.documentElement.dataset.style = ${S(originalStyle)}; return true`);
   wc.sendInputEvent({ type: 'mouseMove', x: 500, y: 100 });
   await until('usage tooltip gone', `return !document.querySelector('.uf-tip')`);
   // The sandbox window stays in the background. Chromium withholds focus events until activation.
@@ -497,6 +496,28 @@ exports.run = async ({ win, evaluate }) => {
     if (!document.hasFocus()) btn.dispatchEvent(new FocusEvent('focus'));
     return true`);
   await until('usage focus', `const t = document.querySelector('.uf-tip'); return t?.textContent.includes('Antigravity') && t.textContent.includes('54%') && !t.textContent.includes('5 hours')`);
+  await js(`const resetIn = minutes => new Date(Date.now() + minutes * 60_000).toISOString();
+    B.inspector.feedUsage({ t: 'global', server: ${S(server)}, ev: { type: 'agentUsage', agent: 'agy',
+      usage: { available: true, at: ${S(at)}, plan: 'Google AI Ultra', windows: [
+        { kind: 'five_hour', percent: 0, resetsAt: resetIn(293) },
+        { kind: 'seven_day', percent: 6, resetsAt: resetIn(5 * 1440 + 18 * 60 + 1) },
+        { kind: '3p-5h', percent: 0 },
+        { kind: '3p-weekly', percent: 100, resetsAt: resetIn(1441) },
+      ] } } }); return true`);
+  await until('weekly quota before five-hour quota', `const t = document.querySelector('.uf-tip');
+    return t && [...t.querySelectorAll('th[scope=rowgroup]')].map(el => el.textContent).join() === 'Week,5 hours'
+      && [...t.querySelectorAll('th[scope=row]')].map(el => el.textContent).join() === 'Gemini,Claude & GPT,Gemini,Claude & GPT'
+      && t.querySelector('td.warn')?.textContent === '100%' && !t.textContent.includes('3p-')
+      && t.querySelector('td.warn').parentElement.title.includes('resets')
+      && t.scrollWidth <= t.clientWidth && t.getBoundingClientRect().right <= 240`);
+  await js(`return Promise.all(document.querySelector('.uf-tip').getAnimations().map(a => a.finished)).then(() => true)`);
+  await painted();
+  if (shots) {
+    const rect = await js(`const r = document.querySelector('.uf-tip').getBoundingClientRect();
+      return { x: 0, y: Math.floor(r.top) - 8, width: 240, height: Math.ceil(r.height) + 16 }`);
+    fs.writeFileSync(path.join(shots, 'inspector-5-agy.png'), (await wc.capturePage(rect)).toPNG());
+  }
+  await js(`document.documentElement.dataset.style = ${S(originalStyle)}; return true`);
   await js(`const button = ${refresh};
     if (!document.hasFocus()) document.activeElement.dispatchEvent(new FocusEvent('blur', { relatedTarget: button }));
     button.focus();

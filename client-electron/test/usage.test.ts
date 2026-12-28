@@ -96,3 +96,35 @@ test('the store: /info usage, then usage and agentUsage events; other values are
   onUsageMessage({ t: 'servers', servers: [] });
   assert.equal(usageByServer.value.size, 0);
 });
+
+test('Antigravity shows weekly limits first and keeps each reset with its own pool', () => {
+  const windows = [
+    { kind: '3p-5h', percent: 0 },
+    { kind: 'five_hour', percent: 7 },
+    { kind: '3p-weekly', percent: 100, resetsAt: '2026-12-22T12:00:00Z' },
+    { kind: 'seven_day', percent: 6 },
+    { kind: 'extra', percent: 8 },
+  ];
+  assert.deepEqual(U.agyQuotaGroups(plan({ windows })), [
+    { label: 'Week', rows: [{ name: 'Gemini', window: windows[3] }, { name: 'Claude & GPT', window: windows[2] }] },
+    { label: '5 hours', rows: [{ name: 'Gemini', window: windows[1] }, { name: 'Claude & GPT', window: windows[0] }] },
+    { label: 'Other limits', rows: [{ name: 'extra', window: windows[4] }] },
+  ]);
+  assert.deepEqual(U.agyQuotaGroups(plan({ windows: [windows[0]] })), [
+    { label: '5 hours', rows: [{ name: 'Claude & GPT', window: windows[0] }] },
+  ]);
+  assert.equal(windows[0].kind, '3p-5h');
+});
+
+test('compact reset countdown omits zero units and handles stale or missing reset times', () => {
+  const after = (minutes: number) => U.resetIn(new Date(NOW + minutes * 60_000).toISOString(), NOW);
+  assert.equal(after(5 * 1440 + 18 * 60), '5d 18h');
+  assert.equal(after(1440 + 10), '1d');
+  assert.equal(after(292), '4h 52m');
+  assert.equal(after(60), '1h');
+  assert.equal(after(35), '35m');
+  assert.equal(after(0.5), '<1m');
+  assert.equal(after(-30), '—');
+  assert.equal(U.resetIn('invalid'), '—');
+  assert.equal(U.resetIn(), '—');
+});

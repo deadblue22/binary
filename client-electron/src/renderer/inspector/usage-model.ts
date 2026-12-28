@@ -66,6 +66,39 @@ export function usageArcs(usage: PlanUsage): UsageArc[] {
   return single ? [{ window: single, start: 0, sweep: 360 }] : [];
 }
 
+// Antigravity gives Gemini and Claude/GPT separate pools. Present them
+// by period, without reordering the shared readings used by the ring.
+export function agyQuotaGroups(usage: PlanUsage) {
+  type Row = { name: string; window: UsageArc['window'] };
+  const week: Row[] = [], five: Row[] = [], other: Row[] = [];
+  for (const window of usage.windows) {
+    switch (window.kind) {
+      case 'seven_day': week.unshift({ name: 'Gemini', window }); break;
+      case '3p-weekly': week.push({ name: 'Claude & GPT', window }); break;
+      case 'five_hour': five.unshift({ name: 'Gemini', window }); break;
+      case '3p-5h': five.push({ name: 'Claude & GPT', window }); break;
+      default: other.push({ name: window.kind, window });
+    }
+  }
+  return [
+    { label: tr('Week'), rows: week },
+    { label: tr('5 hours'), rows: five },
+    { label: tr('Other limits'), rows: other },
+  ].filter(g => g.rows.length);
+}
+
+export function resetIn(resetsAt?: string, now = Date.now()): string {
+  const ms = resetsAt ? Date.parse(resetsAt) - now : NaN;
+  if (!(ms > 0)) return '—';
+  const minutes = Math.floor(ms / 60_000);
+  if (!minutes) return tr('<1m');
+  const hours = Math.floor(minutes / 60);
+  if (!hours) return tr('{0}m', minutes);
+  if (hours < 24) return minutes % 60 ? tr('{0}h {1}m', hours, minutes % 60) : tr('{0}h', hours);
+  const days = Math.floor(hours / 24);
+  return hours % 24 ? tr('{0}d {1}h', days, hours % 24) : tr('{0}d', days);
+}
+
 /** "max" → "Max" (String.capitalized). */
 export function planName(plan: string): string {
   return plan.split(/(\s+)/).map((w) => (w.trim() ? w[0].toUpperCase() + w.slice(1).toLowerCase() : w)).join('');

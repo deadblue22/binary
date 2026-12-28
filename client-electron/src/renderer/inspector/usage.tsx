@@ -4,14 +4,14 @@ import { computed, useComputed, useSignal } from '@preact/signals';
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
 import { tr } from '../../shared/i18n.ts';
-import type { AgentId } from '../../shared/wire.ts';
+import type { AgentId, PlanUsage } from '../../shared/wire.ts';
 import { agentName } from '../composer/format.ts';
 import { selection } from '../state/navigation.ts';
 import { servers } from '../state/servers.ts';
 import { pinnedUsageServer, pinUsageServer, refreshingUsage, refreshUsage, usageByServer } from '../state/usage.ts';
 import { planReset, planWindowName, relative } from '../ui/format.ts';
 import { AgentIcon, cx, IconButton, MenuButton } from '../ui/kit.ts';
-import { barFraction, footerServer, noUsageText, percentText, planName, usageArcs, type AgentUsage, type UsageArc, usages, usageWarns } from './usage-model.ts';
+import { agyQuotaGroups, resetIn, barFraction, footerServer, noUsageText, percentText, planName, usageArcs, type AgentUsage, type UsageArc, usages, usageWarns } from './usage-model.ts';
 
 const nameOf = (id: string) => {
   const s = servers.peek().find((x) => x.view.id === id);
@@ -47,14 +47,40 @@ function Ring({ agent, arcs }: { agent: AgentId; arcs: UsageArc[] }) {
   );
 }
 
+function AntigravityQuota({ usage }: { usage: PlanUsage }) {
+  const now = Date.now();
+  const showReset = usage.windows.some(w => w.resetsAt && Date.parse(w.resetsAt) > now);
+  return (
+    <table class="uf-quota" aria-label={tr('Plan Usage')}>
+      {agyQuotaGroups(usage).map(({ label, rows }, i) => (
+        <tbody key={label}>
+          <tr>
+            <th scope="rowgroup">{label}</th>
+            {i === 0 && <th scope="col">{tr('Used')}</th>}
+            {i === 0 && showReset && <th scope="col">{tr('Resets in')}</th>}
+          </tr>
+          {rows.map(({ name, window: w }) => (
+            <tr key={w.kind} title={planReset(w, now)}>
+              <th scope="row">{name}</th>
+              <td class={usageWarns(w.percent) ? 'warn' : ''}>{percentText(w.percent)}</td>
+              {showReset && <td>{resetIn(w.resetsAt, now)}</td>}
+            </tr>
+          ))}
+        </tbody>
+      ))}
+    </table>
+  );
+}
+
 function UsageTip({ server, item }: { server: string; item?: AgentUsage }) {
   const busy = refreshingUsage.value.has(server);
   const usage = item?.usage;
   const title = item ? agentName(item.agent) : tr('Plan usage');
   const at = usage?.at;
+  const updated = at && !Number.isNaN(Date.parse(at)) && relative(at, Date.now(), true);
   const detail = [
     usage?.plan && planName(usage.plan),
-    at && !Number.isNaN(Date.parse(at)) && tr('as of {0}', relative(at, Date.now(), true)),
+    updated && (item?.agent === 'agy' ? updated : tr('as of {0}', updated)),
   ].filter(Boolean).join(' · ');
   return (
     <div class="uf-tip k-popover" role="group" aria-label={title} data-side="above">
@@ -65,7 +91,7 @@ function UsageTip({ server, item }: { server: string; item?: AgentUsage }) {
           help={busy ? tr('Refreshing…') : tr('Refresh')} onClick={() => void refreshUsage(server, true)} />
       </div>
       <div class="uf-meta">{item ? detail : noUsageText()}</div>
-      {usage?.windows.map(w => (
+      {item?.agent === 'agy' ? <AntigravityQuota usage={item.usage} /> : usage?.windows.map(w => (
         <div key={w.kind} class={cx('uf-tip-row', arcClass(w))}>
           <span>{planWindowName(w.kind)}</span>
           <span>{tr('{0} used', percentText(w.percent))}</span>

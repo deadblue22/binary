@@ -751,7 +751,7 @@ Conventions:
 - `done` Sidebar footer:
   - `done` Server: the pinned server (`@AppStorage usageServer`), else the selected session's server, else the first with usage.
   - `done` A menu with "Follow Selected Session" and the servers.
-  - `diff` The Mac footer has one icon per agent. A split ring shows `five_hour` above and `seven_day` below. A single window takes the entire ring. Hover or focus for the server, percentages and reset times. The Mac tooltip adds `{0} used` to distinguish usage from the remaining allowance.
+  - `diff` The Mac footer has one icon per agent. A split ring shows `five_hour` above and `seven_day` below. A single window takes the entire ring. Hover or focus for the server, percentages and reset times. The Antigravity panel lists weekly limits first, then five-hour limits, with separate rows for Gemini and Claude & GPT. It shows the used percentage and a countdown. Hover a row for the exact reset time.
   - `diff` The hover panel shows the agent’s plan, reading time and all usage windows. Refresh updates the displayed server. Tab moves from the ring to Refresh and Escape dismisses the panel. If there are no readings, hover over or focus the server icon to refresh.
 
 ## WP-I. New session, projects, directory browser, agents settings
