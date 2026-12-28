@@ -6,6 +6,9 @@
 import { DOCX_TYPE, docxText } from './docx.js';
 import { earlierMessages, findTranscript } from './history.js';
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import {
   query,
   getSessionInfo,
@@ -157,7 +160,7 @@ export interface PlanUsage {
   available: boolean;
   windows: { kind: string; percent: number; resetsAt?: string }[];
   at: string;
-  /** The subscription (pro, max, ...); absent when signed in with an API key. */
+  /** The subscription (pro, max, ultra, ...); absent when signed in with an API key. */
   plan?: string;
 }
 
@@ -1212,16 +1215,34 @@ export async function readPlanUsage(q: Query): Promise<PlanUsage | undefined> {
       const resets = w.resets_at ?? w.resetsAt;
       windows.push({ kind, percent: w.utilization, ...(resets && { resetsAt: resets }) });
     }
-    const plan = r.subscription_type ?? r.subscriptionType;
+    const plan = await planName(r.subscription_type ?? r.subscriptionType);
     return {
       available: Boolean(r.rate_limits_available ?? r.rateLimitsAvailable ?? windows.length),
       windows,
       at: new Date().toISOString(),
-      ...(typeof plan === 'string' && plan && { plan }),
+      ...(plan && { plan }),
     };
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The plan's current name. Max 20x is sold as Ultra since 2026-10-30, but
+ * Claude Code still reports 'max' for both tiers; only the account record in
+ * its config file tells them apart. Without that record the name stays 'max'.
+ */
+async function planName(type: unknown): Promise<string | undefined> {
+  if (typeof type !== 'string' || !type) return undefined;
+  if (type !== 'max') return type;
+  try {
+    const file = join(process.env.CLAUDE_CONFIG_DIR || homedir(), '.claude.json');
+    const account = JSON.parse(await readFile(file, 'utf8')).oauthAccount;
+    if (account?.organizationRateLimitTier === 'default_claude_max_20x') return 'ultra';
+  } catch {
+    // no readable config
+  }
+  return type;
 }
 
 function friendlyTaskType(t: string): string {
