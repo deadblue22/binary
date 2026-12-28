@@ -335,6 +335,7 @@ enum SidebarBuilder {
         // agents or states always shows the number of matching rows.
         let all = conn.sessions.filter { id, session in
             guard !hidden.contains(id), q.isEmpty || hits[id] != nil || matches(session, q) else { return false }
+            if org.hideRunningElsewhere && session.fromOtherApp { return false }
             if org.hideExternalHistory && session.isExternalHistory { return false }
             if org.activityView && q.isEmpty && activity.isEmpty && layout.archived.contains(id) { return false }
             let state = SessionActivity(session)
@@ -428,9 +429,8 @@ enum SidebarBuilder {
         let used = conn.groupNames
         for name in org.orderedGroups(conn.id, inUse: used) {
             let nodes = byGroup[name] ?? []
-            // Groups whose sessions are all filtered out stay hidden; groups
-            // created here with no sessions yet show so things can be moved in.
-            if nodes.isEmpty && (used.contains(name) || section.filtered) { continue }
+            // Pinning the last session must not remove the group.
+            if nodes.isEmpty && section.filtered { continue }
             section.groups.append(SidebarGroup(name: name, nodes: nodes, collapsed: org.isCollapsed(name)))
         }
         let ungrouped = rest.filter { $0.session.group == nil }
@@ -502,9 +502,7 @@ enum SidebarBuilder {
             let items = sorted(sections.flatMap { s in
                 (s.groups.first { $0.name == name }?.nodes ?? []).map { PlacedNode(node: $0, conn: s.conn) }
             })
-            // As before: hidden when everything in it is filtered out, shown
-            // when it was just created and has nothing yet, unless a filter is on.
-            if items.isEmpty && (inUse.contains(name) || filtered) { continue }
+            if items.isEmpty && filtered { continue }
             out.groups.append(MergedGroup(name: name, items: items, collapsed: org.isCollapsed(name)))
         }
         return out

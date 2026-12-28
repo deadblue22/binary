@@ -431,6 +431,11 @@ struct SessionControls: View {
                 .padding(.trailing, 4)
             }
             modelMenu(text: d != .icons)
+            if info?.supportsFast(summary?.model) == true {
+                FastButton(enabled: summary?.fastMode == true) { value in
+                    await controller.update(SettingsUpdate(fastMode: value))
+                }
+            }
             if !controller.effortLevels.isEmpty {
                 EffortButton(controller: controller, showText: d != .icons, onCustomModel: askCustomModel)
             }
@@ -477,6 +482,33 @@ struct SessionControls: View {
 
     private func setModel(_ v: String) {
         Task { await controller.update(SettingsUpdate(model: v)) }
+    }
+}
+
+struct FastButton: View {
+    let enabled: Bool
+    let change: (Bool) async -> Void
+    @Environment(\.theme) private var theme
+    @State private var saving = false
+
+    var body: some View {
+        Button {
+            saving = true
+            Task {
+                await change(!enabled)
+                saving = false
+            }
+        } label: {
+            Image(systemName: enabled ? "bolt.fill" : "bolt")
+                .foregroundStyle(enabled ? theme.c.warning : theme.c.textMuted)
+                .frame(width: 32, height: 34)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(saving)
+        .accessibilityLabel(tr("Fast mode"))
+        .accessibilityAddTraits(enabled ? .isSelected : [])
+        .accessibilityHint(tr("Fast mode for this session. May use more quota or cost more."))
     }
 }
 

@@ -13,6 +13,7 @@ struct NewSessionView: View {
     @Environment(\.theme) private var theme
 
     @State private var target: StartTarget?
+    @State private var fastMode = false
     @State private var config = StartConfig()
     @State private var git: GitInfo?
     @State private var parent: SessionRef?
@@ -123,7 +124,10 @@ struct NewSessionView: View {
             prompt.track { ComposerDrafts.shared.newSessionText = $0 }
         }
         .onDisappear { paste.remove(); composingWatcher.remove(); prompt.flush() }
+        .onChange(of: config.provider) { _, _ in fastMode = false }
+        .onChange(of: target?.server) { _, _ in fastMode = false }
         .onChange(of: config.model) { _, _ in
+            if scoped?.supportsFast(config.model) != true { fastMode = false }
             if !effortLevels.isEmpty && !config.effort.isEmpty && !effortLevels.contains(config.effort) { config.effort = "" }
         }
         .onChange(of: browsing) { _, open in if !open { browseServer = nil } }
@@ -284,6 +288,9 @@ struct NewSessionView: View {
             Spacer(minLength: 8)
             modeMenu(showText)
             modelMenu(showText)
+            if scoped?.supportsFast(config.model) == true {
+                FastButton(enabled: fastMode) { fastMode = $0 }
+            }
             if !effortLevels.isEmpty { effortMenu(showText) }
         }
     }
@@ -595,6 +602,7 @@ struct NewSessionView: View {
             prompt: start.text.trimmingCharacters(in: .whitespacesAndNewlines),
             model: used.model,
             effort: used.effort,
+            fastMode: fastMode && scoped?.supportsFast(used.model) == true ? true : nil,
             permissionMode: effectiveMode,
             title: "",
             parentId: parentSummary?.id,

@@ -5,6 +5,7 @@ import SwiftUI
 ///   BINARY_SELECT=<session id>      open that session (on server BINARY_SELECT_SERVER, default 0)
 ///   BINARY_SELECT_AGENT=<agent id>  with BINARY_SELECT: open that subagent
 ///   BINARY_NEW_SESSION=1|child      open a new session (child: of BINARY_SELECT)
+///   BINARY_TURNS=1                  with BINARY_SELECT: open the turn list
 ///   BINARY_INFO=1                   with BINARY_SELECT: open the session info sheet
 ///   BINARY_SETTINGS=1               open Settings
 ///   BINARY_USAGE=1                  open plan usage (Debug only)

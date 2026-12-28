@@ -4,6 +4,7 @@ import Foundation
 
 struct ServerInfo: Decodable, Sendable {
     var agents: [AgentInfo]?
+    var fastMode: Bool?
     var githubIssueDetails: Bool?
     var pushTopic: String? = nil
     var name: String
@@ -51,6 +52,8 @@ struct ModelInfo: Codable, Hashable, Identifiable, Sendable {
     var value: String
     var displayName: String
     var description: String?
+    var supportsFastMode: Bool?
+    var isDefault: Bool?
     var resolvedModel: String?
     var supportedEffortLevels: [String]?
     var id: String { value }
@@ -97,6 +100,7 @@ struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
     var activity: String?
     var lastSummary: String?
     var preview: String?
+    var fastMode: Bool?
     var model: String?
     var effort: String?
     var permissionMode: String
@@ -119,6 +123,7 @@ struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
     var tag: String?
     var parentId: String?
     var subagentCount: Int?
+    var swarm: SwarmStatus?
     /// Worktree path when the session runs in one.
     var worktree: String?
     /// Set for sessions that ran over SSH from Claude desktop.
@@ -230,6 +235,13 @@ extension SessionSummary {
     /// Held by another program (newer servers say which).
     var hold: ExternalHold? { status == .external ? external : nil }
 
+    var fromOtherApp: Bool {
+        guard pending == 0, requiresHandoff != true else { return false }
+        if state == "external" && shownState == .external { return true }
+        return provider == .claude && agentSource == "External" && !live &&
+            queued?.isEmpty != false && shownState == .idle
+    }
+
     /// Imported history from another client (not started in Binary).
     var isExternalHistory: Bool { requiresHandoff == true && agentSource != "Binary" }
 
@@ -290,6 +302,31 @@ struct QueuedMessage: Codable, Identifiable, Hashable, Sendable {
 }
 
 /// A subagent run inside a session (GET /sessions/{id}/subagents).
+struct SwarmStatus: Codable, Hashable, Sendable {
+    var running: Int
+    var waiting: Int
+    var idle: Int
+    var stopped: Int
+    var boardSeq: Int?
+    var waitSince: Int?
+    var lastReadSeq: Int?
+    var updatedAt: Double?
+
+    var summary: String {
+        var parts = [tr("\(running) running")]
+        if waiting > 0 { parts.append(tr("\(waiting) waiting")) }
+        if idle > 0 { parts.append(tr("\(idle) idle")) }
+        if stopped > 0 { parts.append(tr("\(stopped) stopped")) }
+        return parts.joined(separator: " · ")
+    }
+
+    var warning: String? {
+        guard let waitSince, let boardSeq, waitSince > boardSeq else { return nil }
+        let hint = tr("Coordinator waiting after #\(waitSince), but the latest board message is #\(boardSeq).")
+        return hint + (lastReadSeq.map { " " + tr("Read through #\($0).") } ?? "")
+    }
+}
+
 struct SubagentInfo: Decodable, Identifiable, Hashable, Sendable {
     var id: String
     var title: String?
@@ -301,6 +338,25 @@ struct SubagentInfo: Decodable, Identifiable, Hashable, Sendable {
     var prompt: String?
     /// Still working (newer servers).
     var running: Bool?
+    var swarmState: String?
+
+    var shortTitle: String {
+        guard let title, !title.isEmpty else { return "Subagent" }
+        if title.hasPrefix("Swarm Worker ("), title.hasSuffix(")") {
+            return String(title.dropFirst("Swarm Worker (".count).dropLast())
+        }
+        return title
+    }
+
+    var swarmLabel: String? {
+        switch swarmState {
+        case "running": return SessionState.running.label
+        case "waiting": return tr("Waiting for messages")
+        case "idle": return SessionState.idle.label
+        case "stopped": return tr("Stopped")
+        default: return nil
+        }
+    }
 }
 
 struct SubagentsResponse: Decodable { var subagents: [SubagentInfo] }
@@ -464,6 +520,7 @@ struct CreateSessionRequest: Encodable {
     var prompt: String
     var model: String
     var effort: String
+    var fastMode: Bool?
     var permissionMode: String
     var title: String
     /// Newer servers: start the session as a child of another one, in a group.
@@ -579,6 +636,7 @@ struct LayoutUpdate: Encodable {
 }
 
 struct SettingsUpdate: Encodable {
+    var fastMode: Bool?
     var model: String?
     var effort: String?
     var permissionMode: String?

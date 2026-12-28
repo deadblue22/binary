@@ -192,6 +192,7 @@ enum MarkdownAttributed {
 struct FlowText: UIViewRepresentable {
     let text: NSAttributedString
     let linkColor: UIColor
+    var streaming = false
     @Environment(\.fileLinkHandler) private var links
     @Environment(\.searchHighlight) private var highlight
 
@@ -248,8 +249,29 @@ struct FlowText: UIViewRepresentable {
             c.highlight = highlight
             let shown = highlight.apply(text)
             if c.applied?.isEqual(to: shown) != true {
+                let previous = c.applied?.length ?? 0
                 // Only what changed: a streaming message grows at its end.
                 Perf.time("flow.set") { tv.textStorage.update(to: shown) }
+                if streaming, previous > 0, shown.length > previous,
+                   let start = tv.position(from: tv.beginningOfDocument, offset: previous),
+                   let range = tv.textRange(from: start, to: tv.endOfDocument) {
+                    // Fade only the new glyphs. Never reset the opacity of the whole answer.
+                    for rect in tv.selectionRects(for: range) where !rect.rect.isEmpty {
+                        let cover = CALayer()
+                        cover.frame = rect.rect
+                        cover.backgroundColor = UIColor(context.environment.theme.c.background).cgColor
+                        tv.layer.addSublayer(cover)
+                        let fade = CABasicAnimation(keyPath: "opacity")
+                        fade.fromValue = 0.75
+                        fade.toValue = 0
+                        fade.duration = 0.18
+                        CATransaction.begin()
+                        CATransaction.setCompletionBlock { cover.removeFromSuperlayer() }
+                        cover.opacity = 0
+                        cover.add(fade, forKey: "stream")
+                        CATransaction.commit()
+                    }
+                }
                 c.applied = shown
                 c.sizes = [:]
             }

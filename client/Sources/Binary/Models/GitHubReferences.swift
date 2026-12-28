@@ -118,16 +118,17 @@ struct GitHubReferenceHistory: Codable, Sendable {
 extension GitHubReference {
     static let previewCount = 5
 
-    /// Pick the most recently updated items across repositories, then group their order by status.
+    /// Rank the whole list so expanding preserves the preview.
     static func visible(_ rows: [Self], expanded: Bool, details: (Self) -> GitHubIssueDetails?) -> [Self] {
-        let recent = rows.sorted { lhs, rhs in
-            let left = details(lhs)?.updatedAt ?? .distantPast
-            let right = details(rhs)?.updatedAt ?? .distantPast
-            return left == right ? lhs.id < rhs.id : left > right
+        let ranked = rows.map { ($0, details($0)) }.sorted { lhs, rhs in
+            let a = lhs.1?.status.rawValue ?? Int.max, b = rhs.1?.status.rawValue ?? Int.max
+            if a != b { return a < b }
+            let left = lhs.1?.updatedAt ?? .distantPast, right = rhs.1?.updatedAt ?? .distantPast
+            if left != right { return left > right }
+            let x = lhs.0.repository.lowercased(), y = rhs.0.repository.lowercased()
+            if x != y { return x < y }
+            return (Int(lhs.0.number) ?? 0) > (Int(rhs.0.number) ?? 0)
         }
-        // Swift's stable sort keeps the most recent update first within each status.
-        return recent.prefix(expanded ? recent.count : previewCount).sorted {
-            (details($0)?.status.rawValue ?? .max) < (details($1)?.status.rawValue ?? .max)
-        }
+        return ranked.prefix(expanded ? ranked.count : previewCount).map { $0.0 }
     }
 }

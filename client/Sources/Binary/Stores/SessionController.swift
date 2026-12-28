@@ -66,7 +66,15 @@ final class SessionController {
     private(set) var entries: [Entry] = []
     private(set) var items: [TranscriptItem] = []
     private(set) var hasMore = false
-    private(set) var partial: Partial?
+    private var rawPartial: Partial?
+    private(set) var partial: Partial? {
+        get {
+            guard summary?.provider == .agy, var p = rawPartial, p.type == "text", let text = p.text else { return rawPartial }
+            p.text = TranscriptBuilder.withoutBoardHint(text)
+            return p
+        }
+        set { rawPartial = newValue }
+    }
     private(set) var permissions: [PermissionRequest] = []
     private(set) var outgoing: [OutgoingMessage] = []
     private(set) var loaded = false
@@ -306,7 +314,7 @@ final class SessionController {
             references = GitHubReferences()
             references.append(entries)
         }
-        items = Perf.time("items") { TranscriptBuilder.items(from: entries) }
+        items = Perf.time("items") { TranscriptBuilder.items(from: entries, agy: summary?.provider == .agy) }
         settleOutgoing(stored: stored, live: fresh != nil)
     }
 
@@ -484,7 +492,11 @@ final class SessionController {
         do {
             let r: UpdateResponse = try await conn.requireAPI().send("PATCH", "/sessions/\(id)", body: u)
             setSummary(r.session)
-            if let w = r.warnings, !w.isEmpty { notice = w.joined(separator: "\n") }
+            if let w = r.warnings, !w.isEmpty {
+                notice = w.joined(separator: "\n")
+            } else if let requested = u.fastMode, r.session.fastMode != requested {
+                notice = tr("Fast mode was not applied. Try again after the current process finishes.")
+            }
         } catch {
             notice = error.localizedDescription
         }
@@ -592,7 +604,17 @@ final class SessionController {
 
 /// Groups entries into display rows; tool results attach to their call.
 enum TranscriptBuilder {
-    static func items(from entries: [Entry]) -> [TranscriptItem] {
+    static func withoutBoardHint(_ text: String) -> String {
+        let hint = "Run /swarm board (default shortcut alt+s) to open the live board."
+        guard text.contains(hint) else { return text }
+        let end = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if end == hint { return "" }
+        guard end.hasSuffix("\n\n" + hint) || end.hasSuffix("\r\n\r\n" + hint),
+              let range = text.range(of: hint, options: .backwards) else { return text }
+        return String(text[..<range.lowerBound].dropLast(2))
+    }
+
+    static func items(from entries: [Entry], agy: Bool = false) -> [TranscriptItem] {
         var out: [TranscriptItem] = []
         var toolIndex: [String: Int] = [:]
         for e in entries {
@@ -623,7 +645,8 @@ enum TranscriptBuilder {
                     let id = "\(e.uuid)-\(i)"
                     switch b.type {
                     case "text":
-                        out.append(TranscriptItem(id: id, kind: .assistant(text: b.text ?? ""), time: e.time))
+                        let text = agy ? withoutBoardHint(b.text ?? "") : b.text ?? ""
+                        if !agy || !text.isEmpty { out.append(TranscriptItem(id: id, kind: .assistant(text: text), time: e.time)) }
                     case "thinking":
                         out.append(TranscriptItem(id: id, kind: .thinking(text: b.text ?? ""), time: e.time))
                     case "tool_use":

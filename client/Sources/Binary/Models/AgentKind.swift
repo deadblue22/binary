@@ -88,12 +88,21 @@ extension ServerInfo {
         guard kind != .claude else { return self }
         let desc = agent(kind)
         var copy = self
+        copy.fastMode = kind == .codex && fastMode == true
         copy.models = options?.models ?? desc?.models ?? []
         copy.effortLevels = options?.effortLevels ?? desc?.effortLevels ?? []
         copy.permissionModes = options?.permissionModes ?? desc?.permissionModes ?? []
         copy.defaultPermissionMode = kind == .codex ? "on-request" : "default"
         copy.usage = nil
         return copy
+    }
+
+    func supportsFast(_ model: String?) -> Bool {
+        guard fastMode == true else { return false }
+        if let model, !model.isEmpty, model != "default" {
+            return models.first { $0.value == model }?.supportsFastMode == true
+        }
+        return models.first { $0.isDefault == true || $0.value == "default" }?.supportsFastMode == true
     }
 
     func levels(_ model: String?) -> [String] {

@@ -7,7 +7,7 @@ import SwiftUI
 enum ListRow: Identifiable, Equatable {
     case session(SessionEntry)
     /// A message that matched the search, under its session.
-    case snippet(session: SessionRef, snippet: ContentHit.Snippet, depth: Int)
+    case snippet(session: SessionRef, hit: ContentHit, depth: Int)
     case subagent(session: SessionRef, info: SubagentInfo, depth: Int)
     /// "Show all N subagents" / "Show only the latest".
     case agentsToggle(session: SessionRef, shown: Int, total: Int, depth: Int)
@@ -26,7 +26,7 @@ enum ListRow: Identifiable, Equatable {
     var id: String {
         switch self {
         case .session(let e): return "s|\(e.node.ref.server.uuidString)|\(e.node.ref.session)"
-        case .snippet(let s, let sn, _): return "h|\(s.session)|\(sn.uuid)"
+        case .snippet(let s, _, _): return "h|\(s.server)|\(s.session)"
         case .subagent(let s, let a, _): return "a|\(s.session)|\(a.id)"
         case .agentsToggle(let s, _, _, _): return "t|\(s.session)"
         case .agentsNote(let s, _, _): return "n|\(s.session)"
@@ -135,6 +135,7 @@ struct ListContent: Equatable {
 @Observable
 final class SessionListModel {
     struct Inputs: Equatable {
+        var server: UUID?
         var query = ""
         var agent: AgentKind?
         var activity: Set<SessionActivity> = []
@@ -222,7 +223,8 @@ final class SessionListModel {
         var out = ListContent()
         out.minute = Int(Date().timeIntervalSinceReferenceDate / 60)
         out.hasServers = !store.servers.isEmpty
-        let conns = org.visible(store.orderedConnections)
+        let visible = org.visible(store.orderedConnections)
+        let conns = visible.first { $0.id == inputs.server }.map { [$0] } ?? visible
         // Only shown servers: a copy whose server is hidden stays listed.
         let mirrors = MirrorIndex(conns)
         let query = inputs.query
@@ -347,8 +349,8 @@ final class SessionListModel {
             let expandable = nests && (!n.children.isEmpty || (n.session.subagentCount ?? 0) > 0 || !allAgents.isEmpty)
             rows.append(.session(SessionEntry(node: n, depth: depth, expandable: expandable, expanded: expanded,
                                               viewOnly: conn.isViewOnly(n.session), serverTag: serverTag)))
-            if let hit = n.hit {
-                for sn in hit.snippets.prefix(2) { rows.append(.snippet(session: n.ref, snippet: sn, depth: depth)) }
+            if let hit = n.hit, !hit.snippets.isEmpty {
+                rows.append(.snippet(session: n.ref, hit: hit, depth: depth))
             }
             guard expanded, expandable else { return }
             for c in n.children { add(c, conn: conn, depth: depth + 1, to: &rows) }

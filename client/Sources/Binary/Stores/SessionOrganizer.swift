@@ -86,6 +86,7 @@ final class SessionOrganizer {
     /// Show This Mac's view-only copies of sessions another server runs.
     var showMirrors = false { didSet { save() } }
     /// Hide read-only external history sessions imported from other clients.
+    var hideRunningElsewhere = false { didSet { save() } }
     var hideExternalHistory = false { didSet { save() } }
     /// Show a title's leading `[status]` as a chip; off shows the title as written.
     var showStatusTags = true { didSet { save() } }
@@ -152,7 +153,7 @@ final class SessionOrganizer {
 
     @ObservationIgnored private var loading = false
     @ObservationIgnored private weak var store: ServerStore?
-    private let fileURL = ClientFiles.url("sidebar.json")
+    private let fileURL: URL?
 
     private struct Stored: Codable {
         var sort: SessionSort?
@@ -160,6 +161,7 @@ final class SessionOrganizer {
         var activityView: Bool?
         var grouping: SessionGrouping?
         var showMirrors: Bool?
+        var hideRunningElsewhere: Bool?
         var hideExternalHistory: Bool?
         var showStatusTags: Bool?
         var showAgentIcons: Bool?
@@ -174,7 +176,9 @@ final class SessionOrganizer {
         var servers: [String: ServerLayout]?
     }
 
-    init() {
+    init(fileURL: URL? = ClientFiles.url("sidebar.json")) {
+        self.fileURL = fileURL
+        guard let fileURL else { return }
         loading = true
         defer { loading = false }
         guard let data = try? Data(contentsOf: fileURL),
@@ -186,6 +190,7 @@ final class SessionOrganizer {
         collapsedProjects = s.collapsedProjects ?? []
         openOtherProjects = s.openOtherProjects ?? []
         showMirrors = s.showMirrors ?? false
+        hideRunningElsewhere = s.hideRunningElsewhere ?? false
         hideExternalHistory = s.hideExternalHistory ?? false
         showStatusTags = s.showStatusTags ?? true
         showAgentIcons = s.showAgentIcons ?? true
@@ -470,8 +475,8 @@ final class SessionOrganizer {
     // MARK: Persistence
 
     private func save() {
-        guard !loading else { return }
-        let stored = Stored(sort: sort, filter: filter, activityView: activityView, grouping: grouping, showMirrors: showMirrors, hideExternalHistory: hideExternalHistory, showStatusTags: showStatusTags, showAgentIcons: showAgentIcons,
+        guard !loading, let fileURL else { return }
+        let stored = Stored(sort: sort, filter: filter, activityView: activityView, grouping: grouping, showMirrors: showMirrors, hideRunningElsewhere: hideRunningElsewhere, hideExternalHistory: hideExternalHistory, showStatusTags: showStatusTags, showAgentIcons: showAgentIcons,
                             keepUnseenInFollowUp: keepUnseenInFollowUp, hiddenServers: hiddenServers.isEmpty ? nil : hiddenServers.sorted { $0.uuidString < $1.uuidString },
                             groupOrder: groupOrder, groupOrderAt: groupOrderAt, collapsedGroups: collapsedGroups, pinnedCollapsed: pinnedCollapsed,
                             collapsedProjects: collapsedProjects, openOtherProjects: openOtherProjects,

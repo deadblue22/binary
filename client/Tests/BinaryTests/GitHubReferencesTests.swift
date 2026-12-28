@@ -73,7 +73,7 @@ final class GitHubReferencesTests: XCTestCase {
         XCTAssertEqual(details["3"]?.status, .merged)
         XCTAssertEqual(details["2"]?.status, .draft)
         let preview = GitHubReference.visible(rows, expanded: false) { details[$0.number] }
-        XCTAssertEqual(preview.map(\.number), ["5", "2", "3", "6", "4"])
+        XCTAssertEqual(preview.map(\.number), ["5", "1", "2", "3", "6"])
         let expanded = GitHubReference.visible(rows, expanded: true) { details[$0.number] }
         XCTAssertEqual(expanded.map(\.number), ["5", "1", "2", "3", "6", "4", "7"])
     }

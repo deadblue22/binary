@@ -223,6 +223,10 @@ struct TranscriptView<Source: TranscriptSource>: View {
                     anchor()
                     if atBottom { scrollToBottom(proxy) }
                 }
+                .onChange(of: expansion.open) { before, after in
+                    // Let newly opened details grow down from the tapped header.
+                    if after.contains(where: { $0.value && before[$0.key] != true }) { atBottom = false }
+                }
                 .onChange(of: theme) { _, _ in scrollToBottom(proxy, delayed: true) }
                 .task(id: jump?.serial) {
                     guard let jump else { return }
@@ -747,26 +751,59 @@ struct ResultRow: View {
     }
 }
 
+/// Animate the mask only. Updating the byte count doesn't restart the sweep.
+private struct ActivitySweep: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
+    @State private var moving = false
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled && !reduceMotion {
+            content.overlay {
+                GeometryReader { g in
+                    let ink = scheme == .dark ? Color.white : Color.black
+                    LinearGradient(colors: [.clear, ink.opacity(0.88), .clear],
+                                   startPoint: .leading, endPoint: .trailing)
+                        .frame(width: g.size.width * 0.55)
+                        .offset(x: g.size.width * (moving ? 1 : -0.55))
+                        .animation(.linear(duration: 1.8).repeatForever(autoreverses: false), value: moving)
+                }
+                .mask(content).allowsHitTesting(false).accessibilityHidden(true)
+                .onAppear { moving = true }
+            }
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    func activitySweep(_ enabled: Bool = true) -> some View {
+        modifier(ActivitySweep(enabled: enabled))
+    }
+}
+
 struct ActivityRow: View {
     let text: String
     let waiting: Bool
     @Environment(\.theme) private var theme
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         HStack(spacing: 8) {
             if waiting {
                 Image(systemName: "hand.raised.fill").foregroundStyle(theme.c.warning)
-            } else {
-                ProgressView().controlSize(.small)
             }
-            SearchText(text)
+            Text(text)
                 .font(theme.font(.callout))
                 .foregroundStyle(theme.c.textMuted)
                 .lineLimit(1)
+                .activitySweep(!waiting)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .background(Capsule().fill(theme.c.surfaceAlt))
+        .background(Capsule().fill(waiting || scheme == .dark ? theme.c.surfaceAlt : .clear))
     }
 }
 

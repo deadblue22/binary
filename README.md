@@ -33,7 +33,7 @@ Agent settings checks versions when opened. Choose **Check for updates** to bypa
 
 Choose the model before choosing reasoning effort. For example, GPT-6.3-Astra offers Persistent for long-running tasks when the server reports that level. If a model or option is missing, check the CLI version and account on the selected server, then refresh the agent in **Agent settings**.
 
-On Mac, **Fast** appears beside the model when the server and selected model support it. It requests fast mode for this session and can use more quota or cost more. Claude Code uses the SDK’s session settings. Codex requests priority service on each new turn. Switching to an unsupported model turns Fast off. New sessions start without a Binary speed override.
+On Mac and iOS, **Fast** (the lightning bolt on iOS) appears beside the model when the server and selected model support it. It requests fast mode for this session and can use more quota or cost more. Claude Code uses the SDK’s session settings. Codex requests priority service on each new turn. Switching to an unsupported model turns Fast off. New sessions start without a Binary speed override.
 
 ### Sending messages and resuming history
 
@@ -234,10 +234,12 @@ Start the updated server with those files present. If adding or changing configu
 
 | | |
 |---|---|
-| Layout | Session list → conversation → subagent, as a navigation stack. Tap the title for the session menu (rename, child session, copy ID / resume command / directory, stop process); ⓘ opens the info panel as a sheet |
-| Session list | The sidebar's sections: pinned, groups across servers, each server's sessions, with child sessions and subagents nested under the count at the end of a row; one line per session, plus what it's doing while it runs, waits or failed. Swipe right to pin, left to archive; long press for groups, rename and the rest; Show and Sort → Group Order… to drag groups into order; pull down to reconnect |
+| Layout | Tap the conversation title to pin, rename or start a child session. Tap ⓘ for details. The sheet remembers open sections. Subtasks shows active Swarm workers first. |
+| Conversation turns | Tap the list beside ⓘ to preview prompts and answers, newest first. Tap a prompt to jump to it or the bookmark icon to save it on this device. Load earlier messages to reach older turns. |
+| Session list | Use the server menu in the status row to focus on one server. Swipe right to pin, left to archive. Pinned sessions appear once and empty groups keep their headers. Tap the match count in search results for more excerpts. |
+| Settings | Use **Show and Sort** for grouping, sorting and managing groups. **Settings → Session List** controls visibility and filters for other apps. **Settings → Servers** includes agent settings. |
 | Plan usage | Tap the rings beside Settings at the top of the session list. The top arc shows five-hour usage, the bottom arc weekly usage. A single limit uses the full ring. Tap the server name to switch servers, the arrows to switch between countdowns and reset times, or Refresh to update the selected server. Antigravity shows weekly limits first, with separate rows for Gemini and Claude & GPT. |
-| Message box | Return inserts a new line; send with the button. + attaches from Photos or pastes an image from the clipboard. Permission mode, model and effort sit below it and scroll sideways |
+| Message box | Return inserts a new line. Tap + to attach files or paste images. Tap an image before sending to preview it. Swipe the controls below the message to reach model, Fast and effort settings. |
 | Background | Only `notify_user` triggers alerts. Configured servers use APNs. Other servers use local notifications while iOS still allows the app to run. Returning to the app reconnects and catches up. |
 | Not on iOS | Menu keyboard shortcuts, drag and drop, multiple selection, Finder actions; files linked in messages open in the preview sheet only |
 

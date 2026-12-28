@@ -20,6 +20,17 @@ struct SessionInspector: View {
     @State private var groupName = ""
     /// The whole subagent list is open (else only the latest few).
     @State private var showAllAgents = false
+    @State private var missingAgents = false
+    @State private var retry = 0
+    @Environment(\.scenePhase) private var phase
+
+    private struct RosterKey: Equatable {
+        let ref: SessionRef
+        let count: Int?
+        let swarm: SwarmStatus?
+        let active: Bool
+        let retry: Int
+    }
 
     private var s: SessionSummary? { conn.sessions[sessionID] }
     private var ref: SessionRef { SessionRef(server: conn.id, session: sessionID) }
@@ -31,9 +42,9 @@ struct SessionInspector: View {
                     sessionCard(s)
                     referenceCard
                     if s.live { processCard(s) } else if s.hold != nil && !(s.tasks ?? []).isEmpty { heldTasksCard(s) }
-                    organizeCard(s)
-                    usageCard(s)
                     tasksCard(s)
+                    usageCard(s)
+                    organizeCard(s)
                     actionsCard(s)
                 } else {
                     Text(tr("This session is no longer on the server."))
@@ -45,11 +56,19 @@ struct SessionInspector: View {
             .slimScrollers()
         }
         .fillAvailable()
-        // Same ground as the conversation; the cards' own fill sets them apart.
         .background(theme.c.background)
         .sheet(item: $taskOutput) { TaskOutputView(request: $0) }
-        .task(id: "\(sessionID)|\(s?.subagentCount ?? 0)") {
-            if (s?.subagentCount ?? 0) > 0 { await conn.loadSubagents(sessionID) }
+        .task(id: RosterKey(ref: ref, count: s?.subagentCount, swarm: s?.swarm, active: phase == .active, retry: retry)) {
+            missingAgents = false
+            guard phase == .active, let s, (s.subagentCount ?? 0) > 0 || s.swarm != nil else { return }
+            // The session summary can precede the roster, even on a successful GET.
+            for delay in [0, 500, 1500, 3000] {
+                if delay > 0 { try? await Task.sleep(for: .milliseconds(delay)) }
+                guard !Task.isCancelled, conn.supportsSubagents else { return }
+                await conn.loadSubagents(sessionID)
+                guard !Task.isCancelled, conn.subagents[sessionID]?.isEmpty != false else { return }
+            }
+            missingAgents = true
         }
         // The panel stays while sessions are switched (DetailColumn).
         .onChange(of: sessionID) { _, _ in
@@ -69,21 +88,16 @@ struct SessionInspector: View {
     // MARK: Cards
 
     private func sessionCard(_ s: SessionSummary) -> some View {
-        InspectorCard(title: tr("Session")) {
+        InspectorCard("session", title: tr("Session")) {
             HStack(spacing: 8) {
                 StatusPill(state: s.shownState, live: s.live, hold: s.hold, background: s.hasBackgroundWork, text: s.statusText)
-                if s.live, let pid = s.pid {
-                    Text("pid " + String(pid))
-                        .font(theme.mono(theme.size(.small)))
-                        .foregroundStyle(theme.c.textFaint)
+                if let activity = s.activity, !activity.isEmpty, activity != s.statusText {
+                    Text(activity).font(theme.font(.caption)).foregroundStyle(theme.c.textMuted)
                 }
                 Spacer()
                 if !connected {
                     Image(systemName: "wifi.exclamationmark").foregroundStyle(theme.c.warning)
                 }
-            }
-            if let a = s.activity, !a.isEmpty {
-                InfoRow(icon: "waveform", label: tr("Activity"), value: a)
             }
             if let h = s.hold {
                 InfoRow(icon: h.icon, label: tr("Held by"), value: h.shortName + " · " + h.activityName)
@@ -132,9 +146,9 @@ struct SessionInspector: View {
     private func processCard(_ s: SessionSummary) -> some View {
         let tasks = (s.tasks ?? []).sorted { ($0.ambient == true ? 1 : 0, $0.startedAt ?? .distantPast) < ($1.ambient == true ? 1 : 0, $1.startedAt ?? .distantPast) }
         let busy = s.busyTasks.count
-        return InspectorCard(title: tr("Process"), trailing: busy > 0 ? tr("\(busy) running") : nil) {
-            if s.status != .idle {
-                InfoRow(icon: "bolt.horizontal.circle", label: tr("Turn"), value: s.statusText)
+        return InspectorCard("process", title: tr("Process"), trailing: busy > 0 ? tr("\(busy) running") : nil) {
+            if let pid = s.pid {
+                InfoRow(icon: "terminal", label: "PID", value: String(pid), mono: true)
             }
             ForEach(tasks) { t in
                 BackgroundTaskRow(
@@ -174,7 +188,7 @@ struct SessionInspector: View {
     /// tells them; only that program can stop them.
     private func heldTasksCard(_ s: SessionSummary) -> some View {
         let tasks = (s.tasks ?? []).sorted { ($0.startedAt ?? .distantPast) < ($1.startedAt ?? .distantPast) }
-        return InspectorCard(title: tr("Process"), trailing: tr("\(tasks.count) running")) {
+        return InspectorCard("process", title: tr("Process"), trailing: tr("\(tasks.count) running")) {
             ForEach(tasks) { t in BackgroundTaskRow(task: t, onOutput: outputAction(t, provider: s.provider), onStop: nil) }
             if let x = s.hold {
                 Text(tr("Running in \(x.holderName); stop them there."))
@@ -201,7 +215,7 @@ struct SessionInspector: View {
     }
 
     private func organizeCard(_ s: SessionSummary) -> some View {
-        InspectorCard(title: tr("Organize")) {
+        InspectorCard("organize", title: tr("Organize"), initiallyOpen: false) {
             HStack(spacing: 8) {
                 Label(tr("Group"), systemImage: "folder")
                     .foregroundStyle(theme.c.textMuted)
@@ -247,7 +261,7 @@ struct SessionInspector: View {
     }
 
     private func usageCard(_ s: SessionSummary) -> some View {
-        InspectorCard(title: tr("Usage")) {
+        InspectorCard("usage", title: tr("Usage"), initiallyOpen: false) {
             InfoRow(icon: "dollarsign.circle", label: tr("Cost"), value: Format.cost(s.costUsd) ?? "—",
                     help: tr("Estimated at list price"))
             // 0 means "not counted yet" (the server hasn't loaded the log), not empty.
@@ -266,35 +280,31 @@ struct SessionInspector: View {
     private func tasksCard(_ s: SessionSummary) -> some View {
         let children = conn.children(of: s.id).sorted(by: SidebarBuilder.sorter(.updated))
         let agents = conn.subagents[s.id] ?? []
-        // Only the latest few, as in the sidebar (a row for every subagent
-        // made opening a session with many of them slow), and the one viewed.
-        let olderOpen = currentAgent.map { id in !agents.prefix(SidebarBuilder.agentPreview).contains { $0.id == id } } ?? false
-        let shown = SidebarBuilder.shownAgents(agents, showAll: showAllAgents || olderOpen)
+        let roster = agents.filter { $0.swarmState != "stopped" }
+        let hasRoster = roster.contains { $0.swarmState != nil }
+        let preview = hasRoster ? roster : SidebarBuilder.shownAgents(agents, showAll: false)
+        let shown = showAllAgents ? agents : preview
         let count = children.count + max(agents.count, s.subagentCount ?? 0)
-        if count > 0 {
-            InspectorCard(title: tr("Subtasks"), trailing: "\(count)") {
+        if count > 0 || s.swarm != nil {
+            InspectorCard("subtasks", title: tr("Subtasks"), inlineCount: count) {
+                if let swarm = s.swarm {
+                    Text(swarm.summary).font(theme.font(.caption)).foregroundStyle(theme.c.textMuted)
+                    if let warning = swarm.warning {
+                        Text(warning).font(theme.font(.caption)).foregroundStyle(theme.c.warning)
+                    }
+                }
                 ForEach(children) { c in
                     TaskRow(icon: nil, state: c.status, live: c.live, title: c.title,
                             detail: Format.relative(c.updatedAt), selected: false) {
                         nav.selection = SessionRef(server: conn.id, session: c.id)
                     }
                 }
-                ForEach(shown) { a in
-                    // A running one shows the pulsing dot in place of its icon.
-                    TaskRow(icon: a.running == true ? nil : "person.2.fill", state: .running, live: true,
-                            title: a.title.flatMap { $0.isEmpty ? nil : $0 } ?? "Subagent",
-                            detail: [(a.updatedAt ?? a.startedAt).map { Format.relative($0) }, a.entries.map { tr("\($0) entries") }]
-                                .compactMap { $0 }.joined(separator: " · "),
-                            selected: currentAgent == a.id) {
-                        nav.selection = SessionRef(server: conn.id, session: s.id, agent: a.id)
-                    }
-                }
-                if agents.count > SidebarBuilder.agentPreview + 1 {
+                if agents.count > preview.count {
                     Button {
                         showAllAgents = shown.count < agents.count
                     } label: {
                         Text(shown.count < agents.count ? tr("Show all \(agents.count) subagents")
-                             : tr("Show only the latest \(SidebarBuilder.agentPreview)"))
+                             : hasRoster ? tr("Hide stopped workers") : tr("Show only the latest \(SidebarBuilder.agentPreview)"))
                             .font(theme.font(.caption).weight(.medium))
                             .foregroundStyle(theme.c.textMuted)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -303,7 +313,20 @@ struct SessionInspector: View {
                     .buttonStyle(.plain)
                     .padding(.vertical, 2)
                 }
-                if agents.isEmpty && (s.subagentCount ?? 0) > 0 {
+                ForEach(shown) { a in
+                    // A running one shows the pulsing dot in place of its icon.
+                    TaskRow(icon: a.running == true ? nil : "person.2.fill", state: .running, live: true,
+                            title: a.shortTitle,
+                            detail: a.swarmLabel ?? [(a.updatedAt ?? a.startedAt).map { Format.relative($0) }, a.entries.map { tr("\($0) entries") }]
+                                .compactMap { $0 }.joined(separator: " · "),
+                            selected: currentAgent == a.id) {
+                        nav.selection = SessionRef(server: conn.id, session: s.id, agent: a.id)
+                    }
+                }
+                if missingAgents && conn.supportsSubagents {
+                    Button(tr("Retry loading subagents")) { retry += 1 }
+                        .font(theme.font(.caption))
+                } else if agents.isEmpty && (s.subagentCount ?? 0) > 0 {
                     Text(conn.supportsSubagents ? tr("Loading subagents…") : tr("This server can't list subagents"))
                         .font(theme.font(.caption))
                         .foregroundStyle(theme.c.textFaint)
@@ -321,7 +344,7 @@ struct SessionInspector: View {
     }
 
     private func actionsCard(_ s: SessionSummary) -> some View {
-        InspectorCard(title: tr("Actions"), initiallyOpen: false) {
+        InspectorCard("actions", title: tr("Actions"), initiallyOpen: false) {
             if let onRename {
                 ActionRow(icon: "pencil", label: tr("Rename…"), action: onRename)
             }
@@ -331,10 +354,6 @@ struct SessionInspector: View {
             ActionRow(icon: "terminal", label: tr("Copy Resume Command")) {
                 copy(s.resumeCommand)
             }
-            ActionRow(icon: "stop.circle", label: tr("Stop Process"), danger: true) {
-                Task { try? await conn.stop(s.id) }
-            }
-            .disabled(!s.live)
         }
     }
 
@@ -372,7 +391,7 @@ struct GitHubReferenceCard: View {
         let kinds = Set(rows.map { cache.lookups[$0.id]?.details?.kind ?? $0.kind })
         let heading = kinds == ["PR"] ? tr("Pull Requests") : kinds == ["Issue"] ? tr("Issues") : tr("Issues and PRs")
         if !rows.isEmpty || hasEarlier {
-            InspectorCard(title: heading, inlineCount: rows.count) {
+            InspectorCard("issues", title: heading, inlineCount: rows.count) {
                 if !rows.isEmpty {
                     GitHubReferenceList(rows: rows, cache: cache)
                         .id(ObjectIdentifier(cache))
@@ -399,13 +418,14 @@ private struct GitHubReferenceList: View {
 
     @Environment(\.theme) private var theme
     @State private var expanded = false
+    @State private var order: [String] = []
 
     var body: some View {
-        let visible = GitHubReference.visible(rows, expanded: expanded) { cache.lookups[$0.id]?.details }
+        let byID = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+        let known = Set(order)
+        let ranked = order.compactMap { byID[$0] } + rows.filter { !known.contains($0.id) }
+        let visible = ranked.prefix(expanded ? ranked.count : GitHubReference.previewCount)
         VStack(alignment: .leading, spacing: 2) {
-            ForEach(visible) { row in
-                GitHubReferenceRow(row: row, lookup: cache.lookups[row.id])
-            }
             if rows.count > GitHubReference.previewCount {
                 Button {
                     expanded.toggle()
@@ -417,6 +437,13 @@ private struct GitHubReferenceList: View {
                 .font(theme.font(.caption))
                 .foregroundStyle(theme.c.link)
             }
+            ForEach(visible) { row in
+                GitHubReferenceRow(row: row, lookup: cache.lookups[row.id])
+            }
+        }
+        .onChange(of: cache.revision, initial: true) { _, _ in
+            // Publish one order per batch, never one per network response.
+            order = GitHubReference.visible(rows, expanded: true) { cache.lookups[$0.id]?.details }.map(\.id)
         }
         .task(id: rows.map(\.id)) {
             while !Task.isCancelled {
@@ -431,13 +458,21 @@ struct InspectorCard<Content: View>: View {
     let title: String
     var trailing: String? = nil
     var inlineCount: Int? = nil
-    var initiallyOpen = true
     @ViewBuilder let content: () -> Content
     @Environment(\.theme) private var theme
-    @State private var open: Bool?
+    @AppStorage private var open: Bool
+
+    init(_ section: String, title: String, trailing: String? = nil, inlineCount: Int? = nil,
+         initiallyOpen: Bool = true, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.trailing = trailing
+        self.inlineCount = inlineCount
+        self.content = content
+        _open = AppStorage(wrappedValue: initiallyOpen, "inspector.open." + section)
+    }
 
     var body: some View {
-        let isOpen = open ?? initiallyOpen
+        let isOpen = open
         VStack(alignment: .leading, spacing: 0) {
             Button {
                 withAnimation(.easeOut(duration: 0.15)) { open = !isOpen }
@@ -447,11 +482,9 @@ struct InspectorCard<Content: View>: View {
                         .font(theme.font(.callout).weight(.semibold))
                         .foregroundStyle(theme.c.heading)
                     if let inlineCount {
-                        Text(String(inlineCount))
+                        Text("· \(inlineCount)")
                             .font(theme.font(.caption).monospacedDigit())
                             .foregroundStyle(theme.c.textMuted)
-                            .padding(.horizontal, 5)
-                            .background(theme.c.surfaceAlt, in: Capsule())
                     }
                     Image(systemName: "chevron.down")
                         .font(.system(size: 9, weight: .semibold))
@@ -464,6 +497,7 @@ struct InspectorCard<Content: View>: View {
                             .foregroundStyle(theme.c.textFaint)
                     }
                 }
+                .frame(minHeight: 38)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -474,9 +508,8 @@ struct InspectorCard<Content: View>: View {
                 .padding(.top, 11)
             }
         }
-        .padding(12)
+        .padding(.horizontal, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card(fill: theme.c.surface, shadow: false)
     }
 }
 

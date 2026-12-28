@@ -17,6 +17,8 @@ final class GitHubIssueCache {
 
     private let server: APIClient?
     private let now: () -> Date
+    /// An inspector opened during a shared fetch can rank the results when that batch finishes.
+    private(set) var revision = 0
     private(set) var lookups: [String: Lookup] = [:]
     @ObservationIgnored private var loading: Set<String> = []
 
@@ -40,6 +42,7 @@ final class GitHubIssueCache {
                 self.loading.remove(id)
             }
         }.value
+        revision &+= 1
     }
 
     func refreshDelay(for rows: [GitHubReference]) -> TimeInterval {

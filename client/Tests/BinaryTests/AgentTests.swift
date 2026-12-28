@@ -105,7 +105,7 @@ final class AgentTests: XCTestCase {
     func testRunningFilterAndTimelineAcrossServers() throws {
         let a = ServerConnection(config: ServerConfig(name: "A", url: "http://localhost", token: "test"))
         let b = ServerConnection(config: ServerConfig(name: "B", url: "http://localhost", token: "test"))
-        let org = SessionOrganizer()
+        let org = SessionOrganizer(fileURL: nil)
         var active = session("codex")
         active.state = "running"
         active.live = true
@@ -121,13 +121,7 @@ final class AgentTests: XCTestCase {
         history.state = "external"
         history.requiresHandoff = true
         a.upsert(history)
-        let was = org.activityView
         org.activityView = true
-        defer { org.activityView = was }
-        // The organizer reads this machine's saved sidebar settings.
-        let hid = org.hideExternalHistory
-        org.hideExternalHistory = false
-        defer { org.hideExternalHistory = hid }
         let first = SidebarBuilder.build(a, org: org, query: "", activity: [.running])
         XCTAssertEqual(first.activityCounts[.running], 2)
         XCTAssertEqual(first.activityCounts[.history], 1)
@@ -147,7 +141,7 @@ final class AgentTests: XCTestCase {
     @MainActor
     func testIdleProcessFilterSeparatesGreenRingFromBackgroundWork() {
         let conn = ServerConnection(config: ServerConfig(name: "A", url: "http://localhost", token: "test"))
-        let org = SessionOrganizer()
+        let org = SessionOrganizer(fileURL: nil)
         var live = session("codex")
         live.live = true
         var background = session(nil)
@@ -195,7 +189,7 @@ final class AgentTests: XCTestCase {
     func testSearchStaysWithinSelectedAgent() {
         let conn = ServerConnection(config: ServerConfig(name: "Mac", url: "http://localhost", token: "test"))
         for s in [session(nil), session("codex"), session("agy")] { conn.upsert(s) }
-        let org = SessionOrganizer()
+        let org = SessionOrganizer(fileURL: nil)
         var pending = session("agy")
         pending.pending = 1
         conn.upsert(pending)
@@ -223,15 +217,7 @@ final class AgentTests: XCTestCase {
         XCTAssertTrue(externalHistory.isExternalHistory)
         XCTAssertFalse(interrupted.isExternalHistory)
 
-        let org = SessionOrganizer()
-        let wasHide = org.hideExternalHistory
-        let wasActivity = org.activityView
-        defer {
-            org.hideExternalHistory = wasHide
-            org.activityView = wasActivity
-        }
-
-        org.hideExternalHistory = false
+        let org = SessionOrganizer(fileURL: nil)
         let shownAll = SidebarBuilder.build(conn, org: org, query: "")
         XCTAssertEqual(shownIDs(shownAll).sorted(), [regular.id, externalHistory.id, interrupted.id].sorted())
         XCTAssertEqual(shownAll.activityCounts[.history], 1)

@@ -8,22 +8,27 @@ struct MarkdownView: View {
     /// The text is still being written: it changes many times a second, so
     /// its renderings aren't kept (see `MarkdownCache`).
     var streaming = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.theme) private var theme
 
     var body: some View {
         let segments = Perf.time("md.segments") { MarkdownCache.shared.segments(for: text, theme: theme, role: role, streaming: streaming) }
         VStack(alignment: .leading, spacing: theme.size(role) * 0.75) {
             ForEach(Array(segments.enumerated()), id: \.offset) { _, seg in
-                switch seg {
-                case .flow(let attributed):
-                    // One selectable run for consecutive paragraphs, headings and lists.
-                    FlowText(text: attributed, linkColor: PlatformColor(theme.c.link))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                case .block(let block):
-                    MarkdownBlockView(block: block, role: role)
+                Group {
+                    switch seg {
+                    case .flow(let attributed):
+                        // One selectable run for consecutive paragraphs, headings and lists.
+                        FlowText(text: attributed, linkColor: PlatformColor(theme.c.link), streaming: streaming && !reduceMotion)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    case .block(let block):
+                        MarkdownBlockView(block: block, role: role)
+                    }
                 }
+                .transition(.opacity)
             }
         }
+        .animation(streaming && !reduceMotion ? .easeOut(duration: 0.16) : nil, value: segments.count)
         .tint(theme.c.link)
     }
 }

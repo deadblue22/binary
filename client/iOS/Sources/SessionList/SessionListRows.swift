@@ -231,12 +231,14 @@ struct SubagentListRow: View {
                 Image(systemName: "person.2.fill")
                     .font(.system(size: theme.size(.small)))
                     .foregroundStyle(theme.c.external)
-                Text(info.title.flatMap { $0.isEmpty ? nil : $0 } ?? "Subagent")
+                Text(info.shortTitle)
                     .font(theme.font(.callout))
                     .foregroundStyle(theme.c.text)
                     .lineLimit(1)
                 Spacer(minLength: 6)
-                if let d = info.updatedAt ?? info.startedAt {
+                if let label = info.swarmLabel {
+                    Text(label).font(theme.font(.caption)).foregroundStyle(theme.c.textMuted)
+                } else if let d = info.updatedAt ?? info.startedAt {
                     Text(Format.relative(d))
                         .font(theme.font(.caption))
                         .foregroundStyle(theme.c.textFaint)
@@ -255,14 +257,43 @@ struct SubagentListRow: View {
 /// A message that matched the search, under its session; tapping it opens
 /// the session there.
 struct SnippetListRow: View {
-    let snippet: ContentHit.Snippet
+    let hit: ContentHit
     let query: String
     let depth: Int
-    let onOpen: () -> Void
+    let onOpen: (String) -> Void
     @Environment(\.theme) private var theme
+    @State private var expanded = false
 
     var body: some View {
-        Button(action: onOpen) {
+        VStack(alignment: .leading, spacing: 6) {
+            if let first = hit.snippets.first {
+                HStack(spacing: 4) {
+                    snippetButton(first)
+                    if hit.snippets.count > 1 {
+                        Button { withAnimation(.easeOut(duration: 0.16)) { expanded.toggle() } } label: {
+                            HStack(spacing: 4) {
+                                Text(String(hit.hits)).monospacedDigit()
+                                Chevron(expanded: expanded)
+                            }
+                            .font(theme.font(.caption))
+                            .foregroundStyle(theme.c.focus)
+                            .frame(minWidth: 44, minHeight: 34)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(expanded ? tr("Show fewer") : tr("See all"))
+                    }
+                }
+            }
+            if expanded {
+                ForEach(hit.snippets.dropFirst(), id: \.uuid) { snippetButton($0) }
+            }
+        }
+        .padding(.leading, SessionListRow.indent(depth) + 4)
+    }
+
+    private func snippetButton(_ snippet: ContentHit.Snippet) -> some View {
+        Button { onOpen(snippet.uuid) } label: {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Image(systemName: snippet.role == "user" ? "person" : "sparkle")
                     .font(.system(size: theme.size(.small) - 1))
@@ -271,14 +302,13 @@ struct SnippetListRow: View {
                 Text(snippet.highlighted(query))
                     .font(theme.font(.caption))
                     .foregroundStyle(theme.c.textMuted)
-                    .lineLimit(2)
+                    .lineLimit(expanded ? 3 : 2)
                     .multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(RowButtonStyle())
-        .padding(.leading, SessionListRow.indent(depth) + 4)
     }
 }
 

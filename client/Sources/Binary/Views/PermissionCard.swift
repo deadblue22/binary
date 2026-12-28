@@ -87,9 +87,9 @@ struct ToolPermissionCard: View {
                     Text(req.toolName == "Permissions" ? tr("This turn only") : tr("This request only")).font(theme.font(.caption))
                 }
             } buttons: {
+                Spacer(minLength: 0)
                 Button(tr("Deny")) { decide(PermissionDecision(behavior: "deny", message: reason.isEmpty ? nil : reason)) }
                     .buttonStyle(.themed(.secondary))
-                Spacer(minLength: 0)
                 if controller.summary?.agent == nil, let suggestions = req.suggestions, !suggestions.isEmpty {
                     Button(tr("Always Allow")) { decide(PermissionDecision(behavior: "allow", remember: true)) }
                         .buttonStyle(.themed(.secondary))

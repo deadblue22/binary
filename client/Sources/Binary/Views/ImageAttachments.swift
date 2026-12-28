@@ -176,6 +176,7 @@ struct AttachButton: View {
 /// Thumbnails of images about to be sent, each with a remove button.
 struct AttachmentStrip: View {
     @Binding var images: [PendingImage]
+    @State private var preview: PendingImage?
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -185,6 +186,7 @@ struct AttachmentStrip: View {
                     thumb(img)
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.c.border))
+                        .onTapGesture { if img.thumbnail != nil { preview = img } }
                         .overlay(alignment: .topTrailing) {
                             Button {
                                 images.removeAll { $0.id == img.id }
@@ -206,6 +208,11 @@ struct AttachmentStrip: View {
             .slimScrollers()
         }
         .scrollIndicators(.never)
+        .sheet(item: $preview) { item in
+            if let image = UIImage(data: item.data) ?? item.thumbnail {
+                ImageViewer(image: image, key: nil)
+            }
+        }
     }
 
     /// An image's thumbnail, or a tile with a document's icon and name.

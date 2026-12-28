@@ -9,6 +9,7 @@ struct SettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("agentPreviews") private var agentPreviews = false
     @State private var cacheBytes: Int64?
+    @State private var agentSettings = false
     @State private var confirmClear = false
 
     var body: some View {
@@ -32,6 +33,9 @@ struct SettingsSheet: View {
                         ServerEditor(config: nil) { store.add($0) }
                     } label: {
                         Label(tr("Add Server"), systemImage: "plus")
+                    }
+                    if store.orderedConnections.contains(where: { $0.info?.agents != nil }) {
+                        Button(tr("Agent settings…")) { agentSettings = true }
                     }
                 } header: {
                     Text(tr("Servers"))
@@ -61,6 +65,17 @@ struct SettingsSheet: View {
                         }
                 } footer: {
                     Text(tr("Include the title and message written by the agent. They may appear on the lock screen."))
+                }
+
+                Section(tr("Session List")) {
+                    Toggle(tr("Hide Sessions from Other Apps"), isOn: Binding(get: { org.hideRunningElsewhere }, set: { org.hideRunningElsewhere = $0 }))
+                    Toggle(tr("Hide External History"), isOn: Binding(get: { org.hideExternalHistory }, set: { org.hideExternalHistory = $0 }))
+                    Toggle(tr("Show Status Tags"), isOn: Binding(get: { org.showStatusTags }, set: { org.showStatusTags = $0 }))
+                    Toggle(tr("Show Agent Icons"), isOn: Binding(get: { org.showAgentIcons }, set: { org.showAgentIcons = $0 }))
+                    Toggle(tr("Keep Unseen Done Sessions in Follow-up"), isOn: Binding(get: { org.keepUnseenInFollowUp }, set: { org.keepUnseenInFollowUp = $0 }))
+                    if store.orderedConnections.count > 1 {
+                        Toggle(tr("Show Copies from Other Servers"), isOn: Binding(get: { org.showMirrors }, set: { org.showMirrors = $0 }))
+                    }
                 }
 
                 Section(tr("Appearance")) {
@@ -109,6 +124,9 @@ struct SettingsSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(tr("Done")) { dismiss() }
                 }
+            }
+            .sheet(isPresented: $agentSettings) {
+                AgentSettings(initial: org.visible(store.orderedConnections).first?.id ?? store.orderedConnections.first?.id)
             }
             .task { cacheBytes = await LocalCache.shared.size() }
             .confirmationDialog(tr("Clear the local cache?"), isPresented: $confirmClear, titleVisibility: .visible) {

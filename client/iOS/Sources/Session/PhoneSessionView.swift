@@ -8,6 +8,8 @@ struct PhoneSessionView: View {
     @Environment(\.theme) private var theme
     @Environment(Navigation.self) private var nav
     @Environment(\.scenePhase) private var phase
+    @Environment(SessionOrganizer.self) private var org
+    @State private var showTurns = false
     @State private var confirmFork = false
     @State private var renaming = false
     @State private var newTitle = ""
@@ -102,10 +104,19 @@ struct PhoneSessionView: View {
                         .foregroundStyle(theme.c.warning)
                         .accessibilityLabel(tr("Lost the live connection to the server; reconnecting"))
                 }
+                Button { showTurns = true } label: {
+                    Label(tr("Conversation turns"), systemImage: "list.bullet.indent")
+                }
                 Button { nav.showingInfo = true } label: {
                     Label(tr("Session Info"), systemImage: "info.circle")
                 }
             }
+        }
+        #if DEBUG
+        .onAppear { if PhoneDebugHooks.env["BINARY_TURNS"] == "1" { showTurns = true } }
+        #endif
+        .sheet(isPresented: $showTurns) {
+            TurnList(controller: controller)
         }
         .sheet(isPresented: $nav.showingInfo) {
             SessionInfoSheet(conn: controller.conn, sessionID: controller.id, connected: controller.connected,
@@ -127,6 +138,10 @@ struct PhoneSessionView: View {
 
     @ViewBuilder
     private var sessionMenu: some View {
+        let pinned = org.isPinned(controller.ref)
+        Button { org.setPinned([controller.ref], !pinned) } label: {
+            Label(pinned ? tr("Unpin") : tr("Pin"), systemImage: pinned ? "pin.slash" : "pin")
+        }
         if controller.canFork {
             Button(tr("Continue in a fork")) { confirmFork = true }
         }

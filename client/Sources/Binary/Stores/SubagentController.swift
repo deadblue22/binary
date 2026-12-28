@@ -69,7 +69,7 @@ final class SubagentController: TranscriptSource {
                 entries = fresh
                 references = GitHubReferences()
                 references.append(fresh)
-                items = TranscriptBuilder.items(from: fresh)
+                items = TranscriptBuilder.items(from: fresh, agy: parent?.provider == .agy)
             }
         } catch let e as APIError where e.status == 404 {
             notice = conn.supportsSubagents ? tr("Subagent not found") : tr("This server can't show subagents (needs a newer binaryd)")

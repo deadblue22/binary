@@ -10,7 +10,7 @@ struct ToolCallView: View {
     @Environment(\.subagentOpener) private var opener
     @Environment(\.searchHighlight) private var highlight
     @RowExpanded private var expanded = DebugHooks.expandTools
-    @State private var hover = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var name: String { use.name ?? tr("Tool") }
     /// Vertical inset of a collapsed line: a finger needs more room than a pointer.
@@ -19,15 +19,11 @@ struct ToolCallView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Group {
-                if expanded || name == "TodoWrite" { header } else { compactLine }
-            }
-            .disclosureTap { withAnimation(.easeOut(duration: 0.12)) { expanded.toggle() } }
-            .background(hover && !expanded ? RoundedRectangle(cornerRadius: 6).fill(theme.c.hover.opacity(0.6)) : nil)
-            .onHover { hover = $0 }
+            compactLine
+                .contentShape(Rectangle())
+                .disclosureTap { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { expanded.toggle() } }
 
             if expanded {
-                Rectangle().fill(theme.c.border).frame(height: 1)
                 VStack(alignment: .leading, spacing: 10) {
                     if let ref = subagentRef {
                         Button {
@@ -39,40 +35,20 @@ struct ToolCallView: View {
                     }
                     ToolDetail(name: name, input: input, result: result, cwd: cwd)
                 }
-                .padding(12)
+                .padding(.vertical, 8)
+                .padding(.leading, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(theme.c.surfaceAlt.opacity(0.55))
+                .overlay(alignment: .leading) {
+                    Rectangle().fill(result?.isError == true ? theme.c.danger : theme.c.border).frame(width: 2)
+                }
+                .padding(.leading, 12)
+                .transition(.opacity)
             } else if name == "TodoWrite" {
-                Rectangle().fill(theme.c.border).frame(height: 1)
                 TodoList(input: input).padding(12)
             }
         }
-        .modifier(ToolChrome(card: expanded || name == "TodoWrite", error: result?.isError == true))
     }
 
-    private var header: some View {
-        HStack(spacing: 9) {
-            IconTile(icon: ToolInfo.icon(name), tint: ToolInfo.tint(name, theme), size: 22 * min(theme.scale, 1.25))
-            SearchText(ToolInfo.title(name))
-                .font(theme.font(.callout).weight(.semibold))
-                .foregroundStyle(theme.c.text)
-            SearchText(ToolInfo.summary(name, input, cwd: cwd))
-                .font(ToolInfo.monoSummary(name) ? theme.mono(theme.size(.callout) - 0.5) : theme.font(.callout))
-                .foregroundStyle(theme.c.textMuted)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 4)
-            status
-            Chevron(expanded: expanded)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .contentShape(Rectangle())
-    }
-
-    /// Collapsed: one quiet line, so the text around it reads as the conversation.
-    /// Kept to few views: a long run of tool calls builds dozens of these at
-    /// once while scrolling.
     private var compactLine: some View {
         HStack(spacing: 6) {
             Image(systemName: ToolInfo.icon(name))
@@ -84,7 +60,7 @@ struct ToolCallView: View {
                 .truncationMode(.middle)
             Spacer(minLength: 4)
             status.font(.system(size: theme.size(.caption) - 1))
-            Chevron(expanded: false).opacity(hover ? 1 : 0)
+            Chevron(expanded: expanded)
         }
         .padding(.horizontal, 6)
         .padding(.vertical, Self.lineInset)
@@ -120,7 +96,7 @@ struct ToolCallView: View {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.c.success.opacity(0.85))
             }
         } else if busy {
-            ProgressView().controlSize(.mini)
+            Image(systemName: "ellipsis").foregroundStyle(theme.c.textMuted).activitySweep()
         } else {
             Image(systemName: "circle.dashed").foregroundStyle(theme.c.textFaint)
         }
@@ -437,20 +413,5 @@ struct DetailLabel: View {
             .font(theme.font(.small).weight(.semibold))
             .foregroundStyle(tint ?? theme.c.textFaint)
             .textCase(.uppercase)
-    }
-}
-
-/// The card around a tool call only once it is opened (or shows a list).
-private struct ToolChrome: ViewModifier {
-    let card: Bool
-    let error: Bool
-    @Environment(\.theme) private var theme
-
-    func body(content: Content) -> some View {
-        if card {
-            content.card(stroke: error ? theme.c.danger.opacity(0.45) : nil, shadow: false)
-        } else {
-            content
-        }
     }
 }

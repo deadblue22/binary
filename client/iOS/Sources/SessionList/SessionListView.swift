@@ -10,6 +10,7 @@ struct SessionListView: View {
     @Environment(ProjectStore.self) private var projects
     @Environment(\.theme) private var theme
     @State private var model = SessionListModel()
+    @State private var scope: UUID?
     @State private var agentFilter: AgentKind?
     @State private var activityDate = Date()
     @State private var activityFilter: Set<SessionActivity> = []
@@ -22,15 +23,11 @@ struct SessionListView: View {
     @State private var showAllAgents: Set<SessionRef> = []
     @State private var inbox = false
     @State private var settings = false
-    @State private var agentSettings = false
     @State private var addingServer = false
     @State private var orderingGroups = false
 
-    /// More than one server shown in the list.
-    private var multipleServers: Bool { org.visible(store.orderedConnections).count > 1 }
-
     private var inputs: SessionListModel.Inputs {
-        SessionListModel.Inputs(query: query, agent: agentFilter, activity: activityFilter, showAllAgents: showAllAgents, date: activityDate)
+        SessionListModel.Inputs(server: scope, query: query, agent: agentFilter, activity: activityFilter, showAllAgents: showAllAgents, date: activityDate)
     }
 
     /// A change that folds or unfolds rows, animated: the list is worked out
@@ -57,8 +54,33 @@ struct SessionListView: View {
         }
         .listStyle(.plain)
         .safeAreaInset(edge: .top, spacing: 0) {
-            AgentFilterBar(counts: content.agentCounts, states: content.activityCounts, multi: content.multipleAgents,
-                           hidden: !content.hasServers, selected: $agentFilter, activity: $activityFilter)
+            HStack(spacing: 0) {
+                let visible = org.visible(store.orderedConnections)
+                if visible.count > 1 {
+                    Menu {
+                        Picker(tr("Servers in Sidebar"), selection: $scope) {
+                            Text(tr("All servers")).tag(UUID?.none)
+                            ForEach(visible) { c in Text(c.displayName).tag(Optional(c.id)) }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            if let current = visible.first(where: { $0.id == scope }) {
+                                Text(current.displayName).lineLimit(1).truncationMode(.tail)
+                            } else {
+                                Image(systemName: "server.rack")
+                            }
+                            Image(systemName: "chevron.down").imageScale(.small)
+                        }
+                        .font(theme.font(.caption).weight(.medium))
+                        .frame(maxWidth: 84, minHeight: 32)
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(visible.first(where: { $0.id == scope })?.displayName ?? tr("All servers"))
+                    .padding(.bottom, 6)
+                }
+                AgentFilterBar(counts: content.agentCounts, states: content.activityCounts, multi: content.multipleAgents,
+                               hidden: !content.hasServers, selected: $agentFilter, activity: $activityFilter)
+            }
                 .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in activityDate = Date() }
                 .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in activityDate = Date() }
                 .background(theme.c.sidebar)
@@ -81,6 +103,9 @@ struct SessionListView: View {
                     }
             }
         }
+        .onChange(of: org.visible(store.orderedConnections).map(\.id)) { _, ids in
+            if let scope, !ids.contains(scope) { self.scope = nil }
+        }
         .onAppear {
             model.attach(store: store, org: org, projects: projects, search: search)
             model.set(inputs)
@@ -91,9 +116,6 @@ struct SessionListView: View {
         .onChange(of: inputs) { _, new in model.set(new) }
         .sheet(isPresented: $inbox) { NotificationInbox() }
         .sheet(isPresented: $settings) { SettingsSheet() }
-        .sheet(isPresented: $agentSettings) {
-            AgentSettings(initial: org.visible(store.orderedConnections).first?.id ?? store.orderedConnections.first?.id)
-        }
         .sheet(isPresented: $orderingGroups) { GroupOrderSheet() }
         .task {
             guard DebugHooks.env["BINARY_SETTINGS"] == "1" else { return }
@@ -142,38 +164,19 @@ struct SessionListView: View {
                 Picker(tr("Show"), selection: Binding(get: { org.filter }, set: { org.activityView = false; activityFilter = []; org.filter = $0 })) {
                     ForEach(SessionFilter.allCases) { f in Text(f.label).tag(f) }
                 }
-                Toggle(tr("Hide External History"), isOn: Binding(get: { org.hideExternalHistory }, set: { org.hideExternalHistory = $0 }))
-                Toggle(tr("Show Status Tags"), isOn: Binding(get: { org.showStatusTags }, set: { org.showStatusTags = $0 }))
-                Toggle(tr("Show Agent Icons"), isOn: Binding(get: { org.showAgentIcons }, set: { org.showAgentIcons = $0 }))
-                Toggle(tr("Keep Unseen Done Sessions in Follow-up"), isOn: Binding(get: { org.keepUnseenInFollowUp }, set: { org.keepUnseenInFollowUp = $0 }))
                 Toggle(tr("Ungrouped Sessions by Project"), isOn: Binding(get: { org.grouping == .project }, set: { org.activityView = false; org.grouping = $0 ? .project : .groups }))
                 Picker(tr("Sort"), selection: Binding(get: { org.sort }, set: { org.activityView = false; org.sort = $0 })) {
                     ForEach(SessionSort.allCases) { s in Text(s.label).tag(s) }
                 }
                 .pickerStyle(.menu)
-                if multipleServers {
-                    Toggle(tr("Show Copies from Other Servers"), isOn: Binding(get: { org.showMirrors }, set: { org.showMirrors = $0 }))
-                }
-                if store.orderedConnections.count > 1 {
-                    let all = store.orderedConnections.map(\.id)
-                    Menu(tr("Servers in Sidebar")) {
-                        ForEach(store.orderedConnections) { c in
-                            Toggle(c.displayName, isOn: Binding(get: { !org.isServerHidden(c.id) },
-                                                                set: { org.setServerHidden(c.id, !$0, among: all) }))
-                        }
-                    }
-                }
                 Divider()
                 if let first = store.orderedConnections.first {
                     Button(tr("New Group…")) { ask(.newGroup(first.id, [])) }
                 }
                 Button(tr("Group Order…")) { orderingGroups = true }
                     .disabled(store.orderedConnections.allSatisfy { $0.groupNames.isEmpty } && org.groupOrder.isEmpty)
-                if store.orderedConnections.contains(where: { $0.info?.agents != nil }) {
-                    Button(tr("Agent settings…")) { agentSettings = true }
-                }
             } label: {
-                Label(tr("Show and Sort"), systemImage: org.filter == .recent && org.sort == .updated && org.grouping == .groups && !org.hideExternalHistory
+                Label(tr("Show and Sort"), systemImage: org.filter == .recent && org.sort == .updated && org.grouping == .groups
                       ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
             }
             Button { nav.newSession() } label: {
@@ -305,8 +308,9 @@ struct SessionListView: View {
         switch row {
         case .session(let e):
             sessionRow(e)
-        case .snippet(let session, let snippet, let depth):
-            SnippetListRow(snippet: snippet, query: query, depth: depth) { nav.open(session, at: snippet.uuid) }
+        case .snippet(let session, let hit, let depth):
+            SnippetListRow(hit: hit, query: query, depth: depth) { nav.open(session, at: $0) }
+                .id(query)
         case .subagent(let session, let info, let depth):
             SubagentListRow(info: info, depth: depth) {
                 nav.selection = SessionRef(server: session.server, session: session.session, agent: info.id)
