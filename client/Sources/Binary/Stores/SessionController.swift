@@ -70,6 +70,8 @@ final class SessionController {
     private(set) var permissions: [PermissionRequest] = []
     private(set) var outgoing: [OutgoingMessage] = []
     private(set) var loaded = false
+    /// A load error also ends the spinner, but doesn't count as viewing a conversation.
+    var hasTranscript: Bool { loaded && (gen != nil || refreshing) }
     private(set) var connected = false
     private(set) var loadingOlder = false
     /// Showing the saved copy while the server's answer is on its way.

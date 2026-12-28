@@ -167,6 +167,7 @@ exports.run = async ({ win: first, shell, openSettings }) => {
 
   // 6. Notifications (recorded by the hook) and the badge.
   const sink = shell.sink;
+  const { E2E_DIRECT: direct, E2E_FROM_BELL: fromBell, E2E_FROM_ALERT: fromAlert } = process.env;
   const servers = readJson('servers.json');
   const api = async (method, p, body) => {
     const r = await fetch(`${servers[0].url}/api/v1${p}`, { method, headers: { Authorization: `Bearer ${servers[0].token}`, 'Content-Type': 'application/json', 'X-Binary-Agents': '1' }, body: body ? JSON.stringify(body) : undefined });
@@ -176,31 +177,38 @@ exports.run = async ({ win: first, shell, openSettings }) => {
   await js(`B.select({ server: B.servers.value[0].view.id, session: ${JSON.stringify(chat)} }); return true`);
   await page('chat open', `return B.session()?.loaded.value`);
   await api('POST', `/sessions/${chat}/messages`, { text: 'please ask permission', steer: false });
-  await until('unread badge excludes pending approval', () => sink.badge === 4);
+  await until('unread badge excludes pending approval', () => sink.badge === 7);
   await page('permission card', `return !!document.querySelector('.perm-card')`, 20000);
   await js(`[...document.querySelectorAll('.perm-card button')].find((b) => b.textContent === 'Allow').click(); return true`);
 
   await page('turn completed', `return B.session()?.summary.value.state === 'idle'`, 30000);
   if (sink.notes.length) throw new Error('unexpected status notification: ' + JSON.stringify(sink.notes));
-  if (sink.badge !== 4) throw new Error('session updates changed unread count');
+  if (sink.badge !== 7) throw new Error('session updates changed unread count');
+  // The sandbox uses showInactive(). Simulate focus without stealing it from the desktop.
+  await js("window.dispatchEvent(new Event('blur'))");
+  await js(`B.select({ server: B.servers.value[0].view.id, session: ${JSON.stringify(direct)} }); return true`);
+  await page('background session loaded', `return B.session()?.id === ${JSON.stringify(direct)} && B.session().loaded.value`);
+  if (sink.badge !== 7) throw new Error('background loading marked notices read');
+  await js("window.dispatchEvent(new Event('focus'))");
+  await until('viewing a session reads both its notices and leaves other sessions alone', () => sink.badge === 5);
   await js("document.querySelector('.sb-bell').click()");
-  await page('inbox list', "return document.querySelectorAll('.inbox-item').length === 4");
+  await page('inbox list', "return document.querySelectorAll('.inbox-item').length === 5");
   await shot('inbox');
   await js("document.querySelector('.inbox-read').click()");
-  await until('read one', () => sink.badge === 3);
+  await until('read one', () => sink.badge === 4);
   await js("B.select(null); return true");
   await page('open unread notice', "const b = document.querySelector('.inbox-open:not(:disabled)'); if (b) b.click(); return !!b");
-  await until('opens session and reads a single notification', async () => (await sel()) === chat && sink.badge === 2);
-  log('only agent notifications count, inbox actions read one at a time');
+  await until('opening from the inbox reads the remaining notices for that session', async () => (await sel()) === fromBell && sink.badge === 2);
+  log('only agent notifications count, viewing a session reads its notices together');
 
   await js('B.select(null); return true');
   await until('no selected session', async () => !(await sel()));
   shell.notifier.watch.handle({ t: 'global', server: servers[0].id, ev: {
-    type: 'agentNotification', id: 'notify-test', session: chat, title: 'Review', message: 'Decision pending', priority: 'normal',
+    type: 'agentNotification', id: 'notify-test', session: fromAlert, title: 'Review', message: 'Decision pending', priority: 'normal',
   } });
   const proactive = sink.notes.find(n => n.kind === 'Agent update');
   if (!proactive || proactive.body.includes('Decision') || !shell.notifier.click(proactive.id)) throw new Error('agent notification');
-  await until('agent notification opens its session', async () => (await sel()) === chat);
+  await until('agent notification opens its session', async () => (await sel()) === fromAlert);
   await until('system notification click removes exactly one item', () => sink.badge === 1);
   await js("document.querySelector('.sb-bell').click()");
   await page('clear inbox', "const b = document.querySelector('.inbox-all'); if (b) b.click(); return !!b");
@@ -209,6 +217,8 @@ exports.run = async ({ win: first, shell, openSettings }) => {
   await js("document.querySelector('.sb-bell').click()");
   log('agent notification hides private text and opens the right session');
 
+  await js(`B.select({ server: B.servers.value[0].view.id, session: ${JSON.stringify(chat)} }); return true`);
+  await page('back to chat', `return B.session()?.id === ${JSON.stringify(chat)} && B.session().loaded.value`);
   // 7. The main window closed: the app runs on, its streams too; the Dock icon reopens it on the same session.
   const closed = new Promise((r) => win.once('closed', r));
   win.close();

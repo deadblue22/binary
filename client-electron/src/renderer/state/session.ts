@@ -93,6 +93,7 @@ export class SessionController {
   private seenTimer: ReturnType<typeof setTimeout> | undefined;
   private unwatch: () => void;
   private stopSeen: () => void;
+  private stopReading?: () => void;
   private tr: Transcript;
 
   constructor(server: string, id: string, transcript: Transcript, ctx: { home?: string } = {}) {
@@ -198,6 +199,7 @@ export class SessionController {
     closeWorkerView(this.view);
     this.unwatch();
     this.stopSeen();
+    this.stopReading?.();
     clearTimeout(this.seenTimer);
     if (this.tr.onNearTop) this.tr.onNearTop = null;
     this.tr.imageUrl = null;
@@ -249,6 +251,24 @@ export class SessionController {
       if (this.closed) return;
       this.loaded.value = true;
       if (confirmed) this.refreshing.value = false;
+      this.stopReading ??= this.readWhileVisible();
+    });
+  }
+
+  /** Start only after a successful draw. Focus and inbox snapshots can arrive
+   * in either order, independently of changes to the session's seenAt. */
+  private readWhileVisible(): () => void {
+    const inbox = computed(() => {
+      if (!appActive.value) return;
+      const source = servers.value.find(s => s.view.id === this.server);
+      return source?.status.kind === 'online' ? source.unread : undefined;
+    });
+    return inbox.subscribe(unread => {
+      const ids = unread?.filter(n => n.session === this.id).map(n => n.id);
+      if (ids?.length) {
+        // Keep the server authoritative. Retry on refocus or the next snapshot.
+        void net.call.readNotifications(this.server, ids).catch(() => {});
+      }
     });
   }
 

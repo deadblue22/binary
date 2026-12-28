@@ -257,9 +257,17 @@ export async function startSandbox({ port = 7399, sessions = 1500, inbox = false
     'Investigate flaky test', '修复滚动时的跳动', 'Add dark mode', 'Write the migration', 'Profile startup'];
   const ids = { long: randomUUID(), chat: randomUUID(), image: randomUUID(), rows: randomUUID(), agents: randomUUID(), tools: randomUUID() };
   if (inbox) {
-    const unread = ['Release review', 'Check the build', 'Ready for review', 'Deploy complete'].map((title, i) => ({
-      title, id: i === 3 ? 'notify-test' : randomUUID(), message: 'Open the session to review the results.',
-      priority: i === 0 ? 'high' : 'normal', session: ids.chat, at: now - i * 90_000,
+    // Separate from the sessions opened by earlier drivers in the same sandbox.
+    ids.direct = randomUUID();
+    ids.fromBell = randomUUID();
+    ids.fromAlert = randomUUID();
+    for (const id of [ids.direct, ids.fromBell, ids.fromAlert]) {
+      writeTranscript(configDir, projects[1], id, [user('Review this notification')], now - 86_400_000);
+    }
+    const targets = [ids.fromBell, ids.fromBell, ids.fromBell, ids.fromAlert, ids.direct, ids.direct, randomUUID()];
+    const unread = targets.map((session, i) => ({
+      title: 'Review ' + i, id: i === 3 ? 'notify-test' : randomUUID(), message: 'Open the session to review the results.',
+      priority: i === 0 ? 'high' : 'normal', session, at: now - i * 90_000,
     }));
     writeFileSync(join(home, 'sessions.json'), JSON.stringify({ sessions: {}, unread }));
   }

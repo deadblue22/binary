@@ -7,12 +7,19 @@ struct PhoneSessionView: View {
     @Bindable var controller: SessionController
     @Environment(\.theme) private var theme
     @Environment(Navigation.self) private var nav
+    @Environment(\.scenePhase) private var phase
     @State private var confirmFork = false
     @State private var renaming = false
     @State private var newTitle = ""
     @State private var attachments: [PendingImage] = []
 
     private var summary: SessionSummary? { controller.summary }
+
+    private var visibleNotificationIDs: [String] {
+        guard phase == .active, nav.selection == controller.ref, controller.hasTranscript,
+              controller.conn.status == .online else { return [] }
+        return controller.conn.unread.filter { $0.session == controller.id }.map(\.id)
+    }
 
     var body: some View {
         @Bindable var nav = nav
@@ -70,6 +77,11 @@ struct PhoneSessionView: View {
             data: { [conn = controller.conn, id = controller.id] key in await conn.imageData(session: id, key: key) }))
         .environment(\.subagentOpener, .forSession(controller.conn, controller.id, nav: nav))
         .marksSeen(controller.conn, controller.id)
+        .onChange(of: visibleNotificationIDs, initial: true) { _, ids in
+            guard !ids.isEmpty else { return }
+            // Finish the read even if the user immediately moves to another session.
+            Task { [conn = controller.conn] in try? await conn.readNotifications(ids) }
+        }
         .task(id: controller.id) {
             if let s = summary { await controller.conn.checkFolder(s) }
         }
