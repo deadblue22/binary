@@ -14,6 +14,7 @@ struct SettingsSheet: View {
 
     var body: some View {
         @Bindable var appearance = appearance
+        @Bindable var org = org
         NavigationStack {
             Form {
                 Section {
@@ -68,7 +69,7 @@ struct SettingsSheet: View {
                 }
 
                 Section(tr("Session List")) {
-                    Toggle(tr("Hide Sessions from Other Apps"), isOn: Binding(get: { org.hideRunningElsewhere }, set: { org.hideRunningElsewhere = $0 }))
+                    Toggle(tr("Hide Sessions from Other Apps"), isOn: $org.hideRunningElsewhere)
                     Toggle(tr("Hide External History"), isOn: Binding(get: { org.hideExternalHistory }, set: { org.hideExternalHistory = $0 }))
                     Toggle(tr("Show Status Tags"), isOn: Binding(get: { org.showStatusTags }, set: { org.showStatusTags = $0 }))
                     Toggle(tr("Show Agent Icons"), isOn: Binding(get: { org.showAgentIcons }, set: { org.showAgentIcons = $0 }))

@@ -54,6 +54,55 @@ final class MobileParityTests: XCTestCase {
         XCTAssertTrue(SidebarBuilder.build(conn, org: org, query: "", activity: [.running]).groups.isEmpty)
     }
 
+    @MainActor
+    func testOtherAppFilterPersistsAcrossLayoutChangesAndRelaunch() {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("sidebar.json")
+        let ref = SessionRef(server: UUID(), session: "active")
+        let org = SessionOrganizer(fileURL: file)
+        org.hideRunningElsewhere = true
+        XCTAssertTrue(SessionOrganizer(fileURL: file).hideRunningElsewhere)
+        org.setPinned([ref], true)
+        let reopened = SessionOrganizer(fileURL: file)
+        XCTAssertTrue(reopened.hideRunningElsewhere)
+        XCTAssertFalse(reopened.hideExternalHistory)
+        XCTAssertTrue(reopened.isPinned(ref))
+        reopened.hideExternalHistory = true
+        reopened.hideRunningElsewhere = false
+        let final = SessionOrganizer(fileURL: file)
+        XCTAssertFalse(final.hideRunningElsewhere)
+        XCTAssertTrue(final.hideExternalHistory)
+    }
+
+    @MainActor
+    func testOtherAppFilterSurvivesIncompatibleSidebarLayout() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appendingPathComponent("sidebar.json")
+        let suite = UUID().uuidString
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        func reopen() -> SessionOrganizer {
+            SessionOrganizer(fileURL: file, preferences: preferences)
+        }
+
+        // Migrate a pre-existing choice even if the surrounding layout can't load.
+        try Data(#"{"hideRunningElsewhere":true,"sort":"unknown"}"#.utf8).write(to: file)
+        XCTAssertTrue(reopen().hideRunningElsewhere)
+        try FileManager.default.removeItem(at: file)
+        XCTAssertTrue(reopen().hideRunningElsewhere)
+
+        // Restoring an old layout must not revert either direction of the toggle.
+        reopen().hideRunningElsewhere = false
+        try Data(#"{"hideRunningElsewhere":true}"#.utf8).write(to: file)
+        XCTAssertFalse(reopen().hideRunningElsewhere)
+        reopen().hideRunningElsewhere = true
+        try Data(#"{"hideRunningElsewhere":false}"#.utf8).write(to: file)
+        XCTAssertTrue(reopen().hideRunningElsewhere)
+    }
+
     func testOtherAppFilterKeepsActionableSessions() {
         var s = SessionSummary(id: "s", title: "Test", cwd: "", project: "", createdAt: Date(), updatedAt: Date(),
                                state: "external", live: false, permissionMode: "default", pending: 0, messages: 1, managed: false)

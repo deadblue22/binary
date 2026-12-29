@@ -85,8 +85,15 @@ final class SessionOrganizer {
     var grouping: SessionGrouping = .groups { didSet { save() } }
     /// Show This Mac's view-only copies of sessions another server runs.
     var showMirrors = false { didSet { save() } }
+    /// A device preference. A missing or stale layout must not undo a user's choice.
+    var hideRunningElsewhere = false {
+        didSet {
+            guard !loading else { return }
+            preferences?.set(hideRunningElsewhere, forKey: Self.otherAppsKey)
+            save()
+        }
+    }
     /// Hide read-only external history sessions imported from other clients.
-    var hideRunningElsewhere = false { didSet { save() } }
     var hideExternalHistory = false { didSet { save() } }
     /// Show a title's leading `[status]` as a chip; off shows the title as written.
     var showStatusTags = true { didSet { save() } }
@@ -154,6 +161,13 @@ final class SessionOrganizer {
     @ObservationIgnored private var loading = false
     @ObservationIgnored private weak var store: ServerStore?
     private let fileURL: URL?
+    private let preferences: UserDefaults?
+    private static let otherAppsKey = "sidebar.hideRunningElsewhere"
+
+    /// Recover just this option when an older layout contains an unknown enum value.
+    private struct LegacyFilter: Decodable {
+        var hideRunningElsewhere: Bool?
+    }
 
     private struct Stored: Codable {
         var sort: SessionSort?
@@ -176,13 +190,25 @@ final class SessionOrganizer {
         var servers: [String: ServerLayout]?
     }
 
-    init(fileURL: URL? = ClientFiles.url("sidebar.json")) {
+    init(fileURL: URL? = ClientFiles.url("sidebar.json"), preferences: UserDefaults? = nil) {
         self.fileURL = fileURL
-        guard let fileURL else { return }
+        self.preferences = preferences
         loading = true
         defer { loading = false }
-        guard let data = try? Data(contentsOf: fileURL),
-              let s = try? JSONDecoder().decode(Stored.self, from: data) else { return }
+        // Distinguish an explicit "off" from a device that has not migrated yet.
+        let choice = preferences?.object(forKey: Self.otherAppsKey) as? Bool
+        hideRunningElsewhere = choice ?? false
+        guard let fileURL, let data = try? Data(contentsOf: fileURL) else { return }
+        let decoder = JSONDecoder()
+        let stored = try? decoder.decode(Stored.self, from: data)
+        if choice == nil {
+            let legacy = stored?.hideRunningElsewhere ?? (try? decoder.decode(LegacyFilter.self, from: data).hideRunningElsewhere)
+            if let legacy {
+                hideRunningElsewhere = legacy
+                preferences?.set(legacy, forKey: Self.otherAppsKey)
+            }
+        }
+        guard let s = stored else { return }
         sort = s.sort ?? .updated
         filter = s.filter ?? .recent
         activityView = s.activityView ?? false
@@ -190,7 +216,6 @@ final class SessionOrganizer {
         collapsedProjects = s.collapsedProjects ?? []
         openOtherProjects = s.openOtherProjects ?? []
         showMirrors = s.showMirrors ?? false
-        hideRunningElsewhere = s.hideRunningElsewhere ?? false
         hideExternalHistory = s.hideExternalHistory ?? false
         showStatusTags = s.showStatusTags ?? true
         showAgentIcons = s.showAgentIcons ?? true

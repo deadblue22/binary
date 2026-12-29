@@ -8,7 +8,7 @@ struct BinaryPhoneApp: App {
     @State private var store = ServerStore()
     @State private var nav = Navigation()
     @State private var appearance = AppearanceStore()
-    @State private var organizer = SessionOrganizer()
+    @State private var organizer = SessionOrganizer(preferences: .standard)
     @State private var projects = ProjectStore()
 
     var body: some Scene {
