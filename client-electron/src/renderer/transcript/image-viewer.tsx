@@ -6,6 +6,7 @@
 import { render } from 'preact';
 import { tr } from '../../shared/i18n.ts';
 import type { Bridge } from '../../shared/bridge.ts';
+import { CopyButton } from '../ui/copy.tsx';
 import { Button, Sheet, SheetButtons } from '../ui/kit.ts';
 import type { PendingAttachment } from '../composer/attachments.ts';
 import type { LoadedImage } from './images.ts';
@@ -45,7 +46,7 @@ function Viewer({ img, onClose }: { img: LoadedImage; onClose: () => void }) {
     <Sheet open onCancel={onClose} onDefault={onClose} width={Math.max(460, w + 40)} class="image-viewer" dismissOnBackdrop>
       <div class="iv-img"><img src={img.url} alt="" style={{ width: `${w}px`, aspectRatio: `${img.width} / ${img.height}` }} /></div>
       <SheetButtons leading={<span class="iv-size">{img.width} × {img.height}</span>}>
-        <Button onClick={() => void copyImage(img).catch(() => {})}>{tr('Copy')}</Button>
+        <CopyButton write={() => copyImage(img)} />
         <Button onClick={() => void openExternally(img).catch(() => {})}>{tr('Open in Preview')}</Button>
         <Button kind="primary" onClick={onClose}>{tr('Done')}</Button>
       </SheetButtons>

@@ -108,6 +108,19 @@ exports.run = async ({ win, evaluate }) => {
   await until('session metadata', `return ${expanded('Session')} === 'true'`);
   if (await js(`return !!(${rowValue('Server')} || ${rowValue('Agent')} || ${rowValue('Turn')})`)) throw new Error('duplicate metadata');
   await shot('1-details');
+  // Exercise both kinds of feedback without touching the system clipboard.
+  let copied = '';
+  ipcMain.removeHandler('composer:copy');
+  ipcMain.handle('composer:copy', (_e, text) => { copied = text; });
+  await click(`document.querySelector('.inspector [aria-label="Copy session ID"]')`);
+  await until('copy checkmark', `return !!document.querySelector('.inspector [aria-label="Copied"] svg')`);
+  if (copied !== agents) throw new Error('wrong copied session ID');
+  pick('Copy Working Directory');
+  await click(`document.querySelector('.toolbar .title-btn')`);
+  await until('copy notice', `return document.querySelector('.copy-notice')?.textContent === 'Copied' &&
+    !!document.querySelector('.inspector [aria-label="Copy session ID"]')`);
+  if (copied !== await js('return B.inspector.inspected.value.cwd')) throw new Error('wrong copied directory');
+  await until('copy notice dismissed', `return !document.querySelector('.copy-notice')`, 3000);
   // The sandbox transcript was created by a different process. Reading it
   // must preserve its source and keep the actual state idle.
   await until('Claude import source', `return ${rowValue('Source')} === 'another app' && B.inspector.inspected.value?.state === 'idle'`);
@@ -297,6 +310,9 @@ exports.run = async ({ win, evaluate }) => {
   await until('notification row', `return !!document.querySelector('.transcript [data-act="output"]')`);
   await click(`document.querySelector('.transcript [data-act="output"]')`);
   await until('task output sheet', `return document.querySelector('.task-output .to-text')?.textContent.includes('BUILD OK')`);
+  await click(`document.querySelector('.task-output [aria-label="Copy"]')`);
+  await until('output copied', `return !!document.querySelector('.task-output [aria-label="Copied"] svg')`);
+  if (!copied.includes('BUILD OK')) throw new Error('wrong copied output');
   const atEnd = await js(`const b = document.querySelector('.task-output .to-body'); return b.scrollHeight - b.scrollTop - b.clientHeight < 4`);
   if (!atEnd) throw new Error('output not tailed from the bottom');
   log('task output from a notification: "Command output", tailed to "BUILD OK"');

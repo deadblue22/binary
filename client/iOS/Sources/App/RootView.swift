@@ -18,6 +18,7 @@ struct RootView: View {
     @Environment(SessionOrganizer.self) private var org
     @Environment(\.theme) private var theme
     @Environment(\.scenePhase) private var phase
+    @State private var menuCopy = CopyFeedback()
     @State private var open = OpenSessions()
     @State private var backgrounded = false
 
@@ -36,6 +37,8 @@ struct RootView: View {
             SessionListView()
                 .navigationDestination(for: Route.self) { RouteScreen(route: $0, open: open) }
         }
+        .environment(menuCopy)
+        .overlay(alignment: .top) { CopyNotice(feedback: menuCopy) }
         .tint(theme.c.focus)
         .sheet(item: $nav.filePreview) { FilePreviewView(request: $0) }
         .sheet(item: $nav.taskOutput) { TaskOutputView(request: $0) }

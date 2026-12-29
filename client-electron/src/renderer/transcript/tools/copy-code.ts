@@ -4,15 +4,9 @@
 // permission cards), so rows carry no handlers of their own.
 
 import { tr } from '../../../shared/i18n.ts';
-import { bridge, hasBridge } from '../../ui/bridge.ts';
-
-export const COPIED_MS = 1200;
+import { performCopy, writeText } from '../../ui/clipboard.ts';
 
 let installed = false;
-
-function copyText(text: string): Promise<void> {
-  return hasBridge() ? bridge().copyText(text) : navigator.clipboard.writeText(text);
-}
 
 /** Handles Copy in every code block of the document. */
 export function installCodeCopy(doc: Document = document): void {
@@ -23,20 +17,14 @@ export function installCodeCopy(doc: Document = document): void {
     const pre = btn?.closest('.code')?.querySelector('pre');
     if (!btn || !pre) return;
     e.preventDefault();
-    void copyText(pre.textContent ?? '').then(() => {
+    const text = pre.textContent ?? '';
+    void performCopy(() => writeText(text), (copied) => {
       const label = btn.querySelector('.cl');
       const icon = btn.querySelector('.sym');
-      btn.classList.add('copied');
-      if (label) label.textContent = tr('Copied');
-      icon?.classList.replace('i-doc-on-doc', 'i-checkmark');
-      clearTimeout(Number(btn.dataset.timer));
-      btn.dataset.timer = String(
-        setTimeout(() => {
-          btn.classList.remove('copied');
-          if (label) label.textContent = tr('Copy');
-          icon?.classList.replace('i-checkmark', 'i-doc-on-doc');
-        }, COPIED_MS),
-      );
+      btn.classList.toggle('copied', copied);
+      if (label) label.textContent = copied ? tr('Copied') : tr('Copy');
+      icon?.classList.toggle('i-doc-on-doc', !copied);
+      icon?.classList.toggle('i-checkmark', copied);
     });
   });
 }

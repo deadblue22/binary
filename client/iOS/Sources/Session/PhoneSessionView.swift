@@ -6,6 +6,7 @@ import SwiftUI
 struct PhoneSessionView: View {
     @Bindable var controller: SessionController
     @Environment(\.theme) private var theme
+    @Environment(CopyFeedback.self) private var menuCopy
     @Environment(Navigation.self) private var nav
     @Environment(\.scenePhase) private var phase
     @Environment(SessionOrganizer.self) private var org
@@ -153,12 +154,12 @@ struct PhoneSessionView: View {
             Label(tr("New Child Session"), systemImage: "plus.bubble")
         }
         Divider()
-        Button { copy(summary?.nativeID ?? controller.id) } label: { Label(tr("Copy Session ID"), systemImage: "number") }
+        Button { menuCopy.copy(summary?.nativeID ?? controller.id) } label: { Label(tr("Copy Session ID"), systemImage: "number") }
         Button {
-            if let s = summary { copy(s.resumeCommand) }
+            if let s = summary { menuCopy.copy(s.resumeCommand) }
         } label: { Label(tr("Copy Resume Command"), systemImage: "terminal") }
         if let s = summary {
-            Button { copy(s.cwd) } label: { Label(tr("Copy Working Directory"), systemImage: "folder") }
+            Button { menuCopy.copy(s.cwd) } label: { Label(tr("Copy Working Directory"), systemImage: "folder") }
         }
         Divider()
         Button(role: .destructive) { Task { await controller.stopProcess() } } label: {

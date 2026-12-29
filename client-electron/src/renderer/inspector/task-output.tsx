@@ -10,7 +10,8 @@ import { tr } from '../../shared/i18n.ts';
 import type { TaskOutput } from '../../shared/wire.ts';
 import { listVersion, net, servers, summaryOf } from '../state/servers.ts';
 import { Button, Icon, Sheet, Spinner } from '../ui/kit.ts';
-import { copyText } from '../session/header.tsx';
+import { writeText } from '../ui/clipboard.ts';
+import { CopyButton } from '../ui/copy.tsx';
 import { Poller, taskOutputDelay } from './poll.ts';
 
 export interface TaskOutputRequest {
@@ -76,7 +77,7 @@ function TaskOutputSheet({ request }: { request: TaskOutputRequest }) {
     <Sheet open onCancel={close} width={640} class="task-output">
       <div class="to-head">
         <span class="to-title"><Icon name="terminal" />{tr('Command output')}</span>
-        <Button disabled={!text.value} onClick={() => copyText(text.value)}>{tr('Copy')}</Button>
+        <CopyButton disabled={!text.value} write={() => writeText(text.value)} />
         <Button onClick={close}>{tr('Close')}</Button>
       </div>
       {request.title && <div class="to-sub">{request.title}</div>}

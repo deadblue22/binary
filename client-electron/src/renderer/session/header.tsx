@@ -10,15 +10,11 @@ import { servers } from '../state/servers.ts';
 import { select } from '../state/navigation.ts';
 import { appearance, setAppearance } from '../state/appearance.ts';
 import { registerAction, runAction, withShortcut } from '../state/actions.ts';
-import { bridge, hasBridge } from '../ui/bridge.ts';
+import { copyText } from '../ui/clipboard.ts';
 import { serverHelp } from '../inspector/model.ts';
 import { tildePath } from '../ui/format.ts';
 import { confirm, Icon, IconButton, prompt, showMenu, type MenuItemSpec } from '../ui/kit.ts';
 import { agentName, holdWorking, nativeId, provider, resumeCommand } from '../composer/format.ts';
-
-export function copyText(text: string): void {
-  if (hasBridge()) void bridge().copyText(text);
-}
 
 /** Continue in a fork, after the confirmation with the folder it shares. */
 export async function confirmFork(ctl: SessionController): Promise<void> {

@@ -72,16 +72,6 @@ var fontFamilies: Set<String> {
     #endif
 }
 
-/// Puts text on the clipboard.
-func copy(_ s: String) {
-    #if os(iOS)
-    UIPasteboard.general.string = s
-    #else
-    NSPasteboard.general.clearContents()
-    NSPasteboard.general.setString(s, forType: .string)
-    #endif
-}
-
 /// Hands a link to the system (browser, Mail, …).
 @MainActor
 func openExternal(_ url: URL) {

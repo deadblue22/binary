@@ -5,6 +5,7 @@ struct TaskOutputView: View {
     @Environment(ServerStore.self) private var store
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
+    @State private var feedback = CopyFeedback()
     @State private var output: TaskOutput?
     @State private var error: String?
 
@@ -19,8 +20,16 @@ struct TaskOutputView: View {
                 Label(tr("Command output"), systemImage: "terminal")
                     .font(theme.font(.headline))
                 Spacer()
-                Button(tr("Copy")) { if let output { copy(output.text) } }
-                    .disabled(output?.text.isEmpty != false)
+                Button { if let output { feedback.copy(output.text) } } label: {
+                    Text(tr("Copy")).opacity(feedback.symbol == nil ? 1 : 0)
+                        .overlay {
+                            if let icon = feedback.symbol {
+                                Image(systemName: icon).foregroundStyle(feedback.tint(theme) ?? theme.c.text)
+                            }
+                        }
+                }
+                .accessibilityLabel(feedback.message ?? tr("Copy"))
+                .disabled(output?.text.isEmpty != false)
                 Button(tr("Close")) { dismiss() }
                     .keyboardShortcut(.cancelAction)
             }

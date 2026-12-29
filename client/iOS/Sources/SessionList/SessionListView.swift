@@ -5,6 +5,7 @@ import SwiftUI
 /// `SessionListModel` works out what to show; this draws it, one view per row.
 struct SessionListView: View {
     @Environment(ServerStore.self) private var store
+    @Environment(CopyFeedback.self) private var menuCopy
     @Environment(Navigation.self) private var nav
     @Environment(SessionOrganizer.self) private var org
     @Environment(ProjectStore.self) private var projects
@@ -316,7 +317,7 @@ struct SessionListView: View {
                 nav.selection = SessionRef(server: session.server, session: session.session, agent: info.id)
             }
             .contextMenu {
-                Button { copy(info.id) } label: { Label(tr("Copy Subagent ID"), systemImage: "doc.on.doc") }
+                Button { menuCopy.copy(info.id) } label: { Label(tr("Copy Subagent ID"), systemImage: "doc.on.doc") }
             }
         case .agentsToggle(let session, let shown, let total, let depth):
             Button {
@@ -373,7 +374,7 @@ struct SessionListView: View {
                 Button { projects.setStarred(server: p.server, section: p.folder, !entry.starred) } label: {
                     Label(entry.starred ? tr("Unstar") : tr("Star"), systemImage: entry.starred ? "star.slash" : "star")
                 }
-                Button { copy(p.folder) } label: { Label(tr("Copy Path"), systemImage: "doc.on.doc") }
+                Button { menuCopy.copy(p.folder) } label: { Label(tr("Copy Path"), systemImage: "doc.on.doc") }
             }
             Divider()
             Button {
@@ -443,9 +444,9 @@ struct SessionListView: View {
         Divider()
         Button { ask(.renameSession(n.ref, s.title)) } label: { Label(tr("Rename…"), systemImage: "pencil") }
         Button { nav.newChildSession(of: n.ref) } label: { Label(tr("New Child Session"), systemImage: "plus.bubble") }
-        Button { copy(s.nativeID) } label: { Label(tr("Copy Session ID"), systemImage: "number") }
-        Button { copy(s.resumeCommand) } label: { Label(tr("Copy Resume Command"), systemImage: "terminal") }
-        Button { copy(s.cwd) } label: { Label(tr("Copy Working Directory"), systemImage: "folder") }
+        Button { menuCopy.copy(s.nativeID) } label: { Label(tr("Copy Session ID"), systemImage: "number") }
+        Button { menuCopy.copy(s.resumeCommand) } label: { Label(tr("Copy Resume Command"), systemImage: "terminal") }
+        Button { menuCopy.copy(s.cwd) } label: { Label(tr("Copy Working Directory"), systemImage: "folder") }
         if s.live {
             Divider()
             Button(role: .destructive) {

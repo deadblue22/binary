@@ -224,3 +224,15 @@
 ::-webkit-scrollbar-thumb { border: 3px solid transparent; background-clip: padding-box; border-radius: 5px; background-color: color-mix(in srgb, var(--text) 22%, transparent); }
 ::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--text) 35%, transparent); }
 ::-webkit-scrollbar-corner { background: transparent; }
+
+/* Copy keeps its hit target and its neighbours in place. */
+.copy-label { display: grid; place-items: center; color: inherit; }
+.copy-label > * { grid-area: 1 / 1; }
+.copy-label .icon-box, .copy-notice .icon-box { color: var(--success); }
+.copy-notice[role="alert"] .icon-box { color: var(--danger); }
+.copy-notice {
+  position: fixed; z-index: 60; top: 54px; left: 50%; transform: translateX(-50%); pointer-events: none;
+  display: flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px;
+  color: var(--text); background: var(--surface); box-shadow: 0 3px 12px var(--shadow), 0 0 0 1px var(--border);
+  font-size: var(--callout); font-weight: 500;
+}

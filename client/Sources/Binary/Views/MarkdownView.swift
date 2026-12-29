@@ -232,7 +232,7 @@ struct CodeBlockView: View {
     let lang: String
     let code: String
     @Environment(\.theme) private var theme
-    @State private var copied = false
+    @State private var feedback = CopyFeedback()
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: theme.controlRadius, style: .continuous)
@@ -243,17 +243,13 @@ struct CodeBlockView: View {
                 Text(lang.isEmpty ? "code" : lang)
                     .font(theme.mono(theme.size(.small)))
                 Spacer()
-                Button {
-                    copy(code)
-                    copied = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
-                } label: {
-                    Label(copied ? tr("Copied") : tr("Copy"), systemImage: copied ? "checkmark" : "doc.on.doc")
+                Button { feedback.copy(code) } label: {
+                    Label(feedback.message ?? tr("Copy"), systemImage: feedback.symbol ?? "doc.on.doc")
                         .font(theme.font(.small))
                         .labelStyle(.titleAndIcon)
                         .padding(.horizontal, 6)
                 }
-                .buttonStyle(.icon(size: 20, tint: copied ? theme.c.success : nil))
+                .buttonStyle(.icon(size: 20, tint: feedback.tint(theme)))
                 .help(tr("Copy code"))
             }
             .foregroundStyle(theme.c.textFaint)

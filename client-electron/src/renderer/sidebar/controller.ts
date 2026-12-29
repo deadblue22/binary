@@ -474,9 +474,7 @@ export function takeover(ref: SessionRef): void {
   net.call.takeover(ref.server, ref.session).catch(fail);
 }
 
-export function copy(text: string): void {
-  if (hasBridge()) void bridge().copyText(text);
-}
+export { copyText as copy } from '../ui/clipboard.ts';
 
 export function showInFinder(path: string): void {
   if (hasBridge()) void bridge().showInFolder(path);

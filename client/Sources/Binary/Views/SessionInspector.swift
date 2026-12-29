@@ -14,6 +14,7 @@ struct SessionInspector: View {
     @Environment(SessionOrganizer.self) private var org
     @Environment(Navigation.self) private var nav
     @Environment(\.theme) private var theme
+    @State private var resumeCopy = CopyFeedback()
     @State private var notice: String?
     @State private var taskOutput: TaskOutputRequest?
     @State private var newGroup = false
@@ -123,17 +124,13 @@ struct SessionInspector: View {
             InfoRow(icon: "server.rack", label: tr("Server"), value: conn.displayName,
                     help: ([conn.config.url] + (conn.info.map { ["\($0.hostname) · \($0.os)/\($0.arch) · binaryd \($0.version)"] } ?? [])).joined(separator: "\n"))
             InfoRow(icon: "folder", label: tr("Directory"), value: Format.path(s.cwd, cwd: nil), mono: true, scrollable: true, help: s.cwd) {
-                Button { copy(s.cwd) } label: { Image(systemName: "doc.on.doc") }
-                    .buttonStyle(.icon(size: 20))
-                    .help(tr("Copy path"))
+                CopyIconButton(text: s.cwd, help: tr("Copy path"))
             }
             if let b = s.gitBranch, !b.isEmpty, b != "HEAD" {
                 InfoRow(icon: "arrow.triangle.branch", label: tr("Branch"), value: b, mono: true)
             }
             InfoRow(icon: "number", label: "ID", value: String(s.nativeID.prefix(8)) + "…", mono: true, help: s.nativeID) {
-                Button { copy(s.nativeID) } label: { Image(systemName: "doc.on.doc") }
-                    .buttonStyle(.icon(size: 20))
-                    .help(tr("Copy session ID"))
+                CopyIconButton(text: s.nativeID, help: tr("Copy session ID"))
             }
             if let e = s.agentSource ?? s.entrypoint, !e.isEmpty {
                 InfoRow(icon: "app.connected.to.app.below.fill", label: tr("Source"), value: e)
@@ -351,8 +348,8 @@ struct SessionInspector: View {
             ActionRow(icon: "plus.bubble", label: tr("New Child Session…")) {
                 nav.newChildSession(of: ref)
             }
-            ActionRow(icon: "terminal", label: tr("Copy Resume Command")) {
-                copy(s.resumeCommand)
+            ActionRow(icon: resumeCopy.symbol ?? "terminal", label: resumeCopy.message ?? tr("Copy Resume Command")) {
+                resumeCopy.copy(s.resumeCommand)
             }
         }
     }

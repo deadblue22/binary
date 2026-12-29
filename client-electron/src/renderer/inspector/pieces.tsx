@@ -10,7 +10,8 @@ import { useState } from 'preact/hooks';
 import type { SessionState } from '../../shared/wire.ts';
 import { tr } from '../../shared/i18n.ts';
 import { Chevron, cx, Icon, IconButton, IconTile, StatusDot, Switch } from '../ui/kit.ts';
-import { copyText } from '../session/header.tsx';
+import { writeText } from '../ui/clipboard.ts';
+import { CopyButton as CopyControl } from '../ui/copy.tsx';
 import { tokens } from '../ui/format.ts';
 import { contextWarns } from './model.ts';
 import { counted } from './renders.ts';
@@ -101,7 +102,7 @@ function SelectableValue({ value, mono, help }: { value: string; mono?: boolean;
 }
 
 export function CopyButton({ text, help }: { text: () => string; help: string }) {
-  return <IconButton icon="doc.on.doc" size={20} help={help} onClick={() => copyText(text())} />;
+  return <CopyControl iconHelp={help} write={() => writeText(text())} />;
 }
 
 /** A labeled switch (Pinned, Archived). */

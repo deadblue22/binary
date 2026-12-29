@@ -324,6 +324,7 @@ struct RemoteImageThumb: View {
 
 /// A message image full screen: pinch or double-tap to zoom, copy, share.
 struct ImageViewer: View {
+    @State private var feedback = CopyFeedback()
     let image: UIImage
     let key: String?
     @Environment(\.dismiss) private var dismiss
@@ -371,8 +372,8 @@ struct ImageViewer: View {
                     Button(tr("Done")) { dismiss() }
                 }
                 ToolbarItemGroup(placement: .primaryAction) {
-                    Button { UIPasteboard.general.image = image } label: {
-                        Label(tr("Copy"), systemImage: "doc.on.doc")
+                    Button { feedback.copy(image) } label: {
+                        Label(feedback.message ?? tr("Copy"), systemImage: feedback.symbol ?? "doc.on.doc")
                     }
                     ShareLink(item: Image(uiImage: image), preview: SharePreview(tr("Image"), image: Image(uiImage: image)))
                 }

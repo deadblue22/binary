@@ -14,6 +14,7 @@ import { InspectorColumn } from '../inspector/inspector.tsx';
 import { registerAction, withShortcut } from '../state/actions.ts';
 import { appearance, setAppearance } from '../state/appearance.ts';
 import { draft, newSession, selection } from '../state/navigation.ts';
+import { CopyNotice } from '../ui/copy.tsx';
 import { IconButton } from '../ui/kit.ts';
 
 /** Sidebar width (Swift @AppStorage("sidebarWidth")): 320 by default, 240–520. */
@@ -80,6 +81,7 @@ export function App() {
       <div class="divider" onPointerDown={drag} />
       <SessionView />
       <InspectorColumn />
+      <CopyNotice />
     </div>
   );
 }

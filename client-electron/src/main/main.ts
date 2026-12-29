@@ -487,7 +487,7 @@ app.whenReady().then(async () => {
   // The transcript's image viewer: Copy, and Open in Preview (a temporary file in the default app).
   ipcMain.handle('image:copy', async (_e, data: Uint8Array) => {
     const img = nativeImage.createFromBuffer(Buffer.from(data));
-    if (img.isEmpty()) return;
+    if (img.isEmpty()) throw new Error('Invalid clipboard image');
     await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(img.toPNG())], { type: 'image/png' }) })]);
   });
   ipcMain.handle('image:open', async (_e, data: Uint8Array, ext: string) => {
