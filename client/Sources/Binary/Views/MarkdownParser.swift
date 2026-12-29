@@ -6,6 +6,7 @@ enum MDBlock: Hashable {
     case code(lang: String, text: String)
     case list([MDListItem])
     case quote(String)
+    case browser(String)
     case table([[String]])
     case rule
 }
@@ -64,6 +65,16 @@ enum MarkdownParser {
             }
             if t.isEmpty {
                 flush()
+                i += 1
+                continue
+            }
+            // A Codex activity marker occupies its own line outside code fences.
+            if t.hasPrefix("::browser-complete{"),
+               let match = t.wholeMatch(of: #/::browser-complete\{\s*title\s*=\s*(".*")\s*\}/#),
+               let value = try? JSONDecoder().decode(String.self, from: Data(match.1.utf8)),
+               !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                flush()
+                blocks.append(.browser(value.trimmingCharacters(in: .whitespacesAndNewlines)))
                 i += 1
                 continue
             }

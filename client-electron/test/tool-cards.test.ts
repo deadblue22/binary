@@ -135,3 +135,17 @@ test('opened card: subagent button, input, RESULT / ERROR box with the truncatio
   // TodoWrite closed: the list only.
   assert.match(toolCardBodyHtml('TodoWrite', { input: { todos: [{ content: 'a' }] }, result: null }, { expanded: false }), /^<div class="tool-input todo-only"><div class="todos">/);
 });
+
+test('Codex text results show real lines and keep mixed, structured or unrelated JSON intact', () => {
+  const wrap = { content: [{ type: 'text', text: 'one\n<two>' }, { type: 'text', text: 'three' }],
+    structuredContent: null, _meta: { 'codex/computerUseChrome': true } };
+  const show = (text: string) => toolCardBodyHtml('js', { result: { text, isError: false, truncated: false } }, { expanded: true });
+  const html = show(JSON.stringify(wrap));
+  assert.match(html, /one\n&lt;two&gt;\nthree/);
+  assert.doesNotMatch(html, /_meta|structuredContent/);
+  for (const result of [{ ...wrap, _meta: {} }, { ...wrap, structuredContent: { more: 1 } },
+    { ...wrap, content: [...wrap.content, { type: 'image' }] }]) {
+    assert.match(show(JSON.stringify(result)), /structuredContent/);
+  }
+  assert.match(show(JSON.stringify(wrap).slice(0, -1)), /_meta/);
+});

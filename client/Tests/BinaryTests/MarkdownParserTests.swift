@@ -29,4 +29,26 @@ final class MarkdownParserTests: XCTestCase {
             .list([MDListItem(indent: 0, marker: "•", text: "c")])
         ])
     }
+
+    func testBrowserCompletionTitle() {
+        let marker = #"::browser-complete{title="Checked \"result\" <img>"}"#
+        XCTAssertEqual(MarkdownParser.parse("before\r\n" + marker + "\r\nafter"), [
+            .paragraph("before"), .browser("Checked \"result\" <img>"), .paragraph("after")
+        ])
+        XCTAssertEqual(MarkdownParser.parse("~~~\n" + marker + "\n~~~"), [.code(lang: "", text: marker)])
+        for text in ["example " + marker, String(marker.dropLast()), #"::browser-complete{title=""}"#,
+                     #"::browser-complete{title="a" extra="b"}"#] {
+            XCTAssertEqual(MarkdownParser.parse(text), [.paragraph(text)])
+        }
+    }
+
+    func testCodexToolResult() {
+        let raw = #"{"content":[{"type":"text","text":"one\ntwo"},{"type":"text","text":"three"}],"structuredContent":null,"_meta":{"codex/computerUseChrome":true}}"#
+        XCTAssertEqual(Format.toolResult(raw), "one\ntwo\nthree")
+        for original in [String(raw.dropLast()), raw.replacingOccurrences(of: "codex/", with: "other/"),
+                         raw.replacingOccurrences(of: "null", with: "{}"),
+                         raw.replacingOccurrences(of: #""type":"text""#, with: #""type":"image""#)] {
+            XCTAssertEqual(Format.toolResult(original), original)
+        }
+    }
 }

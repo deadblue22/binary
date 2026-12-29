@@ -178,6 +178,7 @@ function toolKinds(dir, port) {
   writeFileSync(join(dir, 'report.docx'), 'PK not really a docx');
   const md = [
     '## Results',
+    '::browser-complete{title="Checked browser output"}',
     'Tracking octo/repo#12 and [the PR](https://github.com/octo/repo/pull/34).',
     'The page is at [the site](site/index.html) and the notes at [notes](notes.md:3).',
     '',

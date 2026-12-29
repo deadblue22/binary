@@ -196,7 +196,7 @@ export function prepareItem(it: Item, colWidth: number, ctx: { cwd?: string; hom
     }
     case 'assistant': {
       const tokens = parseMarkdown(it.text);
-      return { meta: { k: KIND.assistant, id: it.id, preview: replyPreview(it.text), est: estimateMarkdown(tokens, colWidth), msg: it.messageId }, body: renderTokens(tokens) };
+      return { meta: { k: KIND.assistant, id: it.id, preview: tokens[0]?.t === 'browser' ? tokens[0].title.slice(0, 280) : replyPreview(it.text), est: estimateMarkdown(tokens, colWidth), msg: it.messageId }, body: renderTokens(tokens) };
     }
     case 'thinking':
       return { meta: { k: KIND.thinking, id: it.id, est: L.lineRow, open: true, msg: it.messageId }, body: it.text.trim() };

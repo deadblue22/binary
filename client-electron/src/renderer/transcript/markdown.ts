@@ -91,6 +91,7 @@ export type MDBlock =
   | { t: 'code'; lang: string; text: string }
   | { t: 'list'; items: MDListItem[] }
   | { t: 'quote'; text: string }
+  | { t: 'browser'; title: string }
   | { t: 'table'; rows: string[][] }
   | { t: 'hr' };
 
@@ -165,6 +166,20 @@ export function listItem(line: string): MDListItem | null {
   return item;
 }
 
+// Codex emits a standalone browser activity marker. Keep examples, partial
+// markers and unknown attributes literal. The decoded title is plain text.
+function browserTitle(line: string): string | undefined {
+  if (!line.startsWith('::browser-complete{')) return;
+  const match = /^::browser-complete\{\s*title\s*=\s*(".*")\s*\}$/.exec(line);
+  if (!match) return;
+  try {
+    const title: string = JSON.parse(match[1]);
+    return title.trim() || undefined;
+  } catch {
+    return;
+  }
+}
+
 /** The blocks of a Markdown text, in order, each with its first line (MarkdownParser.parse). */
 export function parseBlocks(text: string): MDParsed[] {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
@@ -198,6 +213,13 @@ export function parseBlocks(text: string): MDParsed[] {
     }
     if (!t) {
       flush();
+      i++;
+      continue;
+    }
+    const title = browserTitle(t);
+    if (title) {
+      flush();
+      blocks.push({ t: 'browser', title, line: start });
       i++;
       continue;
     }
@@ -363,6 +385,7 @@ function blockHtml(b: MDBlock): string {
     }
     case 'list': return listHtml(b.items);
     case 'code': return codeHtml(b.lang, b.text);
+    case 'browser': return `<div class="browser-complete">${sym('globe')}<span>${esc(b.title)}</span></div>`;
     case 'quote': return `<blockquote>${inlineHtml(b.text)}</blockquote>`;
     case 'table': return tableHtml(b.rows);
     case 'hr': return '<hr>';
@@ -436,6 +459,9 @@ export function estimateBlocks(blocks: readonly MDBlock[], width: number): numbe
         break;
       case 'code':
         h += 29 + b.text.split('\n').length * E.code + 22;
+        break;
+      case 'browser':
+        h += lines(b.title, width - 22) * E.line;
         break;
       case 'quote':
         h += lines(b.text, width - 28) * E.line + 18;

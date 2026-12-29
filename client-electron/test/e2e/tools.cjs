@@ -301,6 +301,8 @@ exports.run = async ({ win, evaluate }) => {
   await until('markdown row', `const r = ${mdRow}; return !!r.el && !!r.el.querySelector('.code .md-copy')`);
   const blocks = await js(`const el = (${mdRow}).el; return { h2: !!el.querySelector('h2.h2'), tasks: el.querySelectorAll('.li.wide').length, done: el.querySelectorAll('.li.done').length, quote: !!el.querySelector('blockquote a'), table: el.querySelectorAll('.tbl tr').length, lang: el.querySelector('.code .lang')?.textContent, next: el.querySelector('.code + .flow .li .lt code')?.textContent }`);
   if (!blocks.h2 || blocks.tasks !== 2 || blocks.done !== 1 || !blocks.quote || blocks.table !== 3 || blocks.lang !== 'bash' || blocks.next !== 'results') throw new Error('markdown blocks ' + JSON.stringify(blocks));
+  if (!await js(`return (${mdRow}).el.querySelector('.browser-complete')?.textContent === 'Checked browser output'`))
+    throw new Error('browser completion not rendered');
   await shot('tools-markdown');
   // The row may still settle after centering: click again until the copy lands.
   for (let i = 0; i < 10 && copied === null; i++) {

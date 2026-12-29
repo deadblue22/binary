@@ -242,7 +242,7 @@ struct ToolDetail: View {
             if let result {
                 VStack(alignment: .leading, spacing: 5) {
                     DetailLabel(text: result.isError == true ? tr("Error") : tr("Result"), tint: result.isError == true ? theme.c.danger : nil)
-                    MonoBox(text: (result.text ?? "") + (result.truncated == true ? tr("\n… (truncated)") : ""),
+                    MonoBox(text: Format.toolResult(result.text ?? "") + (result.truncated == true ? tr("\n… (truncated)") : ""),
                             maxHeight: 320, tint: result.isError == true ? theme.c.danger : nil)
                 }
             }

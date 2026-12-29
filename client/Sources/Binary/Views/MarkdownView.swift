@@ -149,6 +149,13 @@ struct MarkdownBlockView: View {
         switch block {
         case .code(let lang, let code):
             CodeBlockView(lang: lang, code: code)
+        case .browser(let title):
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                Image(systemName: "globe")
+                SearchText(title).textSelection(.enabled)
+            }
+            .font(theme.font(.callout))
+            .foregroundStyle(theme.c.textMuted)
         case .quote(let s):
             SearchText(inline(s))
                 .font(theme.font(role))

@@ -219,3 +219,17 @@ test('markdown streaming: the open end is re-parsed alone', () => {
     assert.deepEqual(r.done.map(({ line: _l, ...b }) => b), blocks(x.slice(0, r.cut)));
   }
 });
+
+test('Codex browser completions are plain titles, only on standalone lines outside code', () => {
+  const title = 'Checked "result" <img> [link](https://example.org)';
+  const marker = '::browser-complete{title=' + JSON.stringify(title) + '}';
+  assert.deepEqual(blocks('before\r\n' + marker + '\r\nafter'), [
+    { t: 'p', text: 'before' }, { t: 'browser', title }, { t: 'p', text: 'after' },
+  ]);
+  const html = renderMarkdown(marker);
+  assert.match(html, /browser-complete.*i-globe.*&lt;img&gt;/);
+  assert.doesNotMatch(html, /::browser|<img|<a /);
+  assert.deepEqual(blocks('~~~\n' + marker + '\n~~~'), [{ t: 'code', lang: '', text: marker }]);
+  for (const text of ['example ' + marker, marker.slice(0, -1), '::browser-complete{title=""}', '::browser-complete{title="a" extra="b"}'])
+    assert.deepEqual(blocks(text), [{ t: 'p', text }]);
+});

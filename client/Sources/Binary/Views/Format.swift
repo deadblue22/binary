@@ -1,6 +1,19 @@
 import SwiftUI
 
 enum Format {
+    /// Codex MCP may wrap a plain-text result in a JSON envelope.
+    static func toolResult(_ raw: String) -> String {
+        guard raw.first(where: { !$0.isWhitespace }) == "{", raw.contains("\"codex/"),
+              let result = try? JSONDecoder().decode(JSONValue.self, from: Data(raw.utf8)),
+              result["_meta"]?.object?.keys.contains(where: { $0.hasPrefix("codex/") }) == true,
+              result["structuredContent"] == nil || result["structuredContent"] == .null,
+              let parts = result["content"]?.array, !parts.isEmpty,
+              parts.allSatisfy({ $0["type"]?.string == "text" && $0["text"]?.string != nil })
+        else { return raw }
+        let text = parts.compactMap { $0["text"]?.string }.joined(separator: "\n")
+        return text.allSatisfy(\.isWhitespace) ? raw : text
+    }
+
     /// How long after an update a time still reads "just now".
     static let justNow: TimeInterval = 45
 

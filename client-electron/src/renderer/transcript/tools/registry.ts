@@ -204,6 +204,24 @@ export interface CardContext {
   subagent?: (input: unknown) => boolean;
 }
 
+// Only unwrap Codex MCP results made entirely of text. Preserve ordinary JSON,
+// mixed content and structured responses verbatim.
+function resultText(raw: string): string {
+  if (!raw.trimStart().startsWith('{') || !raw.includes('"codex/')) return raw;
+  let result: Record<string, unknown>;
+  try {
+    result = JSON.parse(raw);
+  } catch {
+    return raw;
+  }
+  const parts = result.content;
+  if (!Object.keys(obj(result._meta)).some(k => k.startsWith('codex/')) ||
+      result.structuredContent != null || !Array.isArray(parts) || !parts.length ||
+      !parts.every(p => p?.type === 'text' && typeof p.text === 'string')) return raw;
+  const text = parts.map(p => p.text).join('\n');
+  return text.trim() ? text : raw;
+}
+
 /**
  * Everything below a card's header. Opened: "Open Subagent Conversation"
  * for Task / Agent calls with a known subagent, the input, then the RESULT or
@@ -221,7 +239,7 @@ export function toolCardBodyHtml(name: string, tb: ToolBody, ctx: CardContext): 
   html += toolInputHtml({ name, input: tb.input ?? {}, cwd: ctx.cwd, home: ctx.home });
   const r = tb.result;
   if (r) {
-    html += `<div class="dresult">${detailLabel(r.isError ? tr('Error') : tr('Result'), r.isError)}${monoBox(r.text + (r.truncated ? tr('\n… (truncated)') : ''), 320, r.isError ? 'danger' : undefined)}</div>`;
+    html += `<div class="dresult">${detailLabel(r.isError ? tr('Error') : tr('Result'), r.isError)}${monoBox(resultText(r.text) + (r.truncated ? tr('\n… (truncated)') : ''), 320, r.isError ? 'danger' : undefined)}</div>`;
   }
   return html + '</div></div>';
 }
