@@ -1,5 +1,5 @@
-// Markdown as the Swift client draws it (Views/MarkdownView.swift
-// MarkdownParser, MarkdownBlockView, MarkdownTable, CodeBlockView;
+// Markdown as the Swift client draws it (Views/MarkdownParser.swift,
+// Views/MarkdownView.swift MarkdownBlockView, MarkdownTable, CodeBlockView;
 // Views/FlowText.swift MarkdownAttributed). Runs in the transcript worker
 // (message rows are parsed once there) and on the main thread (the
 // streaming row, card bodies, permission cards).
@@ -128,6 +128,8 @@ function cells(line: string): string[] {
   return t.split('|').map(trim);
 }
 
+const isFence = (t: string) => t.startsWith('```') || t.startsWith('~~~');
+
 const DIGITS = /^\p{N}+/u;
 
 /** A list item line (MarkdownParser.listItem), or null. */
@@ -178,13 +180,18 @@ export function parseBlocks(text: string): MDParsed[] {
     const line = lines[i];
     const t = trim(line);
     const start = i;
-    if (t.startsWith('```') || t.startsWith('~~~')) {
+    if (isFence(t)) {
       flush();
       const fence = t.slice(0, 3);
       const lang = trim(t.slice(3));
+      // Strip the list prefix, never the command's own indentation or trailing spaces.
+      const prefix = blocks.at(-1)?.t === 'list' ? line.slice(0, line.indexOf(fence)) : '';
       const code: string[] = [];
       i++;
-      while (i < lines.length && !trim(lines[i]).startsWith(fence)) code.push(lines[i++]);
+      while (i < lines.length && !trim(lines[i]).startsWith(fence)) {
+        const body = lines[i++];
+        code.push(prefix && body.startsWith(prefix) ? body.slice(prefix.length) : body);
+      }
       i++;
       blocks.push({ t: 'code', lang, text: code.join('\n'), line: start });
       continue;
@@ -240,11 +247,13 @@ export function parseBlocks(text: string): MDParsed[] {
         if (item) {
           items.push(item);
           i++;
-        } else if (items.length && trim(lines[i]) && (lines[i].startsWith('  ') || lines[i].startsWith('\t'))) {
-          // Continuation of the previous item.
-          items[items.length - 1].text += '\n' + trim(lines[i]);
+        } else {
+          const next = trim(lines[i]);
+          // Let the block parser consume the entire fence, including blank lines.
+          if (!next || isFence(next) || !(lines[i].startsWith('  ') || lines[i].startsWith('\t'))) break;
+          items[items.length - 1].text += '\n' + next;
           i++;
-        } else break;
+        }
       }
       blocks.push({ t: 'list', items, line: start });
       continue;
@@ -285,6 +294,8 @@ export function splitOpen(text: string): { cut: number; done: MDParsed[]; open: 
       break;
     }
   }
+  // Re-parsing a list's indented fence without its list would change the copied code.
+  if (k > 0 && blocks[k].t === 'code' && blocks[k - 1].t === 'list' && /^\s/.test(lines[blocks[k].line])) k--;
   if (k <= 0) return { cut: 0, done: [], open: blocks };
   const line = blocks[k].line;
   let off = 0;

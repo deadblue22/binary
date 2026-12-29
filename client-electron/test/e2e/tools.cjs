@@ -299,8 +299,8 @@ exports.run = async ({ win, evaluate }) => {
   const mdRow = `B.transcript().items().find((r) => r.meta.k === 1 && /Results/.test(B.transcript().body(r)))`;
   await js(`const t = B.transcript(); t.center(${mdRow}); return 1`);
   await until('markdown row', `const r = ${mdRow}; return !!r.el && !!r.el.querySelector('.code .md-copy')`);
-  const blocks = await js(`const el = (${mdRow}).el; return { h2: !!el.querySelector('h2.h2'), tasks: el.querySelectorAll('.li.wide').length, done: el.querySelectorAll('.li.done').length, quote: !!el.querySelector('blockquote a'), table: el.querySelectorAll('.tbl tr').length, lang: el.querySelector('.code .lang')?.textContent }`);
-  if (!blocks.h2 || blocks.tasks !== 2 || blocks.done !== 1 || !blocks.quote || blocks.table !== 3 || blocks.lang !== 'ts') throw new Error('markdown blocks ' + JSON.stringify(blocks));
+  const blocks = await js(`const el = (${mdRow}).el; return { h2: !!el.querySelector('h2.h2'), tasks: el.querySelectorAll('.li.wide').length, done: el.querySelectorAll('.li.done').length, quote: !!el.querySelector('blockquote a'), table: el.querySelectorAll('.tbl tr').length, lang: el.querySelector('.code .lang')?.textContent, next: el.querySelector('.code + .flow .li .lt code')?.textContent }`);
+  if (!blocks.h2 || blocks.tasks !== 2 || blocks.done !== 1 || !blocks.quote || blocks.table !== 3 || blocks.lang !== 'bash' || blocks.next !== 'results') throw new Error('markdown blocks ' + JSON.stringify(blocks));
   await shot('tools-markdown');
   // The row may still settle after centering: click again until the copy lands.
   for (let i = 0; i < 10 && copied === null; i++) {
@@ -309,7 +309,7 @@ exports.run = async ({ win, evaluate }) => {
     await sleep(300);
   }
   await until('copied label', `return (${mdRow}).el.querySelector('.md-copy .cl').textContent === 'Copied'`);
-  if (copied !== 'const answer = 42; // copy me') throw new Error('copied ' + JSON.stringify(copied));
+  if (copied !== 'echo one \\\n  --first\n\necho two') throw new Error('copied ' + JSON.stringify(copied));
   await until('Copy again after 1.2 s', `return (${mdRow}).el.querySelector('.md-copy .cl').textContent === 'Copy'`, 3000);
   log('code block: Copy put the raw code on the clipboard, "Copied" for 1.2 s');
 

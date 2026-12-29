@@ -410,7 +410,7 @@ Conventions:
 - `done` Error with text: `xmark.octagon` + the text in danger.
 - `done` Otherwise: hairline, `checkmark.seal` "Turn finished · <duration> · total <cost>", hairline. Nothing is drawn when both values are missing. `numTurns` is not shown.
 
-**Markdown** (`Views/MarkdownView.swift`, `Views/FlowText.swift`)
+**Markdown** (`Views/MarkdownParser.swift`, `Views/MarkdownView.swift`, `Views/FlowText.swift`)
 - `done` Block parser order:
   - `done` fences ```` ``` ```` or `~~~` with a language;
   - `done` blank line;
@@ -418,7 +418,7 @@ Conventions:
   - `done` horizontal rule (3 or more `-*_`, checked before lists);
   - `done` blockquote (inline formatting only);
   - `done` pipe table (alignment ignored);
-  - `done` lists: indent / 2 gives the level; markers `-*+` and `1-3 digits` with `.` or `)`; task items `[ ]` / `[x]` drawn as ☐ / ☑; continuation lines need 2 spaces or a tab;
+  - `done` lists: indent / 2 gives the level; markers `-*+` and `1-3 digits` with `.` or `)`; task items `[ ]` / `[x]` drawn as ☐ / ☑; continuation lines need 2 spaces or a tab. Indented fences interrupt the list and keep code whitespace past the fence indentation.
   - `done` paragraph, where every newline is a visible line break.
 - `done` Not supported: setext headings, syntax highlighting, math, images, HTML, footnotes, indented code. The Mac client also links bare web URLs.
 - `done` Inline formatting: bold, italic, strikethrough, links (`link` color), inline code (mono at size − 1, `inlineCode` on `inlineCodeBackground`).

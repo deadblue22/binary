@@ -1,5 +1,5 @@
 // The Markdown corpus: inputs covering every rule of the Swift client's
-// MarkdownParser (Views/MarkdownView.swift), with the block structure that
+// MarkdownParser (Views/MarkdownParser.swift), with the block structure that
 // parser gives them (read from its code), plus the HTML pieces the views
 // draw and the streaming cut.
 
@@ -65,7 +65,14 @@ const corpus: [string, string, MDBlock[]][] = [
   ['numbered task item', '1. [x] shipped', [{ t: 'list', items: [{ indent: 0, marker: '1.', text: 'shipped', checked: true }] }]],
   ['continuation lines need 2 spaces or a tab', '- item\n  more\n\tand more\n not this', [{ t: 'list', items: [{ indent: 0, marker: '•', text: 'item\nmore\nand more' }] }, { t: 'p', text: ' not this' }]],
   ['a blank line ends a list', '- a\n\n- b', [{ t: 'list', items: [{ indent: 0, marker: '•', text: 'a' }] }, { t: 'list', items: [{ indent: 0, marker: '•', text: 'b' }] }]],
-  ['an indented fence inside a list is text', '- a\n  ```\n  b', [{ t: 'list', items: [{ indent: 0, marker: '•', text: 'a\n```\nb' }] }]],
+  ['an open fence interrupts a list', '- a\n  ```\n  b', [
+    { t: 'list', items: [{ indent: 0, marker: '•', text: 'a' }] }, { t: 'code', lang: '', text: 'b' },
+  ]],
+  ['a tilde fence with a tab inside a task list', '- [x] a\n\t~~~md\n\t- b\n\t~~~\n- c', [
+    { t: 'list', items: [{ indent: 0, marker: '•', text: 'a', checked: true }] },
+    { t: 'code', lang: 'md', text: '- b' },
+    { t: 'list', items: [{ indent: 0, marker: '•', text: 'c' }] },
+  ]],
   ['a list interrupts a paragraph', 'intro\n- a', [{ t: 'p', text: 'intro' }, { t: 'list', items: [{ indent: 0, marker: '•', text: 'a' }] }]],
   // Not supported
   ['indented code is a paragraph', '    code line', [{ t: 'p', text: '    code line' }]],
@@ -148,6 +155,27 @@ test('markdown: links in quotes and tables are links too', () => {
   assert.match(renderMarkdown('|f|\n|-|\n|[b](b.html)|'), /<td><a href="b.html">b<\/a><\/td>/);
 });
 
+const steps = [
+  '1. 确认', '2. 执行', '   保留 `行内代码`。', '   ```bash',
+  '   echo one \\', '     --first', '', '   echo two \\', '     --second', '   ```',
+  '3. 检查 `结果`',
+].join('\n');
+
+test('markdown: fenced commands in an ordered list retain blank lines and shell continuations', () => {
+  const code = 'echo one \\\n  --first\n\necho two \\\n  --second';
+  assert.deepEqual(parseBlocks(steps), [
+    { t: 'list', line: 0, items: [
+      { marker: '1.', indent: 0, text: '确认' },
+      { marker: '2.', indent: 0, text: '执行\n保留 `行内代码`。' },
+    ] },
+    { t: 'code', line: 3, lang: 'bash', text: code },
+    { t: 'list', line: 10, items: [{ marker: '3.', indent: 0, text: '检查 `结果`' }] },
+  ]);
+  const html = renderMarkdown(steps);
+  assert.ok(html.includes('<pre>' + code + '</pre>'));
+  assert.match(html, /<span class="mk">3\.<\/span><span class="lt">检查 <code>结果<\/code>/);
+});
+
 /** Streams `text` in pieces as StreamingMarkdown does: final blocks never change once cut. */
 function stream(text: string, step: number): void {
   let stable = 0;
@@ -169,6 +197,7 @@ function stream(text: string, step: number): void {
 
 test('markdown streaming: blocks cut as final never change', () => {
   const texts = [
+    steps, steps.replaceAll('\n', '\r\n'), 'intro\n\n' + steps + '\n\nend',
     '# Plan\nFirst a paragraph\nwith two lines.\n\n- one\n- two\n  more\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```py\nprint(1)\n```\nDone.',
     'para\n| h |\n|---|\n| c |\nend',
     '- a\n- b\n1. c\n# h\n> q\n> r\nlast',

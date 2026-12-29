@@ -24,6 +24,7 @@ let package = Package(
                 "Views/BareLinks.swift",
                 "Views/ComposerBuffer.swift",
                 "Views/Format.swift",
+                "Views/MarkdownParser.swift",
                 "Views/ModelLadder.swift",
                 "Views/Platform.swift",
                 "Views/SearchHighlight.swift",
