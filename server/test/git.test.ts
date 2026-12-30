@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { mainCheckout } from '../src/recent.js';
-import { createWorktree, gitInfo, switchBranch, worktreeName } from '../src/git.js';
+import { restoreWorktree, createWorktree, gitInfo, switchBranch, worktreeName } from '../src/git.js';
 
 function repo(): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'binaryd-git-')));
@@ -97,4 +97,22 @@ test('Codex and agy worktrees use distinct prefixes and stay grouped with the re
     assert.equal(mainCheckout(wt.cwd), dir);
   }
   assert.equal((await gitInfo(dir)).dirty, false);
+});
+
+test('restore missing worktree without overwriting paths or moving the original branch', async () => {
+  const root = repo();
+  const cwd = join(root, '.claude/worktrees/example');
+  const g = (...args: string[]) => execFileSync('git', ['-C', root, ...args], { stdio: 'pipe' });
+  await assert.rejects(restoreWorktree(join(root, 'example'), 'feature', false));
+  await assert.rejects(restoreWorktree(cwd, 'unknown', false));
+  assert.equal(await restoreWorktree(cwd, 'feature', false), 'feature');
+  await assert.rejects(restoreWorktree(cwd, 'feature', false));
+  assert.equal(readFileSync(join(cwd, 'pkg/a.txt'), 'utf8'), 'a');
+  g('worktree', 'remove', cwd);
+  g('remote', 'add', 'origin', root);
+  g('commit', '--allow-empty', '-m', 'new');
+  const branch = await restoreWorktree(cwd, 'feature', true);
+  assert.match(branch, /^claude\//);
+  assert.equal(g('rev-parse', branch).toString(), g('rev-parse', 'main').toString());
+  assert.notEqual(g('rev-parse', branch).toString(), g('rev-parse', 'feature').toString());
 });

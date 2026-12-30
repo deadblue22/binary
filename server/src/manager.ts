@@ -44,7 +44,7 @@ export interface McpServer {
 import type { Config } from './config.js';
 import { DesktopLinks } from './desktop.js';
 import { holderOf, processTable, type Holder } from './holders.js';
-import { createWorktree, switchBranch, worktreeName } from './git.js';
+import { restoreWorktree, createWorktree, switchBranch, worktreeName } from './git.js';
 import { SessionLister } from './lister.js';
 import { SessionSearch, type SearchResult } from './search.js';
 import { SESSION_TOOL_SERVER, SESSION_TOOLS, sessionTools, type SessionToolHost } from './tools.js';
@@ -1472,6 +1472,52 @@ export class Manager implements SessionHost, SessionToolHost {
     return undefined;
   }
 
+  private restoring = new Set<string>();
+
+  async restore(id: string, req: { mode?: string; cwd?: string; target?: string }): Promise<Summary> {
+    const sum = this.summary(id);
+    if (!sum) throw new HttpError(404, T('sessionNotFound'));
+    const cwd = sum.cwd;
+    if (backend(id) || sum.sshHost || !cwd || cwd !== req?.cwd || existsSync(cwd) ||
+        !['original', 'main', 'directory'].includes(req.mode ?? '')) {
+      throw new HttpError(409, T('restoreUnavailable'));
+    }
+    if (this.remote.has(id) || this.sessions.get(id)?.live || this.restoring.has(cwd)) {
+      throw new HttpError(409, T('agentBusy'));
+    }
+    this.restoring.add(cwd);
+    try {
+      let target = cwd;
+      let branch: string | undefined;
+      if (req.mode === 'directory') {
+        if (typeof req.target !== 'string' || !isAbsolute(req.target) || !isDir(req.target)) {
+          throw new HttpError(400, T('dirMissing', { path: String(req.target ?? '') }));
+        }
+        target = realpathSync(req.target);
+      } else {
+        try {
+          branch = await restoreWorktree(cwd, sum.gitBranch, req.mode === 'main');
+        } catch (err) {
+          throw new HttpError(409, T('gitFailed', { detail: (err as Error).message }));
+        }
+      }
+      this.store.update(id, r => {
+        r.cwd = target;
+        r.worktree = branch ? target : undefined;
+        r.branch = branch;
+        r.restored = true;
+      });
+      const session = this.sessions.get(id);
+      if (session) session.cwd = target;
+      this.dirChecks.delete(target);
+      this.mainDirs.delete(target);
+      this.markDirty(id);
+      return this.summary(id)!;
+    } finally {
+      this.restoring.delete(cwd);
+    }
+  }
+
   /** Cached isDir for summaries, which are built for every session often. */
   private mainDirs = new Map<string, { main: string; at: number }>();
 
@@ -1575,7 +1621,8 @@ export class Manager implements SessionHost, SessionToolHost {
       if (s instanceof AgentSession) sum.agentOptions = s.options;
       updated = Math.max(updated, thread?.updatedAt || 0, rec?.updatedAt ? Date.parse(rec.updatedAt) : 0);
     }
-    if (info?.gitBranch || rec?.branch) sum.gitBranch = info?.gitBranch || rec?.branch;
+    if (rec?.restored) sum.gitBranch = rec.branch;
+    else if (info?.gitBranch || rec?.branch) sum.gitBranch = info?.gitBranch || rec?.branch;
     if (rec?.worktree) sum.worktree = rec.worktree;
     const sshHost = this.desktop.sshHostOf(id);
     if (sshHost) sum.sshHost = sshHost;

@@ -214,6 +214,11 @@ const folderKey = (server: string, id: string) => server + '\n' + id;
 /** Sessions whose folder turned out to be missing on their server (checked when opened, or learned from a failed send). */
 export const missingFolders = signal<ReadonlySet<string>>(new Set());
 
+export function clearFolderMissing(server: string, id: string): void {
+  const next = new Set(missingFolders.peek());
+  if (next.delete(folderKey(server, id))) missingFolders.value = next;
+}
+
 export function markFolderMissing(server: string, id: string): void {
   const k = folderKey(server, id);
   if (missingFolders.peek().has(k)) return;

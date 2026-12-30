@@ -142,3 +142,24 @@ test("a session that cd'd into a folder that's gone runs in the desktop app's fo
     await h.close();
   }
 });
+
+test('recover a missing folder in another directory and resume the same Claude history', async () => {
+  const h = await harness();
+  try {
+    const id = randomUUID();
+    const cwd = join(h.root, 'removed');
+    writeTranscript(h.configDir, h.cwd, id, [transcriptLine(id, cwd, randomUUID(), null, 'user', 'start')]);
+    await h.manager.refreshList();
+    const session = h.manager.session(id)!;
+    assert.equal(h.manager.summary(id)?.cwdExists, false);
+    await assert.rejects(h.manager.restore(id, { mode: 'directory', cwd, target: cwd }));
+    const req = { mode: 'directory', cwd, target: h.cwd };
+    assert.equal((await h.manager.restore(id, req)).cwdExists, true);
+    const opts = await h.manager.queryOptions(session);
+    assert.equal(opts.cwd, h.cwd);
+    assert.equal(opts.resume, id);
+    await assert.rejects(h.manager.restore(id, req));
+  } finally {
+    await h.close();
+  }
+});

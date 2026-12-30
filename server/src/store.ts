@@ -28,6 +28,7 @@ export interface SessionRecord {
   env?: Record<string, string>;
   /** Branch the session was started on, and the worktree created for it. */
   branch?: string;
+  restored?: boolean;
   worktree?: string;
   /** Effort Claude Code last applied (reported by its Stop hook), for showing what "default" means. */
   appliedEffort?: string;

@@ -303,6 +303,9 @@ export function createHandler(o: ApiOptions): (req: IncomingMessage, res: Server
   );
 
   // Continue in a copy instead of writing to a session another program holds.
+  route('POST', '/api/v1/sessions/{id}/restore', async ({ req, params }) =>
+    ok(await m.restore(params.id, await readJSON<{ mode?: string; cwd?: string; target?: string }>(req))),
+  );
   route('POST', '/api/v1/sessions/{id}/fork', async ({ req, params }) =>
     ok(await m.fork(params.id, await readJSON<{ title?: string; text?: string; images?: unknown }>(req)), 201),
   );

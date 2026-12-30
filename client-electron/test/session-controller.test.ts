@@ -266,3 +266,14 @@ test('a draining server that ignores Fast cannot silently confirm the change', a
   assert.match(c.notice.value ?? '', /Fast mode was not applied/);
   c.close();
 });
+
+test('restore clears the missing-folder marker and updates the open session', async () => {
+  const { c } = await open({ cwdExists: false });
+  servers.markFolderMissing('S', 's1');
+  answer = m => m === 'restore' ? { ok: true, value: summary({ cwd: '/new', cwdExists: true }) } : { ok: true, value: null };
+  await c.restore('directory', '/w', '/new');
+  assert.equal(c.summary.value?.cwd, '/new');
+  assert.equal(isViewOnly('S', c.summary.value!), false);
+  assert.equal(c.restoring.value, false);
+  c.close();
+});

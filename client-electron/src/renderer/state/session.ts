@@ -21,7 +21,7 @@ import type { Transcript } from '../transcript/transcript.ts';
 import type { FromWorker, ToWorker } from '../transcript/worker-protocol.ts';
 import { isBusy, isUnseen, stateLabel, status } from '../ui/status.ts';
 import { NetError } from './net-client.ts';
-import { checkFolder, isViewOnly, markFolderMissing, markSeen, net, servers, summaryOf, upsertSummary, watchSummary } from './servers.ts';
+import { clearFolderMissing, checkFolder, isViewOnly, markFolderMissing, markSeen, net, servers, summaryOf, upsertSummary, watchSummary } from './servers.ts';
 import { canForkSession, levelsFor, provider, scoped, type ScopedInfo } from '../composer/format.ts';
 import { SettingSteps } from '../composer/steps.ts';
 
@@ -509,6 +509,24 @@ export class SessionController {
     } catch (err) {
       this.notice.value = err instanceof NetError && err.status === 404 ? tr('That message was already sent.') : (err as Error).message;
       return false;
+    }
+  }
+
+  readonly restoring = signal(false);
+
+  async restore(mode: 'original' | 'main' | 'directory', cwd: string, target?: string): Promise<void> {
+    if (this.restoring.peek()) return;
+    this.restoring.value = true;
+    this.notice.value = null;
+    try {
+      const s = await net.call.restore(this.server, this.id, { mode, cwd, target });
+      clearFolderMissing(this.server, this.id);
+      upsertSummary(this.server, s);
+    } catch (err) {
+      this.notice.value = err instanceof NetError && err.status === 404
+        ? tr('Session unavailable or binaryd needs an update.') : (err as Error).message;
+    } finally {
+      this.restoring.value = false;
     }
   }
 

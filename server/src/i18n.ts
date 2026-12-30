@@ -96,6 +96,7 @@ const CATALOG = {
   worktreeDirty: 'Branch {branch} has uncommitted changes, so it cannot be switched; use a worktree instead',
   worktreeNameInvalid: 'Invalid worktree name: {name}',
   worktreeExists: 'Worktree already exists: {path}',
+  restoreUnavailable: 'Only local Claude sessions with a missing folder can be restored. Refresh the session and try again.',
   gitFailed: 'git failed: {detail}',
   envInvalid: 'Invalid environment variable: {name}',
   layoutInvalid: '{field} must be a list of names',

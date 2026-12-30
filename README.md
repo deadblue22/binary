@@ -336,6 +336,7 @@ Each mark in the left margin represents a user message. Hover to preview the que
 - Images in the conversation show as thumbnails; click to enlarge, then copy or "Open in Preview". The server caches images only in memory (48MB per session) and rereads them from the transcript after a restart; if they can't be read, "Image unavailable" is shown.
 
 ### View-only sessions
+- On Mac, **Restore session** in the missing-folder bar lets a Claude session use another existing absolute path on the server. For a missing `.claude/worktrees/<name>`, it can also recreate the original path on the recorded local branch (defaults to `claude/<name>`) or on a new branch from freshly fetched `origin/main`. This keeps the session ID and history. Git cannot recover uncommitted files this way. SSH mirrors remain read-only.
 - Sessions the Claude desktop app runs on other machines over SSH (it mirrors their transcripts locally, so they appear in the list too), and sessions whose working directory no longer exists on this server, are view-only: the sidebar row has a marker at the end (a globe for SSH, an eye for a missing directory), the message box is replaced by a read-only note, and the info panel shows the location.
 - To work with sessions on an SSH machine, deploy binaryd on that machine (see "Managing remote servers").
 

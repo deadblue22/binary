@@ -124,6 +124,7 @@ export interface NetCalls {
   respond(server: string, session: string, request: string, decision: Decision): void;
   /** DELETE /sessions/{id}/queue/{qid}: takes back a queued message (404: it was already sent). */
   cancelQueued(server: string, session: string, queued: string): void;
+  restore(server: string, session: string, req: { mode: 'original' | 'main' | 'directory'; cwd: string; target?: string }): Summary;
   /** POST /sessions/{id}/fork `{title?, text?, images?}`: the copy's summary (404 / 405 from older servers). */
   fork(server: string, session: string, req: ForkRequest): Summary;
   /** POST /sessions/{id}/takeover: ends the turn another program runs and makes this server the holder. */

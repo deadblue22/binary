@@ -4,8 +4,8 @@
 
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { lstatSync, appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { basename, isAbsolute, dirname, join, relative, resolve } from 'node:path';
 import { LocalizedError, T } from './i18n.js';
 
 function git(dir: string, args: string[], timeoutMs = 20_000): Promise<string> {
@@ -150,4 +150,30 @@ export async function switchBranch(dir: string, branch: string): Promise<void> {
   } catch (err) {
     throw new LocalizedError(T('gitFailed', { detail: (err as Error).message }));
   }
+}
+
+/** Recreate only a missing, direct child of the repository's Claude worktree folder. */
+export async function restoreWorktree(cwd: string, original: string | undefined, fresh: boolean): Promise<string> {
+  const root = dirname(dirname(dirname(cwd)));
+  const name = basename(cwd);
+  checkName(name);
+  if (cwd !== join(root, '.claude/worktrees', name) || !isAbsolute(cwd) ||
+      (await git(root, ['rev-parse', '--show-toplevel'])).trim() !== root) {
+    throw new Error('Expected a repository/.claude/worktrees/name path');
+  }
+  for (const path of [join(root, '.claude'), dirname(cwd), cwd]) {
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (stat && (path === cwd || !stat.isDirectory())) throw new Error('Cannot restore over ' + path);
+  }
+  if (fresh) {
+    const branch = 'claude/' + worktreeName(name);
+    await git(root, ['fetch', '--no-tags', 'origin', 'refs/heads/main:refs/remotes/origin/main'], 120_000);
+    await git(root, ['worktree', 'add', '-b', branch, cwd, 'refs/remotes/origin/main'], 120_000);
+    return branch;
+  }
+  const branch = original || 'claude/' + name;
+  await git(root, ['check-ref-format', '--branch', branch]);
+  await git(root, ['show-ref', '--verify', '--quiet', 'refs/heads/' + branch]);
+  await git(root, ['worktree', 'add', cwd, branch], 120_000);
+  return branch;
 }

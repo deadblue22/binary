@@ -8,7 +8,7 @@ import type { Summary } from '../../shared/wire.ts';
 import type { SessionController } from '../state/session.ts';
 import { isViewOnly, servers } from '../state/servers.ts';
 import { bridge, hasBridge } from '../ui/bridge.ts';
-import { AgentIcon, Button, confirm, Icon } from '../ui/kit.ts';
+import { AgentIcon, Button, confirm, Icon, prompt, showMenu } from '../ui/kit.ts';
 import { agentName, agentOf, agentStatusLabel, bottomKind, canStart, provider, statusText } from '../composer/format.ts';
 
 export { bottomKind };
@@ -22,15 +22,43 @@ export function BottomBar({ ctl, attachments }: { ctl: SessionController; attach
   const info = servers.value.find((x) => x.view.id === ctl.server)?.info;
   const kind = bottomKind(!!s && isViewOnly(ctl.server, s), canStart(info, provider(s)), s);
   switch (kind) {
-    case 'viewOnly': return <ViewOnlyBar s={s!} home={info?.home} />;
+    case 'viewOnly': return <ViewOnlyBar ctl={ctl} s={s!} home={info?.home} />;
     case 'agentUnavailable': return <AgentUnavailableBar ctl={ctl} />;
     case 'handoff': return <HandoffBar ctl={ctl} s={s!} />;
     default: return <Composer key={ctl.server + "\n" + ctl.id} ctl={ctl} attachments={attachments} />;
   }
 }
 
+async function restoreMenu(ctl: SessionController, s: Summary, at: Element) {
+  const cwd = s.cwd;
+  if (!cwd) return;
+  const worktree = /\/\.claude\/worktrees\/([^/]+)$/.exec(cwd);
+  const branch = s.gitBranch || 'claude/' + worktree?.[1];
+  const choice = await showMenu([
+    ...(worktree ? [
+      { id: 'original', label: tr('Restore original worktree') },
+      { id: 'main', label: tr('Create a new branch from origin/main') },
+    ] : []),
+    { id: 'directory', label: tr('Use another folder') },
+  ], at);
+  if (choice === 'directory') {
+    const path = await prompt({
+      title: tr('Use another folder'), message: tr('Enter an existing absolute path on the server. The session will use this folder for future messages.'),
+      placeholder: '/home/…', confirm: tr('Restore session'), valid: v => v.trim().startsWith('/'),
+    });
+    if (path?.trim()) await ctl.restore(choice, cwd, path.trim());
+  } else if (choice === 'original' || choice === 'main') {
+    const ok = await confirm({
+      message: choice === 'original' ? tr('Restore worktree on {0}?', branch) : tr('Fetch origin/main and create a new branch?'),
+      detail: cwd + '\n' + tr('Uncommitted files cannot be recovered.'),
+      confirm: tr('Restore session'),
+    });
+    if (ok) await ctl.restore(choice, cwd);
+  }
+}
+
 /** Replaces the composer for sessions run over SSH, or whose folder is gone. */
-function ViewOnlyBar({ s, home }: { s: Summary; home?: string }) {
+function ViewOnlyBar({ ctl, s, home }: { ctl: SessionController; s: Summary; home?: string }) {
   const host = s.sshHost;
   return (
     <div class="bottom-bar-wrap">
@@ -44,6 +72,10 @@ function ViewOnlyBar({ s, home }: { s: Summary; home?: string }) {
               : tr("Its folder {0} no longer exists (for example, a removed worktree), so it can't be resumed here.", tildePath(s.cwd, home))}
           </div>
         </div>
+        {!host && s.cwd && provider(s) === 'claude' &&
+          <Button disabled={ctl.restoring.value} onClick={e => void restoreMenu(ctl, s, e.currentTarget)}>
+            {ctl.restoring.value ? tr('Restoring…') : tr('Restore session')}
+          </Button>}
       </div>
     </div>
   );

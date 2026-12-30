@@ -92,9 +92,9 @@ export class ApiClient {
     };
   }
 
-  private async send(method: string, path: string, query: Query | undefined, body: string | undefined): Promise<Response> {
+  private async send(method: string, path: string, query: Query | undefined, body: string | undefined, timeoutMs = this.timeoutMs): Promise<Response> {
     const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), this.timeoutMs);
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
     try {
       return await this.fetch(this.url(path, query), {
         method,
@@ -110,9 +110,9 @@ export class ApiClient {
   }
 
   /** A JSON request; throws ApiError with the server's message on failure. */
-  async request<T>(method: string, path: string, opts: { query?: Query; body?: unknown } = {}): Promise<T> {
+  async request<T>(method: string, path: string, opts: { query?: Query; body?: unknown; timeoutMs?: number } = {}): Promise<T> {
     const body = opts.body !== undefined ? JSON.stringify(opts.body) : method === 'POST' ? '{}' : undefined;
-    const res = await this.send(method, path, opts.query, body);
+    const res = await this.send(method, path, opts.query, body, opts.timeoutMs);
     let text: string;
     try {
       text = await res.text();

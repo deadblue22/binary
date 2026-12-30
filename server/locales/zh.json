@@ -80,6 +80,7 @@
  "worktreeDirty": "分支 {branch} 上有未提交的改动，不能切换分支；可以改用 worktree",
  "worktreeNameInvalid": "worktree 名称不合法: {name}",
  "worktreeExists": "worktree 已存在: {path}",
+ "restoreUnavailable": "仅可恢复本机工作目录缺失的 Claude 会话。请刷新会话后重试。",
  "gitFailed": "git 命令失败: {detail}",
  "envInvalid": "环境变量不合法: {name}",
  "layoutInvalid": "{field} 必须是名称列表",

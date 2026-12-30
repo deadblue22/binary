@@ -377,6 +377,11 @@ export class NetCore {
       cancelQueued: async (server, session, queued) => {
         await this.api(server).request('DELETE', `/sessions/${sid(session)}/queue/${sid(queued)}`);
       },
+      restore: async (server, session, req) => {
+        const s = await this.api(server).request<Summary>('POST', `/sessions/${sid(session)}/restore`, { body: req, timeoutMs: 260_000 });
+        this.onStreamSummary(server, s);
+        return s;
+      },
       fork: async (server, session, req: ForkRequest) => {
         const body: ForkRequest = {};
         if (req.title) body.title = req.title;
