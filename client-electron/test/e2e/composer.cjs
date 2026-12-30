@@ -32,9 +32,11 @@ exports.run = async ({ win, evaluate }) => {
       await sleep(50);
     }
   }
-  async function click(selectorCode) {
+  async function click(selectorCode, dx = 0, dy = 0) {
     const r = await js(`const el = ${selectorCode}; if (!el) return null; const b = el.getBoundingClientRect(); return { x: Math.round(b.left + Math.min(b.width / 2, 60)), y: Math.round(b.top + b.height / 2) };`);
     if (!r) throw new Error('nothing to click: ' + selectorCode);
+    r.x += dx;
+    r.y += dy;
     wc.sendInputEvent({ type: 'mouseMove', x: r.x, y: r.y });
     wc.sendInputEvent({ type: 'mouseDown', x: r.x, y: r.y, button: 'left', clickCount: 1 });
     wc.sendInputEvent({ type: 'mouseUp', x: r.x, y: r.y, button: 'left', clickCount: 1 });
@@ -245,13 +247,29 @@ exports.run = async ({ win, evaluate }) => {
 
   // 3. Attach by paste (an image on the clipboard, no Finder files) and by a drop on the whole view (a document).
   await js(`C.setClipboardFiles(async () => []); return true`);
-  await js(`
+  const pasteImage = () => js(`
     const c = new OffscreenCanvas(300, 200); const g = c.getContext('2d'); g.fillStyle = '#3a7'; g.fillRect(0, 0, 300, 200); g.fillStyle = '#fff'; g.fillRect(40, 40, 80, 60);
     const blob = await c.convertToBlob({ type: 'image/png' });
     const dt = new DataTransfer(); dt.items.add(new File([blob], 'image.png', { type: 'image/png' }));
     const ta = ${box}; ta.focus(); ta.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); return true`);
+  await pasteImage();
   await until('pasted image in the strip', `return document.querySelectorAll('.strip-item img').length === 1`);
   if (await value()) throw new Error('the image paste typed text');
+  await pasteImage();
+  await until('two attachments', `return document.querySelectorAll('.strip-item img').length === 2`);
+  const remove = `document.querySelector('.strip-remove')`;
+  if (!await js(`const b = ${remove}, r = b.getBoundingClientRect(), strip = b.closest('.strip').getBoundingClientRect();
+    return r.width >= 30 && r.height >= 30 && r.top >= strip.top &&
+      r.right <= b.closest('.strip-item').nextElementSibling.getBoundingClientRect().left &&
+      parseFloat(getComputedStyle(b.querySelector('svg')).strokeWidth) > 0`))
+    throw new Error('attachment remove target clipped, overlapping or missing its cross');
+  // Hit the transparent padding over the image, outside the visible badge.
+  await click(remove, -12, 10);
+  await until('removed one image', `return document.querySelectorAll('.strip-item img').length === 1 && !document.querySelector('.image-viewer')`);
+  await click(`document.querySelector('.strip-item .pending-image')`);
+  await until('thumbnail center opens preview', `return !!document.querySelector('.image-viewer')`);
+  key('Escape');
+  await until('thumbnail preview closed', `return !document.querySelector('.image-viewer')`);
   await js(`
     const dt = new DataTransfer(); dt.items.add(new File(['# Notes\\nshort'], 'notes.md', { type: 'text/markdown' }));
     const el = document.querySelector('main.detail'); el.dispatchEvent(new DragEvent('dragenter', { dataTransfer: dt, bubbles: true, cancelable: true })); return true`);

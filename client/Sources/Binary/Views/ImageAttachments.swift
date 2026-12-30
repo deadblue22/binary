@@ -181,30 +181,36 @@ struct AttachmentStrip: View {
 
     var body: some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 8) {
+            HStack(spacing: 0) {
                 ForEach(images) { img in
                     thumb(img)
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.c.border))
+                        .contentShape(Rectangle())
                         .onTapGesture { if img.thumbnail != nil { preview = img } }
+                        // Keep the entire remove target inside the tile and clear of its neighbour.
+                        .padding([.top, .trailing], 16)
                         .overlay(alignment: .topTrailing) {
                             Button {
                                 images.removeAll { $0.id == img.id }
                             } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 15))
-                                    .symbolRenderingMode(.palette)
-                                    .foregroundStyle(.white, Color.black.opacity(0.65))
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 24, height: 24)
+                                    .background(Color(white: 0.09).opacity(0.86), in: Circle())
+                                    .overlay(Circle().stroke(.white.opacity(0.55), lineWidth: 1))
+                                    .shadow(color: .black.opacity(0.22), radius: 2, y: 1)
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .offset(x: 5, y: -5)
+                            .accessibilityLabel(tr("Remove"))
                             .help(tr("Remove"))
                         }
                         .help((img.name ?? img.mediaType) + " · " + ByteCountFormatter.string(fromByteCount: Int64(img.data.count), countStyle: .file))
                 }
             }
-            .padding(.top, 6)
-            .padding(.trailing, 6)
             .slimScrollers()
         }
         .scrollIndicators(.never)

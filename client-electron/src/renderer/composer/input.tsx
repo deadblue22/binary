@@ -281,7 +281,7 @@ export function AttachmentStrip({ attachments }: { attachments: Attachments }) {
   return (
     <>
       {!!list.length && (
-        <div class="strip">
+        <div class="strip attachment-strip">
           {list.map((a) => (
             <div key={a.id} class={cx('strip-item continuous', !a.thumb && 'doc')} title={`${a.name ?? a.mediaType} · ${fileSize(a.size)}`}>
               {a.thumb ? (
@@ -295,7 +295,7 @@ export function AttachmentStrip({ attachments }: { attachments: Attachments }) {
                 </>
               )}
               <button type="button" class="strip-remove" title={tr('Remove')} aria-label={tr('Remove')} onClick={() => attachments.remove(a.id)}>
-                <Icon name="xmark.circle.fill" size={15} />
+                <Icon name="xmark" size={16} />
               </button>
             </div>
           ))}
