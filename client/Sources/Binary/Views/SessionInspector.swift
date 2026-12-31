@@ -275,7 +275,7 @@ struct SessionInspector: View {
 
     @ViewBuilder
     private func tasksCard(_ s: SessionSummary) -> some View {
-        let children = conn.children(of: s.id).sorted(by: SidebarBuilder.sorter(.updated))
+        let children = conn.children(of: s.id).sorted(by: SidebarBuilder.sorter(.updated, on: conn))
         let agents = conn.subagents[s.id] ?? []
         let roster = agents.filter { $0.swarmState != "stopped" }
         let hasRoster = roster.contains { $0.swarmState != nil }

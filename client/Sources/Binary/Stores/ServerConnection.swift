@@ -74,6 +74,7 @@ final class ServerConnection: Identifiable {
     }
     private(set) var refreshingUsage = false
     @ObservationIgnored private var usageTask: Task<Void, Never>?
+    @ObservationIgnored private(set) var sidebarRecency = SidebarRecency()
     private(set) var sessions: [String: SessionSummary] = [:] {
         didSet {
             let names = Set(sessions.values.compactMap(\.group))
@@ -220,8 +221,7 @@ final class ServerConnection: Identifiable {
             if let ev = try? dec.decode(AgentList.self, from: data) { info?.agents = ev.agents }
         case "sessions":
             guard let ev = try? dec.decode(SessionsEvent.self, from: data) else { return }
-            sessions = Dictionary(ev.sessions.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-            saveSessions()
+            replaceSessions(ev.sessions)
         case "session":
             guard let ev = try? dec.decode(SessionEvent.self, from: data) else { return }
             upsert(ev.session)
@@ -246,6 +246,7 @@ final class ServerConnection: Identifiable {
             if let ev = try? dec.decode(ModelsEvent.self, from: data) { info?.models = ev.models }
         case "removed":
             guard let ev = try? dec.decode(RemovedEvent.self, from: data) else { return }
+            sidebarRecency.remove(ev.id)
             sessions[ev.id] = nil
             saveSessions()
         default:
@@ -253,10 +254,18 @@ final class ServerConnection: Identifiable {
         }
     }
 
+    func replaceSessions(_ snapshot: [SessionSummary]) {
+        let next = Dictionary(snapshot.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        sidebarRecency.replace(with: next)
+        sessions = next
+        saveSessions()
+    }
+
     /// Applies a summary we received from any stream (global or per-session).
     func upsert(_ s: SessionSummary) {
         let old = sessions[s.id]
         if old == s { return }
+        sidebarRecency.update(s)
         sessions[s.id] = s
         saveSessions()
     }

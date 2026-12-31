@@ -163,7 +163,7 @@ enum SessionActivity: CaseIterable, Hashable {
 
 /// Contiguous calendar ranges in descending activity order.
 struct ActivityPeriod: Identifiable {
-    enum Range { case today, yesterday, week, month, older }
+    enum Range: CaseIterable { case today, yesterday, week, month, older }
     let id: Range
     var items: [PlacedNode] = []
     var label: String {
@@ -182,7 +182,9 @@ struct ActivityPeriod: Identifiable {
             calendar.date(byAdding: .day, value: offset, to: today) ?? .distantPast
         }
         let yesterday = start(-1), week = start(-6), month = start(-29)
-        var result: [ActivityPeriod] = []
+        // A turn can start yesterday and still be updating today. Bucket by
+        // the actual update, retaining the stable order within each period.
+        var buckets: [Range: [PlacedNode]] = [:]
         for item in timeline {
             let date = item.node.session.updatedAt
             let range: Range
@@ -191,10 +193,11 @@ struct ActivityPeriod: Identifiable {
             else if date >= week { range = .week }
             else if date >= month { range = .month }
             else { range = .older }
-            if result.last?.id != range { result.append(ActivityPeriod(id: range)) }
-            result[result.count - 1].items.append(item)
+            buckets[range, default: []].append(item)
         }
-        return result
+        return Range.allCases.compactMap { range in
+            buckets[range].map { ActivityPeriod(id: range, items: $0) }
+        }
     }
 }
 
@@ -304,22 +307,61 @@ struct RowPlace: Equatable {
     var ancestors: [SessionRef]
 }
 
+/// One per server. Record the first update of a turn even if its row is
+/// hidden. Sorting itself must never mutate the keys it is comparing.
+struct SidebarRecency {
+    private struct Anchor {
+        let since: Date
+        let active: Bool
+        var seen: Date
+    }
+    private var anchors: [String: Anchor] = [:]
+
+    mutating func update(_ s: SessionSummary, now: Date = Date()) {
+        let state = s.shownState
+        let date = s.updatedAt
+        // During process startup updatedAt can still belong to yesterday's turn.
+        let recent = now.timeIntervalSince(date) < Format.justNow
+        let active = state == .starting ? recent : state.isBusy || state == .external
+        guard active || recent else {
+            remove(s.id)
+            return
+        }
+        // Preserve short bursts of idle updates as before. A running turn
+        // keeps its place even across long tool calls and approval waits.
+        if var old = anchors[s.id], old.active == active,
+           active || date.timeIntervalSince(old.seen) < Format.justNow {
+            old.seen = max(old.seen, date)
+            anchors[s.id] = old
+        } else {
+            anchors[s.id] = Anchor(since: date, active: active, seen: date)
+        }
+    }
+
+    mutating func remove(_ id: String) { anchors[id] = nil }
+
+    mutating func replace(with sessions: [String: SessionSummary]) {
+        anchors = anchors.filter { sessions[$0.key] != nil }
+        let now = Date()
+        for s in sessions.values { update(s, now: now) }
+    }
+
+    func date(for s: SessionSummary, now: Date) -> Date {
+        guard let a = anchors[s.id], a.active || now.timeIntervalSince(s.updatedAt) < Format.justNow else {
+            return s.updatedAt
+        }
+        return a.since
+    }
+}
+
 @MainActor
 enum SidebarBuilder {
     static let recentWindow: TimeInterval = 3 * 86400
 
     static func timeline(_ sections: [SidebarSection]) -> [PlacedNode] {
-        // The list's recency order, so "just now" sessions keep their place
-        // while they go on updating instead of trading places on every event.
-        let order = sorter(.updated)
-        return sections.flatMap { section in
+        sections.flatMap { section in
             (section.flat ?? []).map { PlacedNode(node: $0, conn: section.conn) }
-        }.sorted { lhs, rhs in
-            let a = lhs.node.session, b = rhs.node.session
-            if order(a, b) { return true }
-            if order(b, a) { return false }
-            return lhs.id.server.uuidString < rhs.id.server.uuidString
-        }
+        }.sorted(by: placedSorter(.updated))
     }
 
     /// `hits`: sessions whose messages match `query` (ContentSearch), by id.
@@ -347,7 +389,7 @@ enum SidebarBuilder {
         }
         let extraParents = mirrors.parents[conn.id] ?? [:]
         func parent(_ s: SessionSummary) -> String? { s.parentId ?? extraParents[s.id] }
-        let order = sorter(org.sort)
+        let order = sorter(org.sort, on: conn)
         let byProject = org.grouping == .project
 
         func node(_ s: SessionSummary) -> SidebarNode {
@@ -493,8 +535,8 @@ enum SidebarBuilder {
 
     static func merge(_ sections: [SidebarSection], org: SessionOrganizer) -> MergedSidebar? {
         guard !sections.contains(where: { $0.flat != nil }) else { return nil }
-        let order = sorter(org.sort)
-        func sorted(_ items: [PlacedNode]) -> [PlacedNode] { items.sorted { order($0.node.session, $1.node.session) } }
+        let order = placedSorter(org.sort)
+        func sorted(_ items: [PlacedNode]) -> [PlacedNode] { items.sorted(by: order) }
         var out = MergedSidebar()
         out.pinned = sorted(sections.flatMap { s in s.pinned.map { PlacedNode(node: $0, conn: s.conn) } })
         let inUse = sections.reduce(into: Set<String>()) { $0.formUnion($1.conn.groupNames) }
@@ -515,51 +557,31 @@ enum SidebarBuilder {
             || (s.group?.lowercased().contains(q) ?? false)
     }
 
-    /// A total order: many sessions share a timestamp (to the millisecond),
-    /// and the sessions come from a dictionary, so ties fall back to the id
-    /// to keep rows from trading places on every update.
-    static func sorter(_ sort: SessionSort) -> (SessionSummary, SessionSummary) -> Bool {
+    static func sorter(_ sort: SessionSort, on conn: ServerConnection) -> (SessionSummary, SessionSummary) -> Bool {
         let now = Date()
-        func recent(_ a: SessionSummary, _ b: SessionSummary) -> Bool {
-            let x = recency(a, now), y = recency(b, now)
-            if x.justNow != y.justNow { return x.justNow }
-            return x.at != y.at ? x.at > y.at : a.id < b.id
-        }
-        switch sort {
-        case .updated:
-            return recent
-        case .created:
-            return { $0.createdAt != $1.createdAt ? $0.createdAt > $1.createdAt : recent($0, $1) }
-        case .title:
-            return { a, b in
-                let r = a.title.localizedStandardCompare(b.title)
-                return r == .orderedSame ? recent(a, b) : r == .orderedAscending
-            }
-        case .project:
-            return { a, b in
-                let r = a.cwd.localizedStandardCompare(b.cwd)
-                return r == .orderedSame ? recent(a, b) : r == .orderedAscending
-            }
-        }
+        return { precedes($0, conn, $1, conn, sort: sort, now: now) }
     }
 
-    /// Sessions all shown as "just now" keep their order while they go on
-    /// updating, so two busy ones don't swap places on every update: each
-    /// sorts by when it last became "just now", not by its latest update.
-    private static var justNowSince: [String: (since: Date, seen: Date)] = [:]
+    private static func placedSorter(_ sort: SessionSort) -> (PlacedNode, PlacedNode) -> Bool {
+        let now = Date()
+        return { precedes($0.node.session, $0.conn, $1.node.session, $1.conn, sort: sort, now: now) }
+    }
 
-    private static func recency(_ s: SessionSummary, _ now: Date) -> (justNow: Bool, at: Date) {
-        let u = s.updatedAt
-        guard now.timeIntervalSince(u) < Format.justNow else {
-            justNowSince[s.id] = nil
-            return (false, u)
+    private static func precedes(_ a: SessionSummary, _ left: ServerConnection, _ b: SessionSummary, _ right: ServerConnection,
+                                 sort: SessionSort, now: Date) -> Bool {
+        switch sort {
+        case .updated: break
+        case .created:
+            if a.createdAt != b.createdAt { return a.createdAt > b.createdAt }
+        case .title, .project:
+            let r = sort == .title ? a.title.localizedStandardCompare(b.title) : a.cwd.localizedStandardCompare(b.cwd)
+            if r != .orderedSame { return r == .orderedAscending }
         }
-        if let e = justNowSince[s.id], u.timeIntervalSince(e.seen) < Format.justNow {
-            justNowSince[s.id] = (e.since, max(u, e.seen))
-            return (true, e.since)
-        }
-        justNowSince[s.id] = (u, u)
-        return (true, u)
+        let x = left.sidebarRecency.date(for: a, now: now)
+        let y = right.sidebarRecency.date(for: b, now: now)
+        if x != y { return x > y }
+        if a.id != b.id { return a.id < b.id }
+        return left.id.uuidString < right.id.uuidString
     }
 
     /// Where a session's row is drawn: the area holding it and the rows it is

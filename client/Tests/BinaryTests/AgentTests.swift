@@ -102,6 +102,80 @@ final class AgentTests: XCTestCase {
     }
 
     @MainActor
+    func testConcurrentTurnsKeepTheirOrderThroughPausesAndApprovals() {
+        let conn = ServerConnection(config: ServerConfig(name: "A", url: "http://localhost", token: "test"))
+        let org = SessionOrganizer(fileURL: nil)
+        let now = Date()
+        var first = session("codex"), second = session("agy")
+        func update(_ s: inout SessionSummary, _ secondsAgo: Double, _ state: String = "running") {
+            s.state = state
+            s.live = true
+            s.updatedAt = now.addingTimeInterval(-secondsAgo)
+            conn.upsert(s)
+        }
+        func rows() -> [String] { shownIDs(SidebarBuilder.build(conn, org: org, query: "")) }
+        update(&first, 360)
+        update(&second, 300)
+        let initial = [second.id, first.id]
+        XCTAssertEqual(rows(), initial)
+        update(&first, 220, "waiting")
+        XCTAssertEqual(rows(), initial)
+        update(&second, 120)
+        update(&first, 50)
+        XCTAssertEqual(rows(), initial)
+        update(&second, 15)
+        update(&first, 5)
+        XCTAssertEqual(rows(), initial)
+        conn.replaceSessions([first, second])
+        XCTAssertEqual(rows(), initial)
+        XCTAssertEqual(shownIDs(SidebarBuilder.build(conn, org: org, query: "Review", activity: [.running])), initial)
+        update(&first, 3, "idle")
+        XCTAssertEqual(rows(), [first.id, second.id])
+        update(&first, 2)
+        update(&second, 0)
+        XCTAssertEqual(rows(), [first.id, second.id])
+        conn.replaceSessions([first])
+        conn.replaceSessions([first, second])
+        XCTAssertEqual(rows(), [second.id, first.id])
+    }
+
+    func testStartingAnOldSessionUsesTheNewTurnTimestamp() {
+        let now = Date()
+        var order = SidebarRecency()
+        var s = session(nil)
+        s.state = "starting"
+        s.updatedAt = now.addingTimeInterval(-86400)
+        order.update(s, now: now)
+        s.state = "running"
+        s.updatedAt = now
+        order.update(s, now: now)
+        XCTAssertEqual(order.date(for: s, now: now), now)
+    }
+
+    @MainActor
+    func testConcurrentTurnsWithMatchingIDsOnDifferentServers() {
+        let a = ServerConnection(config: ServerConfig(name: "A", url: "http://localhost", token: "test"))
+        let b = ServerConnection(config: ServerConfig(name: "B", url: "http://localhost", token: "test"))
+        let org = SessionOrganizer(fileURL: nil)
+        var s = session(nil)
+        s.tag = "Tasks"
+        s.state = "running"
+        s.live = true
+        s.updatedAt = Date().addingTimeInterval(-180)
+        a.upsert(s)
+        s.updatedAt.addTimeInterval(60)
+        b.upsert(s)
+        func sections() -> [SidebarSection] { [a, b].map { SidebarBuilder.build($0, org: org, query: "") } }
+        func group() -> [UUID]? { SidebarBuilder.merge(sections(), org: org)?.groups.first?.items.map(\.id.server) }
+        XCTAssertEqual(group(), [b.id, a.id])
+        s.updatedAt = Date()
+        a.upsert(s)
+        XCTAssertEqual(group(), [b.id, a.id])
+        org.activityView = true
+        XCTAssertEqual(SidebarBuilder.timeline(sections()).map(\.id.server), [b.id, a.id])
+    }
+
+    @MainActor
     func testRunningFilterAndTimelineAcrossServers() throws {
         let a = ServerConnection(config: ServerConfig(name: "A", url: "http://localhost", token: "test"))
         let b = ServerConnection(config: ServerConfig(name: "B", url: "http://localhost", token: "test"))
@@ -176,6 +250,9 @@ final class AgentTests: XCTestCase {
         XCTAssertEqual(periods.map(\.id), [.today, .yesterday, .week, .month, .older])
         XCTAssertEqual(periods.map { $0.items.count }, [1, 1, 2, 2, 1])
         XCTAssertEqual(ActivityPeriod.split([rows[0], rows[6]], now: now, calendar: calendar).map(\.id), [.today, .older])
+        let mixed = ActivityPeriod.split([rows[2], rows[0], rows[3]], now: now, calendar: calendar)
+        XCTAssertEqual(mixed.map(\.id), [.today, .week])
+        XCTAssertEqual(mixed.last?.items.map(\.id), [rows[2].id, rows[3].id])
     }
 
     func testTerminalUsesNativeSessionID() {
