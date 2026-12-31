@@ -97,22 +97,30 @@ export class Push {
   }
 
   agent(n: Notice, badge?: number) {
-    void this.send(n, badge)
-      .catch(() => this.log('APNs: cannot read device registrations'));
-  }
-
-  private async send(notice: Notice, badge?: number) {
-    const kind = notice.priority === 'high' ? 'urgent' : 'agent';
-    for (const d of this.devices()) {
+    const kind = n.priority === 'high' ? 'urgent' : 'agent';
+    this.send(d => {
       // Device opt-in only. Never send raw session data to APNs.
       const label = labels[d.lang][kind];
       const alert = d.agentPreviews
-        ? { title: label, subtitle: notice.title, body: notice.message }
+        ? { title: label, subtitle: n.title, body: n.message }
         : label;
-      const payload = JSON.stringify({
-        aps: { alert, sound: 'default', badge }, server: d.server, session: notice.session,
-        agentNotification: notice.id,
-      });
+      return {
+        aps: { alert, sound: 'default', badge }, server: d.server, session: n.session,
+        agentNotification: n.id,
+      };
+    });
+  }
+
+  badge(count: number) {
+    this.send(() => ({ aps: { badge: count } }));
+  }
+
+  private send(message: (d: Device) => object) {
+    let devices: Device[];
+    try { devices = this.devices(); }
+    catch { return this.log('APNs: cannot read device registrations'); }
+    for (const d of devices) {
+      const payload = JSON.stringify(message(d));
       void this.notify(d.token, payload).then(reason => {
         if (reason === 'Success') return;
         if (['Unregistered', 'BadDeviceToken', 'DeviceTokenNotForTopic'].includes(reason)) {

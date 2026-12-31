@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { Push } from '../src/push.js';
 import { SESSION_TOOLS, sessionToolDefs, type SessionToolHost } from '../src/tools.js';
 import { harness, waitFor } from './helpers.js';
 
@@ -114,19 +117,32 @@ test('Claude notify_user: own session, no recipient input, bounded alerts, no re
   assert.equal(notices.length, 1);
 });
 
-test('a notification from a draining runtime is forwarded only once, without another APNs request', async t => {
+test('a draining runtime updates the badge without another alert, and reads clear it on all devices', async t => {
   const h = await harness();
   t.after(() => h.close());
   const m = h.manager;
   const { id } = await m.create({ cwd: h.cwd });
   const input = { title: 'Check', message: 'Ready' };
   const n = { ...input, id: 'a', session: id, at: Date.now() };
+  const payloads: unknown[] = [];
+  const push = new Push('test', join(h.root, 'devices.json'), async (_, payload) => {
+    payloads.push(JSON.parse(payload));
+    return 'Success';
+  }, assert.fail);
+  Object.assign(m, { push });
+  push.register({ server: randomUUID(), token: '01'.repeat(32), agentPreviews: true }, 'en', false);
   const sent: string[] = [];
   m.subscribeGlobal((type, data) => {
     if (type === 'agentNotification') sent.push(data);
     return true;
   });
-  for (let i = 0; i < 2; i++) m.notices.import([n], notice => m.emitNotice(notice));
+  const snapshot = [n, { ...n, id: 'b', title: 'Another' }];
+  for (let i = 0; i < 2; i++) m.importNotices(snapshot);
   assert.match(m.notifyUser(id, input), /Duplicate/);
-  assert.equal(sent.length, 1);
+  assert.equal(sent.length, 2);
+  m.readNotifications(['a']);
+  m.readNotifications(['a']);
+  m.readNotifications(['b']);
+  m.importNotices(snapshot);
+  assert.deepEqual(payloads, [2, 1, 0].map(badge => ({ aps: { badge } })));
 });

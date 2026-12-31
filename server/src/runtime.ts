@@ -22,7 +22,7 @@ export async function runtime(id: string, m: Manager, handler: RequestListener) 
   });
   const sync = (data: Snapshot) => {
     m.importUsage(data.usage);
-    m.notices.import(data.notices ?? [], n => m.emitNotice(n));
+    m.importNotices(data.notices ?? []);
     const sums: Summary[] = [];
     for (const { summary, record } of data.sessions) {
       if (record) m.store.importSession(record);

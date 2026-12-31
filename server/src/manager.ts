@@ -1410,12 +1410,27 @@ export class Manager implements SessionHost, SessionToolHost {
     if (Date.now() - n.at < 30_000) this.broadcastGlobal(event('agentNotification', n));
   }
 
+  // A draining runtime sends the alert, but only the active inbox can
+  // supply its badge. Coalesce the whole snapshot without repeating alerts.
+  importNotices(notices: Notice[]) {
+    const before = this.store.unread().length;
+    this.notices.import(notices, n => this.emitNotice(n));
+    if (this.store.unread().length !== before) this.syncBadge();
+  }
+
+  private syncBadge() {
+    if (this.store.active) this.push?.badge(this.store.unread().length);
+  }
+
   private inboxEvent(): Event {
     return event('notificationInbox', { unread: this.store.unread() });
   }
 
   readNotifications(ids: string[]) {
-    if (this.store.readNotifications(new Set(ids))) this.broadcastGlobal(this.inboxEvent());
+    if (this.store.readNotifications(new Set(ids))) {
+      this.broadcastGlobal(this.inboxEvent());
+      this.syncBadge();
+    }
     return { ok: true };
   }
 
