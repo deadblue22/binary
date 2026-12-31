@@ -168,6 +168,15 @@ exports.run = async ({ win: first, shell, openSettings }) => {
   // 6. Notifications (recorded by the hook) and the badge.
   const sink = shell.sink;
   const { E2E_DIRECT: direct, E2E_FROM_BELL: fromBell, E2E_FROM_ALERT: fromAlert } = process.env;
+  // These rows share a title. Check each session's badge independently, including
+  // changes to a mounted row with no change in its summary.
+  const rowBell = async (id, count) => {
+    await js(`B.listView().scrollTo({ server: B.servers.value[0].view.id, session: ${JSON.stringify(id)} }); return true`);
+    await page('session bell ' + count, `const row = [...document.querySelectorAll('.lrow.session')].find(e => e._row?.node.s.id === ${JSON.stringify(id)});
+      if (!row) return false;
+      const bells = row.querySelectorAll('.session-bell');
+      return ${count} ? bells.length === 1 && bells[0].title.includes('${count} unread') && bells[0].getBoundingClientRect().width > 0 : !bells.length`);
+  };
   const servers = readJson('servers.json');
   const api = async (method, p, body) => {
     const r = await fetch(`${servers[0].url}/api/v1${p}`, { method, headers: { Authorization: `Bearer ${servers[0].token}`, 'Content-Type': 'application/json', 'X-Binary-Agents': '1' }, body: body ? JSON.stringify(body) : undefined });
@@ -178,6 +187,7 @@ exports.run = async ({ win: first, shell, openSettings }) => {
   await page('chat open', `return B.session()?.loaded.value`);
   await api('POST', `/sessions/${chat}/messages`, { text: 'please ask permission', steer: false });
   await until('unread badge excludes pending approval', () => sink.badge === 7);
+  await rowBell(chat, 0);
   await page('permission card', `return !!document.querySelector('.perm-card')`, 20000);
   await js(`[...document.querySelectorAll('.perm-card button')].find((b) => b.textContent === 'Allow').click(); return true`);
 
@@ -188,17 +198,24 @@ exports.run = async ({ win: first, shell, openSettings }) => {
   await js("window.dispatchEvent(new Event('blur'))");
   await js(`B.select({ server: B.servers.value[0].view.id, session: ${JSON.stringify(direct)} }); return true`);
   await page('background session loaded', `return B.session()?.id === ${JSON.stringify(direct)} && B.session().loaded.value`);
+  await rowBell(direct, 2);
+  await shot('session-bells');
   if (sink.badge !== 7) throw new Error('background loading marked notices read');
   await js("window.dispatchEvent(new Event('focus'))");
   await until('viewing a session reads both its notices and leaves other sessions alone', () => sink.badge === 5);
+  await rowBell(direct, 0);
+  await rowBell(fromBell, 3);
   await js("document.querySelector('.sb-bell').click()");
   await page('inbox list', "return document.querySelectorAll('.inbox-item').length === 5");
   await shot('inbox');
   await js("document.querySelector('.inbox-read').click()");
   await until('read one', () => sink.badge === 4);
+  await rowBell(fromBell, 2);
   await js("B.select(null); return true");
   await page('open unread notice', "const b = document.querySelector('.inbox-open:not(:disabled)'); if (b) b.click(); return !!b");
   await until('opening from the inbox reads the remaining notices for that session', async () => (await sel()) === fromBell && sink.badge === 2);
+  await rowBell(fromBell, 0);
+  await rowBell(fromAlert, 1);
   log('only agent notifications count, viewing a session reads its notices together');
 
   await js('B.select(null); return true');

@@ -19,6 +19,7 @@ struct SessionListRow: View {
     let onToggle: () -> Void
     @Environment(\.theme) private var theme
     @Environment(SessionOrganizer.self) private var org
+    @Environment(ServerStore.self) private var store
 
     /// Leading inset of a row nested `depth` levels down.
     static func indent(_ depth: Int) -> CGFloat { CGFloat(depth) * 6 }
@@ -121,6 +122,14 @@ struct SessionListRow: View {
             .font(font.weight(pending > 0 || unseen ? .semibold : .regular))
             .foregroundStyle(theme.c.text)
             .lineLimit(1)
+        if let count = store.connection(node.ref.server)?.unreadBySession[node.ref.session] {
+            Image(systemName: "bell.fill")
+                .font(.system(size: theme.size(.caption)))
+                .foregroundStyle(theme.c.focus)
+                .fixedSize()
+                .accessibilityLabel(tr("Unread notifications"))
+                .accessibilityValue(tr("\(count) unread"))
+        }
         if node.pinned { marker("pin.fill") }
         if node.archived { marker("archivebox") }
         if viewOnly { marker(s.sshHost == nil ? "eye" : "network") }

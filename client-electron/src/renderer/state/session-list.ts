@@ -388,7 +388,7 @@ export interface SessionRef {
   agent?: string;
 }
 
-const keyOf = (server: string, id: string) => server + '\n' + id;
+export const keyOf = (server: string, id: string) => server + '\n' + id;
 
 function lowerBound(list: Node[], k: Key, cmp: Cmp): number {
   let lo = 0;

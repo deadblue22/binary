@@ -4,13 +4,13 @@
 // notice bar.
 
 import { useEffect, useRef } from 'preact/hooks';
-import { effect } from '@preact/signals';
+import { computed, effect } from '@preact/signals';
 import { tr } from '../../shared/i18n.ts';
 import type { MenuItemSpec } from '../../shared/menu.ts';
 import { list, listVersion, net, organizer, scheduleList, servers } from '../state/servers.ts';
 import { pick, searchRequest, selection } from '../state/navigation.ts';
 import { sidebarProjects } from '../state/sidebar-projects.ts';
-import type { ListRow } from '../state/session-list.ts';
+import { keyOf, type ListRow } from '../state/session-list.ts';
 import { SessionListView } from './list-view.ts';
 import { NotificationInbox } from './notification-inbox.tsx';
 import { FilterBar } from './filter-bar.tsx';
@@ -122,6 +122,19 @@ function onRow(row: ListRow, act: string, e: MouseEvent | KeyboardEvent): void {
   }
 }
 
+// The inbox can change without any session summary changing. Index it once
+// for the visible rows and for rows recycled while scrolling.
+const unreadBySession = computed(() => {
+  const counts = new Map<string, number>();
+  for (const server of servers.value) {
+    for (const note of server.unread ?? []) {
+      const key = keyOf(server.view.id, note.session);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+  }
+  return counts;
+});
+
 export function Sidebar() {
   const host = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
@@ -129,6 +142,7 @@ export function Sidebar() {
     const view = new SessionListView(host.current!, list, {
       selected: () => selection.peek(),
       batch: () => c.batch.peek(),
+      unreadCount: n => unreadBySession.peek().get(n.key) ?? 0,
       serverName: (id) => list.server(id)?.name ?? '',
       serverStatus: (id) => servers.peek().find((x) => x.view.id === id)?.status ?? { kind: 'connecting' },
       serverInfo: (id) => servers.peek().find((x) => x.view.id === id)?.info,

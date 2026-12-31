@@ -2,6 +2,23 @@ import XCTest
 @testable import BinaryShared
 
 final class MobileParityTests: XCTestCase {
+    @MainActor
+    func testSessionNotificationCountsFollowTheInboxOnEachServer() {
+        let a = ServerConnection(config: ServerConfig(name: "A", url: "http://localhost", token: "test"))
+        let b = ServerConnection(config: ServerConfig(name: "B", url: "http://localhost", token: "test"))
+        let notices = ["one", "one", "two"].map {
+            AgentNotification(at: 1, id: UUID().uuidString, session: $0, title: "Review", message: "Ready", priority: nil)
+        }
+        a.replaceInbox(notices)
+        b.replaceInbox([notices[0]])
+        XCTAssertEqual(a.unreadBySession, ["one": 2, "two": 1])
+        a.replaceInbox(Array(notices.dropFirst()))
+        XCTAssertEqual(a.unreadBySession, ["one": 1, "two": 1])
+        a.replaceInbox([])
+        XCTAssertTrue(a.unreadBySession.isEmpty)
+        XCTAssertEqual(b.unreadBySession, ["one": 1])
+    }
+
     func testFastRequiresBothServerAndModelSupport() throws {
         let fast = ModelInfo(value: "m", displayName: "M", supportsFastMode: true, isDefault: true)
         var info = ServerInfo(name: "", hostname: "", os: "", arch: "", version: "", claudePath: "",

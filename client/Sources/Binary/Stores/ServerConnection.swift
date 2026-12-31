@@ -91,6 +91,7 @@ final class ServerConnection: Identifiable {
     private(set) var supportsSubagents = true
 
     private(set) var unread: [AgentNotification] = []
+    private(set) var unreadBySession: [String: Int] = [:]
     @ObservationIgnored var onConnected: ((ServerConnection) -> Void)?
     @ObservationIgnored var onAgentNotification: ((ServerConnection, AgentNotification) -> Void)?
     @ObservationIgnored var onInboxChange: (() -> Void)?
@@ -205,6 +206,12 @@ final class ServerConnection: Identifiable {
         start()
     }
 
+    func replaceInbox(_ notices: [AgentNotification]) {
+        unread = notices
+        unreadBySession = notices.reduce(into: [:]) { $0[$1.session, default: 0] += 1 }
+        onInboxChange?()
+    }
+
     private func handle(_ data: Data) {
         let dec = WireDate.decoder
         guard let env = try? dec.decode(EventEnvelope.self, from: data) else { return }
@@ -224,8 +231,7 @@ final class ServerConnection: Identifiable {
         case "notificationInbox":
             struct Inbox: Decodable { var unread: [AgentNotification] }
             if let inbox = try? dec.decode(Inbox.self, from: data) {
-                unread = inbox.unread
-                onInboxChange?()
+                replaceInbox(inbox.unread)
             }
         case "agentNotification":
             if let ev = try? dec.decode(AgentNotification.self, from: data) { onAgentNotification?(self, ev) }

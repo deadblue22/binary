@@ -50,6 +50,7 @@ export interface ListHooks {
   selected(): SessionRef | null;
   /** Rows in the batch (⌘/⇧-click), as `server\nid`. */
   batch(): ReadonlySet<string>;
+  unreadCount(node: Node): number;
   serverName(id: string): string;
   serverStatus(id: string): ConnStatus;
   serverInfo(id: string): ServerInfo | undefined;
@@ -196,7 +197,7 @@ export class SessionListView {
       case 'session': {
         const n = r.node;
         const batched = c.batch.size > 1 && c.batch.has(n.key);
-        return `s${n.key}|${this.model.query}|${this.isSel(n, this.cursor)}|${n.version}|${r.depth}|${r.pos ? r.pos.isLast + r.pos.continues.join() : ''}|${this.isSel(n, c.sel)}|${batched}|${r.kids}|${r.childPending}|${r.expanded}|${r.expandable}|${r.tag && c.multi}|${r.pin}|${r.indent}|${relative(n.s.updatedAt, c.now)}|${c.dv}|${!!r.zone && r.zone === this.zone}`;
+        return `s${n.key}|${this.hooks.unreadCount(n)}|${this.model.query}|${this.isSel(n, this.cursor)}|${n.version}|${r.depth}|${r.pos ? r.pos.isLast + r.pos.continues.join() : ''}|${this.isSel(n, c.sel)}|${batched}|${r.kids}|${r.childPending}|${r.expanded}|${r.expandable}|${r.tag && c.multi}|${r.pin}|${r.indent}|${relative(n.s.updatedAt, c.now)}|${c.dv}|${!!r.zone && r.zone === this.zone}`;
       }
       case 'subagent': {
         const sel = !!c.sel && c.sel.agent === r.info.id && c.sel.session === r.session && c.sel.server === r.server;
@@ -377,6 +378,11 @@ export class SessionListView {
     if (n.archived) html += icon('archivebox', { size: 11, class: 'meta-icon' });
     if (viewOnly) html += `<span class="meta-icon" title="${esc(viewOnlyText(s))}">${icon(s.sshHost ? 'network' : 'eye', { size: 11 })}</span>`;
     if (r.tag && c.multi) html += `<span class="stag">${esc(this.hooks.serverName(n.server))}</span>`;
+    const unread = this.hooks.unreadCount(n);
+    if (unread) {
+      const label = esc(tr('Unread notifications') + ' · ' + tr('{0} unread', unread));
+      html += `<span class="session-bell" role="img" aria-label="${label}" title="${label}">${icon('bell', { size: 13 })}</span>`;
+    }
     if (unseen && pending > 0) html += `<span class="ind unseen${lit ? ' lit' : ''}"></span>`;
     let slot = '';
     if (pending > 0) slot = `<span class="ind badge">${pending}</span>`;
