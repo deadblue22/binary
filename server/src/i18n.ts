@@ -22,6 +22,8 @@ const CATALOG = {
   upgradeUnsupported: 'This agent cannot be upgraded from Binary',
   upgradeBundledClaude: 'Managed by Binary (bundled with the Agent SDK)',
   upgradeFailed: 'Upgrade failed ({detail})',
+  sdkIncompatible: 'SDK {version} requires a compatible Binary release',
+  sdkUpdateFailed: 'Could not update the Claude SDK. The current version is still running.',
   upgradeTimedOut: 'Upgrade timed out',
   upgradeCancelled: 'Upgrade cancelled',
   unsupportedAttachment: 'This agent does not support this attachment',

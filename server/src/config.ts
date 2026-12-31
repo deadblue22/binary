@@ -17,6 +17,7 @@ export interface ConfigFile {
   token: string;
   /** Claude Code executable for the SDK (default: the one bundled with the SDK). */
   claudePath?: string;
+  autoUpdateClaudeSdk?: boolean;
   agentPaths?: Partial<Record<'codex' | 'agy', string>>;
   agents?: Partial<Record<'claude' | 'codex' | 'agy', boolean>>;
   /** Stop claude processes idle this long; 0 keeps them until shutdown. */

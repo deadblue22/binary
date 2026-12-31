@@ -11,6 +11,9 @@ import type { Config } from './config.js';
 import { T, type Msg, type Text } from './i18n.js';
 
 export interface AgentUpgradeState {
+  sdkVersion?: string;
+  sdkBase?: string;
+  autoUpdate?: boolean;
   supported: boolean;
   reason?: Msg;
   status: 'idle' | 'checking' | 'upgrading' | 'done' | 'error';

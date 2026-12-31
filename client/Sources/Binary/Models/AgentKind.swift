@@ -38,6 +38,9 @@ struct AgentOptions: Codable, Hashable, Sendable {
 }
 
 struct AgentUpgradeInfo: Decodable, Equatable, Sendable {
+    var sdkVersion: String?
+    var sdkBase: String?
+    var autoUpdate: Bool?
     var supported: Bool
     var reason: String?
     var status: String

@@ -23,7 +23,7 @@ export interface Build {
 export function build(): Build {
   const hash = createHash('sha256');
   const files = readdirSync(join(root, 'dist/src')).filter(f => f.endsWith('.js')).sort();
-  const gateway = ['control.js', 'gateway.js', 'proxy.js', 'service.js', 'config.js'];
+  const gateway = ['control.js', 'gateway.js', 'proxy.js', 'service.js', 'config.js', 'sdk-update.js'];
   for (const f of gateway) hash.update(readFileSync(join(root, 'dist/src', f)));
   const revision = hash.copy().digest('hex').slice(0, 12);
   for (const f of files) hash.update(readFileSync(join(root, 'dist/src', f)));
@@ -44,6 +44,7 @@ export interface Snapshot {
 }
 
 export interface Runtime {
+  sdk?: string;
   id: string;
   pid: number;
   version: string;

@@ -64,6 +64,9 @@ export interface AgentInfo {
 
 /** An agent's update state (server agent-upgrade.ts AgentUpgradeState); progress arrives in `agents` events. */
 export interface AgentUpgrade {
+  sdkVersion?: string;
+  sdkBase?: string;
+  autoUpdate?: boolean;
   supported: boolean;
   reason?: string;
   status: 'idle' | 'checking' | 'upgrading' | 'done' | 'error';

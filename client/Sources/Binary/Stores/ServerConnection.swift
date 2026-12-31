@@ -41,6 +41,13 @@ final class ServerConnection: Identifiable {
         info?.agents = result.agents
     }
 
+    func configureClaudeSdk(autoUpdate: Bool? = nil) async throws {
+        let api = try requireAPI()
+        let body = autoUpdate.map { ["autoUpdate": $0] } ?? ["rollback": true]
+        let result: AgentList = try await api.send("PUT", "/agents/claude/sdk", body: body)
+        info?.agents = result.agents
+    }
+
     func checkUpdates(_ agent: AgentKind? = nil, force: Bool = false) async throws {
         let api = try requireAPI()
         let path = agent.map { "/agents/\($0.rawValue)/check-update" } ?? "/agents/check-updates"

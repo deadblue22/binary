@@ -278,6 +278,10 @@ test('agents: status labels, row detail and badge, buttons, hints, update outcom
   assert.equal(agentStatusLabel(undefined), 'Unavailable');
   const r = agentRow('codex', a({ version: '1.0', upgrade: { supported: true, status: 'idle', updateAvailable: true, latestVersion: '1.1' } }));
   assert.deepEqual([r.detail, r.badge, r.enabled], ['1.0', '→ 1.1', true]);
+  const sdk = agentRow('claude', a({ version: '2.1.355', upgrade: {
+    supported: true, status: 'idle', sdkVersion: '0.3.355', autoUpdate: true, latestVersion: '0.3.358', updateAvailable: true,
+  } }));
+  assert.deepEqual([sdk.detail, sdk.badge], ['2.1.355 · SDK 0.3.355', '→ SDK 0.3.358']);
   const current = agentRow('agy', a({ version: '1.6.3', upgrade: { supported: true, status: 'idle', latestVersion: '1.6.3', updateAvailable: false } }));
   assert.deepEqual([current.detail, current.badge], ['1.6.3 · Up to date', undefined]);
   assert.equal(agentRow('claude', a({ upgrade: { supported: false, status: 'idle', reason: 'Bundled' } })).detail, 'Managed by Binary');

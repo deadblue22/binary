@@ -166,6 +166,10 @@ export function AgentSettings({ initial }: { initial?: string }) {
           {AGENTS.map((kind) => {
             const a = agentOf(conn.info, kind);
             return a ? <AgentRowView key={kind} kind={kind} a={a} working={working} logOpen={logs.has(kind)} onToggleLog={() => toggleLog(kind)}
+              onSdk={(action) => {
+                setWorking(true);
+                void run(() => net.call.configureClaudeSdk(server, action)).finally(() => setWorking(false));
+              }}
               onCancel={() => void run(() => net.call.cancelAgentUpgrade(server, kind))}
               onUpdate={() => upgrade(kind)} onEnable={(on) => configure(kind, on)} /> : null;
           })}
@@ -211,10 +215,13 @@ function UpdateLog({ output }: { output?: string }) {
   return <pre ref={ref} class="as-log-text">{tail}</pre>;
 }
 
-function AgentRowView({ kind, a, working, logOpen, onToggleLog, onUpdate, onCancel, onEnable }: {
+function AgentRowView({ kind, a, working, logOpen, onToggleLog, onUpdate, onCancel, onEnable, onSdk }: {
   kind: AgentId; a: AgentInfo; working: boolean; logOpen: boolean; onToggleLog: () => void; onUpdate: () => void; onCancel: () => void; onEnable: (on: boolean) => void;
+  onSdk: (action: boolean | 'rollback') => void;
 }) {
   const r = agentRow(kind, a);
+  const sdk = kind === 'claude' ? a.upgrade : undefined;
+  const sdkBusy = working || r.upgrading || sdk?.status === 'checking';
   return (
     <div class={cx('as-row', working && 'busy')} data-agent={kind}>
       <div class="as-line">
@@ -231,6 +238,18 @@ function AgentRowView({ kind, a, working, logOpen, onToggleLog, onUpdate, onCanc
         {r.badge && <Button compact kind="primary" disabled={working} onClick={onUpdate}>{tr('Update')}</Button>}
         <Switch checked={r.enabled} help={agentName(kind)} disabled={working || r.toggleLocked} onChange={onEnable} />
       </div>
+      {sdk?.autoUpdate !== undefined && (
+        <div class="as-line as-sdk">
+          <span>{tr('Auto-update Claude SDK')}</span>
+          <span class="as-gap" />
+          {sdk.sdkBase && sdk.sdkBase !== sdk.sdkVersion && (
+            <button class="as-log-btn" type="button" disabled={sdkBusy || !r.enabled}
+              title={tr('Restoring the bundled SDK turns off automatic updates.')}
+              onClick={() => onSdk('rollback')}>{tr('Restore {0}', sdk.sdkBase)}</button>
+          )}
+          <Switch checked={sdk.autoUpdate} help={tr('Auto-update Claude SDK')} disabled={sdkBusy} onChange={onSdk} />
+        </div>
+      )}
       {r.command && <div class="as-hint selectable">{r.command.text}</div>}
       {r.error && <div class="as-hint bad">{r.error}</div>}
       {r.log && (

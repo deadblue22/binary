@@ -52,14 +52,16 @@ export async function runtime(id: string, m: Manager, handler: RequestListener) 
   }, 120_000);
   orphan.unref();
   await control(socket(home, id + '.ctl'), async (action, body) => {
-    if (action === 'status') return { ...version, role, pid: process.pid, busy: m.runtimeBusy(), installing: m.installingAgent() };
+    if (action === 'status') return { ...version, sdk: m.sdk?.current, role, pid: process.pid, busy: m.runtimeBusy(), installing: m.installingAgent() };
     if (command || m.closing) throw Error('Runtime is changing ownership');
     command = true;
     try {
       const data = JSON.parse(body, (_, v) => v?.__binaryText === true ? new Text(v.key, v.params) : v);
       switch (action) {
         case 'drain': {
+          if (data.sdk && !m.sdk?.canSwitch) throw Error('SDK update cancelled');
           if (m.installingAgent()) throw Error('Agent installation in progress');
+          m.sdk?.stop();
           await m.closeIdle();
           m.store.suspend();
           role = 'draining';
@@ -74,6 +76,7 @@ export async function runtime(id: string, m: Manager, handler: RequestListener) 
           const first = role === 'standby';
           if (role !== 'active') m.store.activate(first);
           role = 'active';
+          m.sdk?.start();
           sync(data);
           if (first) m.finishWarmup();
           if (first && data.resume) void m.resumeInterrupted().catch(err => m.log(String(err)));

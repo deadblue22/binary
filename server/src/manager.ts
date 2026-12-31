@@ -6,6 +6,7 @@ import { Notices, type Notice } from './notify.js';
 import { loadPush, type Push } from './push.js';
 import { AgentRegistry, asAgent, backend, type Agent, type AgentInfo } from './agents.js';
 import { AgentSession, checkFiles } from './agent-session.js';
+import { managedSdk, type SdkUpdates } from './sdk-update.js';
 import { AgentUpgrader } from './agent-upgrade.js';
 import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs';
@@ -191,6 +192,7 @@ export interface ManagerOptions {
   claudePath?: string;
   /** True when using the Claude binary bundled with the Agent SDK. */
   claudeBundled?: boolean;
+  runtimeId?: string;
   /** Override upgrade subprocess timeout (ms) for tests. */
   upgradeTimeoutMs?: number;
   env: Record<string, string>;
@@ -399,6 +401,7 @@ export class Manager implements SessionHost, SessionToolHost {
   private global = new Set<Subscriber>();
   private multi = new Set<Subscriber>();
   readonly registry: AgentRegistry;
+  readonly sdk?: SdkUpdates;
   readonly upgrader: AgentUpgrader;
   claudeVersion: string;
   private refreshAgentsList = false;
@@ -430,6 +433,11 @@ export class Manager implements SessionHost, SessionToolHost {
       this.refreshAgentsList = true;
       this.broadcastGlobal(event('agents', { agents: this.agentInfo() }), true);
     }, id => this.markDirty(id));
+    if (opts.runtimeId && opts.claudeBundled) {
+      this.sdk = managedSdk(cfg, opts.runtimeId, () => {
+        this.broadcastGlobal(event('agents', { agents: this.agentInfo() }), true);
+      });
+    }
     this.upgrader = new AgentUpgrader(opts.env, {
       resolveContext: (a) => ({
         cfg: this.cfg,
@@ -469,7 +477,7 @@ export class Manager implements SessionHost, SessionToolHost {
         effortLevels: EFFORT_LEVELS,
         permissionModes: this.permissionModes(),
         canFork: true,
-        upgrade: this.upgrader.stateFor('claude', this.claudeVersion),
+        upgrade: this.sdk?.info ?? this.upgrader.stateFor('claude', this.claudeVersion),
       },
       { ...this.registry.info.codex, upgrade: this.upgrader.stateFor('codex', this.registry.info.codex.version) },
       { ...this.registry.info.agy, upgrade: this.upgrader.stateFor('agy', this.registry.info.agy.version) },
@@ -538,7 +546,7 @@ export class Manager implements SessionHost, SessionToolHost {
   async configureAgent(value: string, enabled: boolean) {
     const a = asAgent(value);
     if (typeof enabled !== 'boolean') throw new HttpError(400, T('unknownAgent'));
-    if (this.upgrader.isUpgrading(a)) throw new HttpError(409, T('agentUpgrading', { agent: a }));
+    if (this.upgrader.isUpgrading(a) || (a === 'claude' && this.sdk?.busy)) throw new HttpError(409, T('agentUpgrading', { agent: a }));
     const sessions = this.agentSessions(a);
     if (!enabled && (this.busySessions(a).length || [...this.remote.keys()].some(id => (backend(id) ?? 'claude') === a))) {
       throw new HttpError(409, T('agentBusy'));
@@ -549,18 +557,23 @@ export class Manager implements SessionHost, SessionToolHost {
   }
 
   async checkAgentUpdate(value?: string, force = false): Promise<AgentInfo[]> {
+    const check = (a: Agent) => a === 'claude' && this.sdk ? this.sdk.run('check', force) : this.upgrader.checkUpdate(a, force);
     if (value !== undefined) {
-      const a = asAgent(value);
-      await this.upgrader.checkUpdate(a, force);
+      await check(asAgent(value));
     } else {
       const agents = (['claude', 'codex', 'agy'] as Agent[]).filter(a => this.registry.enabled(a));
-      await Promise.all(agents.map(a => this.upgrader.checkUpdate(a, force)));
+      await Promise.all(agents.map(check));
     }
     return this.agentInfo();
   }
 
   async upgradeAgent(value: string): Promise<AgentInfo[]> {
     const a = asAgent(value);
+    if (a === 'claude' && this.sdk) {
+      if (this.sdk.busy) throw new HttpError(409, T('upgradeInProgress'));
+      void this.sdk.run('install');
+      return this.agentInfo();
+    }
     if (this.upgrader.isUpgrading(a)) throw new HttpError(409, T('upgradeInProgress'));
     const resolved = this.upgrader.resolve(a);
     if (!resolved.supported) throw new HttpError(400, resolved.reason ?? T('upgradeUnsupported'));
@@ -572,7 +585,8 @@ export class Manager implements SessionHost, SessionToolHost {
 
   cancelAgentUpgrade(value: string): AgentInfo[] {
     const a = asAgent(value);
-    this.upgrader.cancel(a);
+    if (a === 'claude' && this.sdk) this.sdk.cancel();
+    else this.upgrader.cancel(a);
     return this.agentInfo();
   }
 
@@ -1246,6 +1260,7 @@ export class Manager implements SessionHost, SessionToolHost {
   async shutdown(graceMs = 0): Promise<void> {
     this.closing = true;
     for (const t of this.timers) clearInterval(t);
+    this.sdk?.stop();
     this.upgrader.shutdown();
     this.registry.close();
     this.lister.close();

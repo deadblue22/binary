@@ -9,9 +9,11 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { activeAgents } from './claude.js';
 import { loadConfig, splitHostPort, writeFileAtomic, type Config } from './config.js';
 import { absent, build, call, compatible, control, root, socket, type Build, type Fleet, type Runtime, type Snapshot } from './control.js';
+import { compatibleSdk, sdkVersion } from './sdk-update.js';
+import { compareSemver } from './agent-upgrade.js';
 import { Proxy } from './proxy.js';
 
-interface Status extends Build { pid: number; busy: string[]; installing: boolean; role: string }
+interface Status extends Build { sdk?: string; pid: number; busy: string[]; installing: boolean; role: string }
 
 function alive(pid: number) {
   try { process.kill(pid, 0); return true; }
@@ -43,7 +45,7 @@ export async function gateway(cfg: Config, claudeOverride?: string) {
   const proxy = new Proxy(home);
   // Agent toggles are applied live. Other server.json changes (especially
   // credentials and listen addresses) require replacing every owner.
-  const settings = () => JSON.stringify({ ...loadConfig(home).data, agents: undefined });
+  const settings = () => JSON.stringify({ ...loadConfig(home).data, agents: undefined, autoUpdateClaudeSdk: undefined });
   const initial = settings();
   const ctl = (r: Runtime) => socket(home, r.id + '.ctl');
   const inspect = (r: Runtime) => call<Status>(ctl(r), 'status');
@@ -64,7 +66,9 @@ export async function gateway(cfg: Config, claudeOverride?: string) {
     await cleanup(r);
   };
 
-  async function prepare(expected: Build): Promise<Runtime> {
+  // Only the SDK and its platform package live under dist/node_modules.
+  // Node resolves them ahead of the pinned dependencies at the runtime root.
+  async function prepare(expected: Build, source?: Runtime, requested?: string | null): Promise<Runtime> {
     const id = randomBytes(6).toString('hex');
     const dir = join(releases, id);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -77,6 +81,20 @@ export async function gateway(cfg: Config, claudeOverride?: string) {
           recursive: true, mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true,
         });
       }
+      let sdk: string | undefined;
+      if (source && requested !== null && (requested || source.sdk) && !cfg.data.claudePath && !claudeOverride) {
+        const base = sdkVersion(dir);
+        const version = requested ?? source.sdk!;
+        if (compatibleSdk(base, version) && compareSemver(version, base) > 0) {
+          const from = join(releases, source.id, requested ? 'sdk-stage' : 'dist');
+          if (sdkVersion(from) !== version) throw Error('Unexpected staged SDK');
+          await cp(join(from, 'node_modules'), join(dir, 'dist/node_modules'), {
+            recursive: true, mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true,
+          });
+          sdk = version;
+        }
+      }
+      if (requested && !sdk) throw Error('Incompatible SDK');
       const fd = openSync(join(home, 'binaryd.log'), 'a', 0o600);
       const args = [join(dir, 'dist/src/main.js'), 'serve', '--home', home, '--runtime', id];
       if (claudeOverride) args.push('--claude', claudeOverride);
@@ -86,13 +104,14 @@ export async function gateway(cfg: Config, claudeOverride?: string) {
       child.on('error', err => failed = err);
       child.unref();
       if (!child.pid) throw Error('Could not start runtime');
-      runtime = { id, pid: child.pid, sessions: [], version: expected.version };
+      runtime = { id, sdk, pid: child.pid, sessions: [], version: expected.version };
       const deadline = Date.now() + 60_000;
       while (Date.now() < deadline) {
         if (failed || child.exitCode !== null || child.signalCode) throw failed ?? Error('Runtime startup failed, see binaryd.log');
         try {
           const s = await inspect(runtime);
           if (s.pid !== runtime.pid || s.version !== expected.version || !compatible(local, s)) throw Error('Runtime build mismatch');
+          if (sdk && s.sdk !== sdk) throw Error('Runtime did not load the requested SDK');
           await ready(cfg, id);
           return runtime;
         } catch (err) { if (!absent(err)) throw err; }
@@ -130,18 +149,18 @@ export async function gateway(cfg: Config, claudeOverride?: string) {
     return { busy: [...busy], sessions, usage, notices: parts.flatMap(p => p.notices ?? []) };
   }
 
-  async function upgrade(expected: Build, force = false) {
+  async function upgrade(expected: Build, force = false, sdk?: string | null) {
     const prev = proxy.fleet;
     if (!compatible(expected, local)) throw Error('Incompatible runtime protocol or storage. Use service restart --when-idle');
     if (prev?.active.version === expected.version && !force) return;
-    const active = await prepare(expected);
+    const active = await prepare(expected, prev?.active, sdk);
     try {
       await proxy.transfer(async () => {
         const draining = prev ? [...prev.draining] : [];
         try {
           let idleOwner: Runtime | undefined;
           if (prev) {
-            const sessions = await call<string[]>(ctl(prev.active), 'drain');
+            const sessions = await call<string[]>(ctl(prev.active), 'drain', { sdk: sdk !== undefined });
             if (sessions.length) draining.push({ ...prev.active, sessions });
             else idleOwner = prev.active;
           }
@@ -169,12 +188,23 @@ export async function gateway(cfg: Config, claudeOverride?: string) {
     if (prev && !proxy.fleet!.draining.some(r => r.id === prev.active.id)) void retire(prev.active).catch(log);
   }
 
+  // If a cached SDK is missing or unusable after a crash, keep the
+  // service reachable using the SDK shipped in the checkout.
+  async function recover(expected: Build, previous: Runtime) {
+    if (!previous.sdk) return prepare(expected);
+    try { return await prepare(expected, previous); }
+    catch (err) {
+      log(err);
+      return prepare(expected);
+    }
+  }
+
   let quiet = new Set<string>();
   async function reconcile() {
     const f = proxy.fleet!;
     if (!alive(f.active.pid)) {
       // Do not silently take over from an unresponsive, still-live process.
-      const replacement = await prepare(build());
+      const replacement = await recover(build(), f.active);
       const next = { ...f, active: replacement };
       const snap = await collect(f.draining.filter(r => alive(r.pid)));
       persist(next);
@@ -229,6 +259,16 @@ export async function gateway(cfg: Config, claudeOverride?: string) {
     changing = true;
     try {
       await poll;
+      if (action === 'sdk') {
+        const { owner, version, expected } = JSON.parse(body);
+        const f = proxy.fleet;
+        if (initial !== settings() || owner !== f.active.id || expected.version !== f.active.version ||
+            expected.version !== build().version || (version !== null && typeof version !== 'string')) {
+          throw Error('Server build or owner changed');
+        }
+        await upgrade(expected, true, version);
+        return proxy.fleet;
+      }
       if (action === 'upgrade') {
         if (initial !== settings()) throw Error('Server configuration changed. Use service update');
         const { expected, force } = JSON.parse(body);
@@ -283,7 +323,7 @@ export async function gateway(cfg: Config, claudeOverride?: string) {
       connected.set(r.id, status);
     }
     const draining = saved.draining.filter(r => connected.has(r.id));
-    const active = connected.has(saved.active.id) ? saved.active : await prepare(local);
+    const active = connected.has(saved.active.id) ? saved.active : await recover(local, saved.active);
     const state = connected.get(active.id) ?? await inspect(active);
     await ready(cfg, active.id);
     await proxy.transfer(async () => {

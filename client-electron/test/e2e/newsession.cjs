@@ -289,6 +289,13 @@ exports.run = async ({ win, openSettings }) => {
   if (!rows[0].startsWith('claude: 9.9.9') || !await S(`return B.servers.value[0].info.agents.find(a => a.id === 'claude').status === 'ready'`) || !rows[1].endsWith('Disabled')) throw new Error('rows ' + rows);
   const agents = await S(`return (await N.call.configureAgent(B.servers.value[0].view.id, 'codex', null)).map((a) => a.id + ':' + a.status)`);
   if (!agents.includes('codex:disabled')) throw new Error('refresh ' + agents);
+  // Simulate the managed gateway's SDK state. The sandbox itself uses an external fake Claude.
+  await S(`const s = B.servers.value[0]; const agents = s.info.agents.map(a => a.id === 'claude' ?
+    { ...a, upgrade: { supported: true, status: 'idle', sdkVersion: '0.3.358', sdkBase: '0.3.355', autoUpdate: true } } : a);
+    B.servers.value = [{ ...s, info: { ...s.info, agents } }, ...B.servers.value.slice(1)]; return true`);
+  await suntil('managed SDK controls', `const row = document.querySelector('.as-sdk');
+    return row?.querySelector('input[role=switch]')?.checked && row.querySelector('button')?.textContent === 'Restore 0.3.355' &&
+      row.closest('.as-row').querySelector('.as-detail').textContent.includes('SDK 0.3.358') && row.scrollWidth <= row.clientWidth`);
   // Fake: an update in progress, as the server's `agents` event would bring it.
   await S(`const s = B.servers.value[0]; const agents = s.info.agents.map((a) => a.id === 'claude' ? { ...a, upgrade: { supported: true, status: 'upgrading', output: 'l1\\nl2\\nl3\\nl4\\nl5\\nl6\\n' } } : a);
     B.servers.value = [{ ...s, info: { ...s.info, agents } }, ...B.servers.value.slice(1)]; return true`);

@@ -312,10 +312,10 @@ struct AgentSettings: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(kind.name)
                     HStack(spacing: 6) {
-                        Text([agent.version, updateLabel(agent, kind)].compactMap { $0 }.joined(separator: " · "))
+                        Text([agent.version, u?.sdkVersion.map { "SDK " + $0 }, updateLabel(agent, kind)].compactMap { $0 }.joined(separator: " · "))
                             .font(.caption).foregroundStyle(.secondary)
                         if hasUpdate {
-                            Text(u?.latestVersion.map { "→ \($0)" } ?? tr("Update available"))
+                            Text(u?.latestVersion.map { (u?.sdkVersion == nil ? "→ " : "→ SDK ") + $0 } ?? tr("Update available"))
                                 .font(.caption2.weight(.medium))
                                 .padding(.horizontal, 6).padding(.vertical, 1)
                                 .background(Color.accentColor.opacity(0.15), in: Capsule())
@@ -337,6 +337,17 @@ struct AgentSettings: View {
                 Toggle(kind.name, isOn: Binding(get: { agent.status != "disabled" }, set: { configure(conn, kind, $0) }))
                     .labelsHidden().toggleStyle(.switch)
                     .disabled(working || upgrading)
+            }
+            if kind == .claude, let auto = u?.autoUpdate {
+                Toggle(tr("Auto-update Claude SDK"), isOn: Binding(get: { auto }, set: { sdk(conn, auto: $0) }))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .disabled(upgrading || u?.status == "checking")
+                if let base = u?.sdkBase, base != u?.sdkVersion {
+                    Button(tr("Restore \(base)")) { sdk(conn, auto: nil) }
+                        .buttonStyle(.borderless).font(.caption)
+                        .disabled(upgrading || u?.status == "checking" || agent.status == "disabled")
+                    Text(tr("Restoring the bundled SDK turns off automatic updates.")).font(.caption2).foregroundStyle(.secondary)
+                }
             }
             if agent.status == "login" || agent.status == "missing" {
                 let command = agent.status == "missing" ? kind.rawValue : (kind == .agy ? "agy login --no-browser" : "codex login")
@@ -375,6 +386,16 @@ struct AgentSettings: View {
         Task {
             defer { working = false }
             do { try await conn.configure(kind, enabled: enabled) }
+            catch { notice = error.localizedDescription }
+        }
+    }
+
+    private func sdk(_ conn: ServerConnection, auto: Bool?) {
+        notice = nil
+        working = true
+        Task {
+            defer { working = false }
+            do { try await conn.configureClaudeSdk(autoUpdate: auto) }
             catch { notice = error.localizedDescription }
         }
     }

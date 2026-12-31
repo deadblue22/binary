@@ -132,6 +132,7 @@
 .as-name { font-size: var(--callout); color: var(--text); }
 .as-detail { display: flex; flex-wrap: wrap; overflow-wrap: anywhere; align-items: center; gap: 6px; font-size: var(--caption); color: var(--text-muted); }
 .as-badge { padding: 1px 6px; border-radius: 999px; font-size: var(--small); font-weight: 500; color: var(--success); background: color-mix(in srgb, var(--success) 12%, transparent); }
+.as-sdk { padding-left: 33px; font-size: var(--caption); color: var(--text-muted); flex-wrap: wrap; }
 .as-gap { flex: 1; }
 .as-updating { display: inline-flex; align-items: center; gap: 5px; font-size: var(--caption); color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .as-hint { font-size: var(--caption); color: var(--text); line-height: 1.4; overflow-wrap: anywhere; }

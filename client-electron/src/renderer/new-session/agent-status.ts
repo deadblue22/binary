@@ -44,13 +44,13 @@ export function agentRow(kind: AgentId, a: AgentInfo): AgentRow {
     else status = u.checkedAt ? tr('Could not check for updates') : tr('Not checked');
   }
   const out: AgentRow = {
-    detail: [a.version, status].filter(Boolean).join(' · '),
+    detail: [a.version, u?.sdkVersion && 'SDK ' + u.sdkVersion, status].filter(Boolean).join(' · '),
     upgrading,
     enabled: a.status !== 'disabled',
     toggleLocked: upgrading,
     log: (upgrading || u?.status === 'error') && !!(u?.output ?? '').trim(),
   };
-  if (available) out.badge = u.latestVersion ? `→ ${u.latestVersion}` : tr('Update available');
+  if (available) out.badge = u.latestVersion ? `→ ${u.sdkVersion ? 'SDK ' : ''}${u.latestVersion}` : tr('Update available');
   if (a.status === 'login' || a.status === 'missing') {
     const command = a.status === 'missing' ? kind : kind === 'agy' ? 'agy login --no-browser' : 'codex login';
     out.command = { command, text: a.status === 'missing' ? tr('Install {0} on this server and refresh.', command) : tr('Run {0} on this server and refresh.', command) };

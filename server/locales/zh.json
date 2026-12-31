@@ -9,6 +9,8 @@
  "upgradeUnsupported": "此助手不支持在 Binary 中升级",
  "upgradeBundledClaude": "由 Binary 内置管理（随 Agent SDK 提供）",
  "upgradeFailed": "升级失败（{detail}）",
+ "sdkIncompatible": "SDK {version} 需要兼容的 Binary 版本",
+ "sdkUpdateFailed": "Claude SDK 更新失败，当前版本仍在运行。",
  "upgradeTimedOut": "升级超时",
  "upgradeCancelled": "升级已取消",
  "unsupportedAttachment": "此助手不支持该附件",

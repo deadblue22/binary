@@ -3,7 +3,7 @@
 
 import { createServer as createHttp } from 'node:http';
 import { createServer as createHttps } from 'node:https';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { hostname } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +15,7 @@ import { bundledClaude, claudeVersion, cleanEnv } from './claude.js';
 import { homeDir, loadConfig, splitHostPort, type Config } from './config.js';
 import { defaultDesktopDir } from './desktop.js';
 import { waitIdle } from './idle.js';
-import { absent, build, call, compatible, socket, type GatewayStatus, type Fleet } from './control.js';
+import { absent, build, call, compatible, root, socket, type GatewayStatus, type Fleet } from './control.js';
 import { gateway } from './gateway.js';
 import { runtime } from './runtime.js';
 import { Manager } from './manager.js';
@@ -76,7 +76,15 @@ async function serve(cfg: Config, id?: string): Promise<void> {
   const env = { ...cleanEnv(process.env, cfg.data.keepEnv), CLAUDE_AGENT_SDK_CLIENT_APP: `binary/${VERSION}` };
   const bundled = bundledClaude();
   const claudeBin = cfg.data.claudePath || bundled?.path || 'claude';
-  const version = (await claudeVersion(claudeBin, env)) || bundled?.version || '';
+  const detected = await claudeVersion(claudeBin, env);
+  const overlay = join(root, 'dist', 'node_modules', '@anthropic-ai');
+  if (id && !cfg.data.claudePath && existsSync(overlay)) {
+    // npm can succeed after skipping a failed optional platform package.
+    // Reject a fallback to the old binary paired with the new JS SDK.
+    if (!bundled?.path.startsWith(join(overlay, 'claude-agent-sdk-')) ||
+        !detected || detected !== bundled.version) throw Error('Bundled Claude version mismatch');
+  }
+  const version = detected || bundled?.version || '';
   log(`binaryd ${VERSION} · Claude Agent SDK · claude ${version} (${claudeBin})`);
 
   // Fence delayed disk writes after a rollback or gateway failure.
@@ -88,6 +96,7 @@ async function serve(cfg: Config, id?: string): Promise<void> {
     claudeBin,
     claudeVersion: version,
     claudePath: cfg.data.claudePath,
+    runtimeId: id,
     claudeBundled: !cfg.data.claudePath && !!bundled,
     env,
     desktopDir: cfg.data.desktopLinks === false ? undefined : cfg.data.desktopSessionsDir || defaultDesktopDir(),

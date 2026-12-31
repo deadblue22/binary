@@ -20,7 +20,7 @@ Select an agent before sending the first message on Mac, iPhone or iPad. Use the
 
 Agent settings checks versions when opened. Choose **Check for updates** to bypass the cache and refresh installed agents after installing or signing in. **Update** appears only when a newer release is available. If a service starts with a limited `PATH`, set absolute executable paths in `agentPaths` in `~/.binary/server.json` before starting the server. CLI versions used for integration tests were Codex 0.177.4 and agy 1.5.30. Options depend on the local CLI and account.
 
-**Update** in Agent settings installs the external CLI while sessions continue running. You can start sessions and send messages during installation. Each process keeps its version until it exits. Processes launched after the switch use the updated CLI, including when resuming saved sessions. Only one update per agent can run at a time. The bundled Claude SDK updates with binaryd.
+**Update** in Agent settings installs the external CLI while sessions continue running. You can start sessions and send messages during installation. Each process keeps its version until it exits. Processes launched after the switch use the updated CLI, including when resuming saved sessions. Only one update per agent can run at a time. Managed servers also update the bundled Claude SDK automatically. Use **Auto-update Claude SDK** in Agent settings to change this for the selected server.
 
 ### Permissions and reasoning
 
@@ -98,7 +98,11 @@ make all
 
 `make server` runs `npm install` for the official Agent SDK, which bundles an official Claude Code matching the SDK version (about 220MB, installed per platform). binaryd uses it by default, sharing the same login and `~/.claude` configuration as the `claude` in your terminal. To use your own `claude` instead, set `claudePath` in `server.json`.
 
-The SDK version is pinned in `server/package.json` and `server/package-lock.json`; updating the terminal's Claude does not update this bundled copy. Dependabot checks for SDK releases every Monday at 09:00 Asia/Tokyo and opens an update PR. Server tests run on the PR; review and merge it, then run `make update` on each host to deploy it. Updates are not automatically merged or installed into a running server. For a manual SDK update, stop the server after `binaryd wait-idle`, run `cd server && npm install --save-exact @anthropic-ai/claude-agent-sdk@latest && npm test`, then restart the service and commit both package files.
+The pinned version in `server/package.json` and `server/package-lock.json` is the fallback. Each managed binaryd using bundled Claude checks npm shortly after activation and every six hours, even with no client connected. By default it installs newer stable releases on the compatible version line (same minor for 0.x, same major thereafter) without confirmation. A change outside that range needs a compatible Binary release. Dependabot still maintains the repository pin.
+
+The server needs npm on its service PATH and access to the public npm registry. It stages an exact version privately with lifecycle scripts disabled, checks the bundled CLI version and the new runtime's API, then switches new sessions over. Running turns keep their original process. Failed updates leave the serving runtime in place. Compatible SDK updates survive normal server deployments and gateway restarts. The terminal's Claude installation is separate.
+
+**Settings → Agents** shows the Claude Code and SDK versions. Turn off **Auto-update Claude SDK** (`autoUpdateClaudeSdk: false` in `server.json`) for manual updates. **Restore** returns to the bundled version and disables automatic updates. Foreground servers and custom `claudePath` installations keep their existing update behavior.
 
 The first run creates `~/.binary/server.json` (with a random token, mode 0600). Then open the client:
 

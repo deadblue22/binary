@@ -138,6 +138,15 @@ export function createHandler(o: ApiOptions): (req: IncomingMessage, res: Server
     const { enabled } = await readJSON<{ enabled: boolean }>(req);
     return ok({ agents: await m.configureAgent(params.agent, enabled) });
   });
+  route('PUT', '/api/v1/agents/claude/sdk', async ({ req }) => {
+    const body = await readJSON<{ autoUpdate?: boolean; rollback?: boolean }>(req);
+    if (!m.sdk) throw new HttpError(400, T('upgradeUnsupported'));
+    if (m.sdk.busy) throw new HttpError(409, T('upgradeInProgress'));
+    if (body?.rollback === true && m.sdk.current !== m.sdk.base) void m.sdk.run('rollback');
+    else if (typeof body?.autoUpdate === 'boolean') m.sdk.configure(body.autoUpdate);
+    else throw new HttpError(400, T('badRequest', { detail: 'Expected autoUpdate or rollback' }));
+    return ok({ agents: m.agentInfo() });
+  });
   route('POST', '/api/v1/agents/{agent}/refresh', async ({ params }) => {
     const a = asAgent(params.agent);
     if (a !== 'claude') await m.registry.refresh(a, true);
