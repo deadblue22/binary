@@ -1385,7 +1385,11 @@ export class SessionListModel {
     for (const e of this.servers) {
       const id = e.id;
       if (this.serverScope && this.serverScope !== id) continue;
-      if (!this.serverScope) out.push(blank({ key: 's:' + id, head: { t: 'header', h: 'server', key: 's:' + id, title: e.name, collapsed: org.isServerCollapsed(id), server: id, indent: 0, count: 0 } }));
+      if (!this.serverScope) {
+        const collapsed = org.isServerCollapsed(id);
+        out.push(blank({ key: 's:' + id, head: { t: 'header', h: 'server', key: 's:' + id, title: e.name, collapsed, server: id, indent: 0, count: 0 } }));
+        if (collapsed) continue;
+      }
       const mirrorsLine = (): ListRow[] => {
         const hidden = this.hiddenMirrors(id);
         if (!hidden.length) return [];
@@ -1400,7 +1404,6 @@ export class SessionListModel {
         }));
         continue;
       }
-      if (!this.serverScope && org.isServerCollapsed(id)) continue;
       if (this.serverScope && out.length) {
         const title = org.grouping === 'project' ? this.labels.projects : this.labels.ungrouped;
         out.push(blank({ key: 'section', head: { t: 'header', h: 'section', key: 'section', title, collapsed: false, indent: 0, count: 0 } }));
@@ -1813,7 +1816,7 @@ export class SessionListModel {
       L.kind === 'group' ? { t: 'group', name: L.name! } :
       L.kind === 'project' ? { t: 'project', id: `${L.server}|${L.folder}`, other: !!h.root.e.projects.starred.length && !h.root.e.projects.starred.includes(L.folder!) } :
       L.kind === 'timeline' ? { t: 'timeline' } :
-      { t: 'server', foldable: L.kind === 'ungrouped' };
+      { t: 'server', foldable: !this.searching };
     return { area, ancestors: h.path };
   }
 

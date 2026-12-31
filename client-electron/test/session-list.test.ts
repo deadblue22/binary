@@ -182,6 +182,34 @@ test('archived sessions leave the list unless waiting; the Archived filter lists
   assert.deepEqual(all(m), ['# A', 'empty archived']);
 });
 
+test('Archived folds a server including its footer, but scope and search can still reach it', () => {
+  const { m, org } = model();
+  const ref = { server: 'B', session: 'saved' };
+  m.setSessions('B', [sum('saved')]);
+  org.setArchived([ref], true);
+  org.set('filter', 'archived');
+  assert.deepEqual(all(m), ['# This Mac', 'empty archived', '# Remote', 'saved']);
+  org.setServerCollapsed('B', true);
+  assert.deepEqual(all(m), ['# This Mac', 'empty archived', '# Remote (folded)']);
+  assert.equal(m.indexOf(ref), -1);
+  assert.deepEqual(m.placeOf(ref)?.area, { t: 'server', foldable: true });
+  org.setServerCollapsed('A', true);
+  m.setActivity(['idle']);
+  m.upsert('B', sum('saved', { title: 'Saved item' }));
+  assert.deepEqual(all(m), ['# This Mac (folded)', '# Remote (folded)']);
+  m.setServerScope('B');
+  assert.deepEqual(all(m), ['saved']);
+  m.setServerScope(null);
+  m.setQuery('saved');
+  assert.deepEqual(ids(m), ['saved']);
+  assert.deepEqual(m.placeOf(ref)?.area, { t: 'server', foldable: false });
+  m.setQuery('');
+  assert.deepEqual(ids(m), []);
+  org.setServerCollapsed('B', false);
+  assert.deepEqual(all(m), ['# This Mac (folded)', '# Remote', 'saved']);
+  assert.equal(m.indexOf(ref), 2);
+});
+
 test('children nest under their parent, folded; expanding shows them, with tree positions', () => {
   const { m, org } = model([{ id: 'A', name: 'A' }]);
   m.setSessions('A', [sum('p'), sum('c1', { parentId: 'p', pending: 2, updatedAt: ago(1 * MIN) }), sum('c2', { parentId: 'p', updatedAt: ago(2 * MIN) }), sum('g', { parentId: 'c1', state: 'running' })]);

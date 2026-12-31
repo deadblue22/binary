@@ -187,7 +187,7 @@ export class SessionListView {
         if (r.h === 'server') {
           const st = this.hooks.serverStatus(r.server!);
           const stats = this.model.serverStats(r.server!);
-          return `${base}|${st.kind}|${st.kind === 'offline' ? st.message : ''}|${stats.total}|${stats.busy}|${stats.pending}|${this.model.searching || this.model.filtered}|${c.multi}|${this.model.hiddenMirrors(r.server!).length}|${this.hooks.serverInfo(r.server!)?.version ?? ''}`;
+          return `${base}|${st.kind}|${st.kind === 'offline' ? st.message : ''}|${stats.total}|${stats.busy}|${stats.pending}|${c.multi}|${this.model.hiddenMirrors(r.server!).length}|${this.hooks.serverInfo(r.server!)?.version ?? ''}`;
         }
         if (r.h === 'other') return `${base}|${r.others!.map((L) => L.roots.length + ':' + L.busy).join()}`;
         if (r.h === 'project') return `${base}|${this.model.server(r.server!)?.projects.starred.includes(r.folder!)}`;
@@ -298,12 +298,11 @@ export class SessionListView {
       const st = this.hooks.serverStatus(id);
       const stats = this.model.serverStats(id);
       const hidden = this.model.hiddenMirrors(id);
-      const searching = this.model.searching || this.model.filtered;
       const info = this.hooks.serverInfo(id);
       const help = [this.hooks.serverUrl(id)];
       if (hidden.length) help.push(tr('{0} copies of sessions another server runs are hidden', hidden.length));
       if (info) help.push(`${info.hostname} · ${info.os}/${info.arch} · claude ${info.claudeVersion} · binaryd ${info.version}`);
-      let html = chev(!r.collapsed || (searching && this.model.flat)) + `<span class="sdot ${st.kind}"></span><span class="name">${esc(r.title)}</span>`;
+      let html = chev(!r.collapsed) + `<span class="sdot ${st.kind}"></span><span class="name">${esc(r.title)}</span>`;
       if (st.kind === 'offline') html += `<span class="off">${esc(st.message)}</span>`;
       if (r.collapsed) {
         html += `<span class="count" title="${esc(tr('{0} sessions', stats.total))}">${stats.total}</span>`;

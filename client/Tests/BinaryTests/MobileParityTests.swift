@@ -38,6 +38,26 @@ final class MobileParityTests: XCTestCase {
     }
 
     @MainActor
+    func testArchivedServerFoldsWithStatusFilterButSearchStillShowsMatches() {
+        let conn = ServerConnection(config: ServerConfig(name: "A", url: "http://localhost", token: "test"))
+        let org = SessionOrganizer(fileURL: nil)
+        let ref = SessionRef(server: conn.id, session: "s")
+        conn.upsert(SessionSummary(id: ref.session, title: "Saved", cwd: "", project: "", createdAt: Date(), updatedAt: Date(),
+                                   state: "idle", live: false, permissionMode: "default", pending: 0, messages: 1, managed: true))
+        org.setArchived([ref], true)
+        org.filter = .archived
+        org.setServerCollapsed(conn.id, true)
+        let archived = SidebarBuilder.build(conn, org: org, query: "", activity: [.idle])
+        XCTAssertEqual(SidebarBuilder.place(of: ref, sections: [archived], merged: nil)?.area, .server(foldable: true))
+        XCTAssertEqual(SidebarBuilder.visibleOrder([archived], org: org), [])
+        let search = SidebarBuilder.build(conn, org: org, query: "saved")
+        XCTAssertEqual(SidebarBuilder.visibleOrder([search], org: org), [ref])
+        XCTAssertTrue(org.isServerCollapsed(conn.id))
+        org.setServerCollapsed(conn.id, false)
+        XCTAssertEqual(SidebarBuilder.visibleOrder([archived], org: org), [ref])
+    }
+
+    @MainActor
     func testPinnedSessionLeavesAVisibleEmptyGroup() {
         let conn = ServerConnection(config: ServerConfig(name: "A", url: "http://localhost", token: "test"))
         let org = SessionOrganizer(fileURL: nil)

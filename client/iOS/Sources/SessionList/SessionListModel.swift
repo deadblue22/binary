@@ -286,7 +286,7 @@ final class SessionListModel {
             let hidden = org.showMirrors ? [] : mirrors.hidden(on: conn.id)
             let filtering = searching || !inputs.activity.isEmpty
             // Search shows matches even in folded servers, without unfolding them.
-            let expanded = section.flat != nil && filtering ? true : !org.isServerCollapsed(conn.id)
+            let expanded = !section.serverFoldable || !org.isServerCollapsed(conn.id)
             var rows: [ListRow] = []
             if let list = section.flat {
                 if list.isEmpty {

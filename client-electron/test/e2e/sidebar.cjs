@@ -219,6 +219,20 @@ exports.run = async ({ win, evaluate }) => {
   log('archive from the menu: row gone, server layout archived');
   await shot('4-menus');
 
+  // The Archived view has real, foldable server headers even though its rows are flat.
+  pickLabel('Archived');
+  await click(`document.querySelector('.fb-menu')`);
+  const serverHeader = `document.querySelector('.lrow.header.server')`;
+  await until('archived row visible', `return !!${rowEl(p3)} && !!${serverHeader}?.querySelector('.k-open')`);
+  await click(serverHeader);
+  await until('archived server folded', `return ${serverHeader}?._row.collapsed && !${serverHeader}.querySelector('.k-open') &&
+    !${rowEl(p3)} && !${rowsDesc}.includes(${JSON.stringify(p3)})`);
+  await click(serverHeader);
+  await until('archived server reopened', `return !!${rowEl(p3)} && !!${serverHeader}?.querySelector('.k-open')`);
+  pickLabel('Recent');
+  await click(`document.querySelector('.fb-menu')`);
+  await until('back to recent', `return !B.list.flat && !${rowEl(p3)}`);
+
   // 7. Drag and drop: a session onto a group header joins it; onto the Pinned header pins it; groups reorder.
   const drag = (fromCode, toCode, edge = 'mid') => js(`
     const from = ${fromCode}, to = ${toCode};

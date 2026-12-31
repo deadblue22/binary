@@ -203,8 +203,9 @@ struct SidebarSection: Identifiable {
     let conn: ServerConnection
     var activityCounts: [SessionActivity: Int] = [:]
     var agentCounts: [AgentKind: Int] = [:]
-    /// Search, status filters and the archive show a flat list.
+    /// Archived rows are flat but still belong to a foldable server section.
     var flat: [SidebarNode]?
+    var serverFoldable = true
     /// An agent or status filter narrows the list: empty groups stay hidden.
     var filtered = false
     var pinned: [SidebarNode] = []
@@ -295,8 +296,7 @@ struct RowPlace: Equatable {
         /// A project section, by `ProjectGroup.id`; `other` when it sits in
         /// the Other Projects fold.
         case project(String, other: Bool)
-        /// A server's own section; folding it hides the row unless it's a
-        /// search or archive list.
+        /// Search and Activity View bypass the saved server fold.
         case server(foldable: Bool)
     }
     var area: Area
@@ -358,6 +358,7 @@ enum SidebarBuilder {
         // A status filter narrows the grouped view in place; only search
         // and Activity View list sessions flat.
         if org.activityView || !q.isEmpty {
+            section.serverFoldable = false
             section.flat = all.values.map {
                 var n = node($0)
                 if !q.isEmpty { n.hit = hits[$0.id] }
@@ -581,7 +582,7 @@ enum SidebarBuilder {
         }
         for s in sections where s.conn.id == session.server {
             if let flat = s.flat {
-                return path(in: flat).map { RowPlace(area: .server(foldable: false), ancestors: $0) }
+                return path(in: flat).map { RowPlace(area: .server(foldable: s.serverFoldable), ancestors: $0) }
             }
             if let p = path(in: s.pinned) { return RowPlace(area: .pinned, ancestors: p) }
             for g in s.groups {
@@ -626,7 +627,7 @@ enum SidebarBuilder {
         }
         for s in sections {
             // Folded servers are skipped by ⌥⌘↑/↓; search results still count.
-            if s.flat == nil, org.isServerCollapsed(s.conn.id) { continue }
+            if s.serverFoldable, org.isServerCollapsed(s.conn.id) { continue }
             if let flat = s.flat {
                 flat.forEach { walk($0, s.conn) }
                 continue
