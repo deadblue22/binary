@@ -353,6 +353,8 @@ export class SessionListView {
     const ts = org.showStatusTags ? titleStatus(s.title) : undefined;
     const unseen = org.keepUnseenInFollowUp && isUnseen(s) && isDoneTitle(s);
     const showIcon = !nested && org.showAgentIcons;
+    const unread = this.hooks.unreadCount(n);
+    const notice = unread ? tr('Unread notifications') + ' · ' + tr('{0} unread', unread) : '';
     const viewOnly = this.hooks.viewOnly(n.server, n);
     const pending = s.pending + (r.expanded ? 0 : r.childPending);
     const st = shownState(s);
@@ -361,9 +363,10 @@ export class SessionListView {
     if (!search && r.expandable) html += `<button class="disc" data-act="expand" title="${esc(r.expanded ? tr('Collapse') : tr('Show subtasks'))}"><span class="k-chevron${r.expanded ? ' k-open' : ''}">${icon('chevron.right', { size: 10 })}</span></button>`;
     else if (!search && !nested) html += '<span class="disc-space"></span>';
     if (showIcon) {
-      const tint = stateTint(st, s.live, background);
+      const tint = unread ? undefined : stateTint(st, s.live, background);
       const name = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' }[s.agent ?? 'claude'] ?? s.agent ?? 'Claude Code';
-      html += `<span class="agent" title="${esc(name + ' · ' + statusText(s))}"${tint ? ` style="color:${tint}"` : ''}>${agentIcon(s.agent ?? 'claude', { size: 16 })}</span>`;
+      const label = esc(name + ' · ' + statusText(s) + (notice ? '\n' + notice : ''));
+      html += `<span class="agent${unread ? ' unread-notice' : ''}" role="img" aria-label="${label}" title="${label}"${tint ? ` style="color:${tint}"` : ''}>${agentIcon(s.agent ?? 'claude', { size: 16 })}</span>`;
     }
     if (ts && !search) html += statusChipHtml(ts.status, isDone(ts), lit);
     const query = search ? this.model.query.trim().toLowerCase() : '';
@@ -378,11 +381,6 @@ export class SessionListView {
     if (n.archived) html += icon('archivebox', { size: 11, class: 'meta-icon' });
     if (viewOnly) html += `<span class="meta-icon" title="${esc(viewOnlyText(s))}">${icon(s.sshHost ? 'network' : 'eye', { size: 11 })}</span>`;
     if (r.tag && c.multi) html += `<span class="stag">${esc(this.hooks.serverName(n.server))}</span>`;
-    const unread = this.hooks.unreadCount(n);
-    if (unread) {
-      const label = esc(tr('Unread notifications') + ' · ' + tr('{0} unread', unread));
-      html += `<span class="session-bell" role="img" aria-label="${label}" title="${label}">${icon('bell', { size: 13 })}</span>`;
-    }
     if (unseen && pending > 0) html += `<span class="ind unseen${lit ? ' lit' : ''}"></span>`;
     let slot = '';
     if (pending > 0) slot = `<span class="ind badge">${pending}</span>`;
@@ -390,7 +388,11 @@ export class SessionListView {
     else if (s.requiresHandoff && !viewOnly) slot = `<span class="ind ${s.agentSource === 'Binary' ? 'paused' : 'history'}"></span>`;
     else if (!showIcon && (st !== 'idle' || s.live || background)) slot = statusDotHtml(st, s.live, background).replace(/ title="[^"]*"/, '');
     if (slot) html += `<span class="slot" title="${esc(statusText(s))}">${slot}</span>`;
-    html += `<span class="time">${esc(relative(s.updatedAt, c.now))}</span>`;
+    // Nested rows and rows with agent icons disabled already have a timestamp.
+    const time = esc(relative(s.updatedAt, c.now));
+    html += !showIcon && notice
+      ? `<span class="time unread-notice" role="time" title="${esc(notice)}" aria-description="${esc(notice)}">${time}</span>`
+      : `<span class="time">${time}</span>`;
     el.className = 'lrow session' + (nested ? ' nested' : '') + (selected ? ' selected' : batched ? ' batched' : '') + (unseen ? ' unseen' : '') + (r.zone && r.zone === this.zone ? ' zone-on' : '');
     if (search) {
       el.classList.add('result');

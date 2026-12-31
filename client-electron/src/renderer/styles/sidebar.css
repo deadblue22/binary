@@ -77,13 +77,14 @@
 .lrow.selected .meta-icon, .lrow.batched .meta-icon { color: color-mix(in srgb, var(--selection-text) 80%, transparent); }
 .lrow .stag { flex: none; font-size: var(--small); padding: 0 5px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-faint); line-height: 15px; }
 .lrow.selected .stag, .lrow.batched .stag { color: color-mix(in srgb, var(--selection-text) 80%, transparent); border-color: color-mix(in srgb, var(--selection-text) 35%, transparent); }
-.lrow .session-bell { display: flex; flex: none; color: var(--focus); }
-.lrow .session-bell .icon { fill: currentColor; }
-.lrow:is(.selected, .batched) .session-bell { color: var(--selection-text); }
 .lrow .slot { flex: none; display: flex; align-items: center; }
 .lrow .time { flex: none; font-size: var(--row-meta); color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .lrow .time.faint { color: var(--text-faint); }
 .lrow.selected .time, .lrow.batched .time { color: color-mix(in srgb, var(--selection-text) 72%, transparent); }
+.lrow.session .unread-notice { color: var(--notification); }
+@media (prefers-color-scheme: light) {
+  :root[data-style="primary"] .lrow:is(.selected, .batched) .unread-notice { color: color-mix(in srgb, var(--notification) 55%, black); }
+}
 .lrow.selected .ind.history, .lrow.selected .ind.paused { background: color-mix(in srgb, var(--selection-text) 72%, transparent); }
 
 /* Tree connectors (TreeMetrics): "╰" / "├" in borderStrong, drawn on a 26 pt row. */
@@ -120,7 +121,7 @@
 .lrow.result.selected .title b, .lrow.result.batched .title b { color: inherit; background: color-mix(in srgb, currentColor 20%, transparent); }
 .lrow.result.current, .lrow.snippet.current { background: color-mix(in srgb, var(--focus) 16%, transparent); color: var(--text); }
 .lrow.result.current { box-shadow: inset 2px 0 var(--focus); }
-.lrow.result.current .title, .lrow.result.current .time { color: var(--text); }
+.lrow.result.current .title, .lrow.result.current .time:not(.unread-notice) { color: var(--text); }
 
 /* Lines: older sessions, hidden copies, empty placeholders. */
 .lrow.line { padding: 0 10px; gap: 6px; font-size: var(--row-meta); color: var(--text-faint); }

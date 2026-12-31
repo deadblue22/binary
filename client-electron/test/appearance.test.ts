@@ -59,8 +59,12 @@ test('Primary dark matches Classic Original selection, quotes, buttons and statu
 });
 
 test('palettes: every token, both styles, light and dark; the theme CSS carries them all', () => {
-  assert.equal(PALETTE_TOKENS.length, 41);
-  for (const st of ['binary', 'primary'] as const) for (const m of ['light', 'dark'] as const) assert.equal(Object.keys(PALETTES[st][m]).length, 41);
+  assert.equal(PALETTE_TOKENS.length, 42);
+  for (const st of ['binary', 'primary'] as const) for (const m of ['light', 'dark'] as const) {
+    const p = PALETTES[st][m];
+    assert.equal(Object.keys(p).length, PALETTE_TOKENS.length);
+    assert.ok(![p.success, p.warning, p.danger, p.running, p.external].includes(p.notification));
+  }
   assert.equal(PALETTES.binary.light.accent, '#5A5BE0');
   assert.equal(PALETTES.binary.dark.shadow, 'rgba(0, 0, 0, 0.35)');
   assert.equal(PALETTES.primary.light.selection, 'hsl(197 82% 27% / 0.5)');

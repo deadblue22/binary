@@ -168,14 +168,17 @@ exports.run = async ({ win: first, shell, openSettings }) => {
   // 6. Notifications (recorded by the hook) and the badge.
   const sink = shell.sink;
   const { E2E_DIRECT: direct, E2E_FROM_BELL: fromBell, E2E_FROM_ALERT: fromAlert } = process.env;
-  // These rows share a title. Check each session's badge independently, including
-  // changes to a mounted row with no change in its summary.
-  const rowBell = async (id, count) => {
+  // These rows share a title. A notice recolors an existing element without
+  // changing the space available for the title, even when icons are disabled.
+  const rowNotice = async (id, count, icons = true) => {
     await js(`B.listView().scrollTo({ server: B.servers.value[0].view.id, session: ${JSON.stringify(id)} }); return true`);
-    await page('session bell ' + count, `const row = [...document.querySelectorAll('.lrow.session')].find(e => e._row?.node.s.id === ${JSON.stringify(id)});
-      if (!row) return false;
-      const bells = row.querySelectorAll('.session-bell');
-      return ${count} ? bells.length === 1 && bells[0].title.includes('${count} unread') && bells[0].getBoundingClientRect().width > 0 : !bells.length`);
+    return page('session notice ' + count, `const row = [...document.querySelectorAll('.lrow.session')].find(e => e._row?.node.s.id === ${JSON.stringify(id)});
+      if (!row || !!row.querySelector('.agent') !== ${icons} || row.querySelector('.session-bell')) return false;
+      const target = row.querySelector('${icons ? '.agent' : '.time'}');
+      if (!target || target.classList.contains('unread-notice') !== ${count > 0}) return false;
+      if (${count} && (!target.title.includes('${count} unread') ||
+          !target.getAttribute('${icons ? 'aria-label' : 'aria-description'}')?.includes('${count} unread'))) return false;
+      return { color: getComputedStyle(target).color, width: row.querySelector('.fill').offsetWidth + row.querySelector('.title').offsetWidth }`);
   };
   const servers = readJson('servers.json');
   const api = async (method, p, body) => {
@@ -187,7 +190,7 @@ exports.run = async ({ win: first, shell, openSettings }) => {
   await page('chat open', `return B.session()?.loaded.value`);
   await api('POST', `/sessions/${chat}/messages`, { text: 'please ask permission', steer: false });
   await until('unread badge excludes pending approval', () => sink.badge === 7);
-  await rowBell(chat, 0);
+  await rowNotice(chat, 0);
   await page('permission card', `return !!document.querySelector('.perm-card')`, 20000);
   await js(`[...document.querySelectorAll('.perm-card button')].find((b) => b.textContent === 'Allow').click(); return true`);
 
@@ -198,24 +201,30 @@ exports.run = async ({ win: first, shell, openSettings }) => {
   await js("window.dispatchEvent(new Event('blur'))");
   await js(`B.select({ server: B.servers.value[0].view.id, session: ${JSON.stringify(direct)} }); return true`);
   await page('background session loaded', `return B.session()?.id === ${JSON.stringify(direct)} && B.session().loaded.value`);
-  await rowBell(direct, 2);
-  await shot('session-bells');
+  const beforeRead = await rowNotice(direct, 2);
+  await shot('session-notices');
+  await js(`B.sidebar.organizer.set('showAgentIcons', false); return true`);
+  const fallback = await rowNotice(direct, 2, false);
+  if (fallback.color !== beforeRead.color) throw new Error('unread time does not match the agent color');
+  await js(`B.sidebar.organizer.set('showAgentIcons', true); return true`);
+  await rowNotice(direct, 2);
   if (sink.badge !== 7) throw new Error('background loading marked notices read');
   await js("window.dispatchEvent(new Event('focus'))");
   await until('viewing a session reads both its notices and leaves other sessions alone', () => sink.badge === 5);
-  await rowBell(direct, 0);
-  await rowBell(fromBell, 3);
+  const afterRead = await rowNotice(direct, 0);
+  if (beforeRead.color === afterRead.color || beforeRead.width !== afterRead.width) throw new Error('reading did not restore color in place');
+  await rowNotice(fromBell, 3);
   await js("document.querySelector('.sb-bell').click()");
   await page('inbox list', "return document.querySelectorAll('.inbox-item').length === 5");
   await shot('inbox');
   await js("document.querySelector('.inbox-read').click()");
   await until('read one', () => sink.badge === 4);
-  await rowBell(fromBell, 2);
+  await rowNotice(fromBell, 2);
   await js("B.select(null); return true");
   await page('open unread notice', "const b = document.querySelector('.inbox-open:not(:disabled)'); if (b) b.click(); return !!b");
   await until('opening from the inbox reads the remaining notices for that session', async () => (await sel()) === fromBell && sink.badge === 2);
-  await rowBell(fromBell, 0);
-  await rowBell(fromAlert, 1);
+  await rowNotice(fromBell, 0);
+  await rowNotice(fromAlert, 1);
   log('only agent notifications count, viewing a session reads its notices together');
 
   await js('B.select(null); return true');

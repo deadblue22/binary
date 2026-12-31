@@ -13,7 +13,7 @@ export type PaletteToken =
   | 'userBubble' | 'userBubbleBorder' | 'userText' | 'code' | 'codeHeader' | 'inlineCode' | 'inlineCodeBackground' | 'link' | 'linkHover'
   | 'quoteBar' | 'quoteBackground' | 'tableHeader' | 'tableRow' | 'tableRowAlt' | 'listMarker' | 'tag' | 'statusChip'
   // Status
-  | 'success' | 'warning' | 'danger' | 'running' | 'external'
+  | 'success' | 'warning' | 'danger' | 'running' | 'external' | 'notification'
   | 'shadow';
 
 export type Palette = Record<PaletteToken, string>;
@@ -73,6 +73,7 @@ const BINARY: Record<PaletteToken, Pair> = {
   danger: hex(0xd8433f, 0xf06b65),
   running: hex(0x3b78f5, 0x6c9cff),
   external: hex(0x8e4fd6, 0xb98bf0),
+  notification: hex(0xc00868, 0xff71b5),
   shadow: black(0.06, 0.35),
 };
 
@@ -120,6 +121,7 @@ const PRIMARY: Record<PaletteToken, Pair> = {
   danger: hsl(4, 56, 48, [4, 88, 61]),
   running: hsl(200, 64, 37, [194, 59, 56]),
   external: hsl(275, 37, 43, [242, 52, 69]),
+  notification: hex(0xb40760, 0xff76ac),
   shadow: black(0.07, 0.4),
 };
 

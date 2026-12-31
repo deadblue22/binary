@@ -36,8 +36,10 @@ struct SessionListRow: View {
     private var nested: Bool { depth > 0 }
     /// Done but changed since the user last looked: bold title, dot at the end.
     private var unseen: Bool { SidebarBuilder.isUnseenDone(s, org: org) }
-    /// As StatusDot: a running process green (fainter when only open), no process muted.
+    private var unreadCount: Int { store.connection(node.ref.server)?.unreadBySession[node.ref.session] ?? 0 }
+    /// The leading stripe still shows the session state while the icon signals unread notifications.
     private var iconTint: Color? {
+        if unreadCount > 0 { return theme.c.notification }
         switch s.shownState {
         case .idle:
             if s.hasBackgroundWork { return theme.c.success }
@@ -60,6 +62,7 @@ struct SessionListRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(RowButtonStyle())
+        .accessibilityValue(unreadCount > 0 ? tr("Unread notifications") + " · " + tr("\(unreadCount) unread") : "")
         // The count sits over its own placeholder in the row, with a tap
         // area that reaches the row's bottom and the screen's edge.
         .overlay(alignment: nested ? .trailing : .bottomTrailing) {
@@ -122,14 +125,6 @@ struct SessionListRow: View {
             .font(font.weight(pending > 0 || unseen ? .semibold : .regular))
             .foregroundStyle(theme.c.text)
             .lineLimit(1)
-        if let count = store.connection(node.ref.server)?.unreadBySession[node.ref.session] {
-            Image(systemName: "bell.fill")
-                .font(.system(size: theme.size(.caption)))
-                .foregroundStyle(theme.c.focus)
-                .fixedSize()
-                .accessibilityLabel(tr("Unread notifications"))
-                .accessibilityValue(tr("\(count) unread"))
-        }
         if node.pinned { marker("pin.fill") }
         if node.archived { marker("archivebox") }
         if viewOnly { marker(s.sshHost == nil ? "eye" : "network") }
@@ -149,7 +144,7 @@ struct SessionListRow: View {
         }.fixedSize()
         Text(Format.relative(s.updatedAt, short: true))
             .font(theme.font(.caption).monospacedDigit())
-            .foregroundStyle(theme.c.textFaint)
+            .foregroundStyle(!org.showAgentIcons && unreadCount > 0 ? theme.c.notification : theme.c.textFaint)
             .lineLimit(1)
             .fixedSize()
         if expandable {

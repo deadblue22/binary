@@ -408,6 +408,7 @@ struct Palette: Sendable {
     var danger: Color
     var running: Color
     var external: Color
+    var notification: Color
 
     var shadow: Color
 }
@@ -453,6 +454,7 @@ extension Palette {
         danger: .dyn(0xD8433F, 0xF06B65),
         running: .dyn(0x3B78F5, 0x6C9CFF),
         external: .dyn(0x8E4FD6, 0xB98BF0),
+        notification: .dyn(0xC00868, 0xFF71B5),
         shadow: .dynA(0x000000, 0.06, 0x000000, 0.35)
     )
 
@@ -498,6 +500,7 @@ extension Palette {
         danger: .hsl(4, 56, 48, dark: (4, 88, 61)),
         running: .hsl(200, 64, 37, dark: (194, 59, 56)),
         external: .hsl(275, 37, 43, dark: (242, 52, 69)),
+        notification: .dyn(0xB40760, 0xFF76AC),
         shadow: .dynA(0x000000, 0.07, 0x000000, 0.4)
     )
 }
