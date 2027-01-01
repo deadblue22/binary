@@ -105,15 +105,39 @@ final class SessionController {
     /// generation: their seq means nothing to the server, so page by uuid.
     private var olderBySeq = true
     @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var hidden = false
 
-    init(conn: ServerConnection, id: String, firstMessage: OutgoingMessage? = nil) {
+    init(conn: ServerConnection, id: String) {
         self.conn = conn
         self.id = id
         self.summary = conn.sessions[id]
-        if let firstMessage { outgoing = [firstMessage] }
     }
 
     var ref: SessionRef { SessionRef(server: conn.id, session: id) }
+
+    func show(firstMessage: OutgoingMessage?) {
+        hidden = false
+        if let latest = conn.sessions[id] { summary = latest }
+        // The global stream can announce a new turn before the create
+        // request returns. Its first user row may already be here.
+        if let firstMessage { outgoing.append(firstMessage) }
+        if loaded { rebuild(stored: refreshing) }
+    }
+
+    func hide() {
+        // Release paged history, keeping the visible tail for the pop animation.
+        if trimToCache() { rebuild(stored: true) }
+        hidden = true
+    }
+
+    private func trimToCache() -> Bool {
+        guard entries.count > LocalCache.memoryEntries, let transcript = currentTranscript else { return false }
+        let tail = transcript.keepingLast(LocalCache.memoryEntries)
+        entries = tail.entries
+        referenceHistory = tail.referenceHistory
+        hasMore = true
+        return true
+    }
 
     func start() {
         guard task == nil, let api = conn.api else { return }
@@ -139,6 +163,7 @@ final class SessionController {
                 }
                 do {
                     for try await data in api.events("/sessions/\(self.id)/events", query: query) {
+                        try Task.checkCancellation()
                         self.connected = true
                         delay = 1
                         await self.handle(data)
@@ -153,6 +178,7 @@ final class SessionController {
                     }
                     if let e = error as? APIError, e.status == 404 {
                         self.notice = tr("Session not found")
+                        self.task = nil
                         return
                     }
                 }
@@ -212,7 +238,7 @@ final class SessionController {
 
     // MARK: - Events
 
-    private func handle(_ data: Data) async {
+    func handle(_ data: Data) async {
         let dec = WireDate.decoder
         guard let env = try? dec.decode(EventEnvelope.self, from: data) else { return }
         switch env.type {
@@ -220,7 +246,7 @@ final class SessionController {
             if notice == tr("Could not load history. Check the agent on this server.") { notice = nil }
             // Snapshots can be large; decode off the main actor.
             let decoded = await Task.detached { try? WireDate.decoder.decode(SnapshotEvent.self, from: data) }.value
-            guard let ev = decoded else { return }
+            guard let ev = decoded, !Task.isCancelled else { return }
             if ev.hasMore, let saved = currentTranscript, saved.gen == ev.gen,
                let first = ev.entries.first, let start = entries.firstIndex(where: { $0.uuid == first.uuid }) {
                 referenceHistory = saved.history(before: start)
@@ -243,7 +269,7 @@ final class SessionController {
             // The saved copy up to the anchor is still right; anything after
             // it (live-only rows) is replaced by what the server sent.
             let decoded = await Task.detached { try? WireDate.decoder.decode(DeltaEvent.self, from: data) }.value
-            guard let ev = decoded else { return }
+            guard let ev = decoded, !Task.isCancelled else { return }
             let before = entries
             if let i = entries.lastIndex(where: { $0.uuid == ev.anchor }) {
                 if (gen ?? cachedGen) != ev.gen { referenceHistory = nil }
@@ -304,10 +330,17 @@ final class SessionController {
 
     private func setSummary(_ s: SessionSummary) {
         summary = s
-        conn.upsert(s)
+        // Offscreen snapshots can arrive after a newer global list update.
+        if !hidden { conn.upsert(s) }
     }
 
     private func rebuild(appending fresh: [Entry]? = nil, stored: Bool = false) {
+        if hidden {
+            _ = trimToCache()
+            // Keep partials, permissions and entries current without rendering
+            // rows for every hidden session. Pending local echoes still settle.
+            if outgoing.isEmpty { return }
+        }
         if let fresh {
             references.append(fresh)
         } else {
@@ -370,6 +403,7 @@ final class SessionController {
             // Entries from a saved copy of an older generation are found by uuid.
             let query = olderBySeq ? ["before": String(first.seq), "limit": "300"] : ["beforeUuid": first.uuid, "limit": "300"]
             let page: EntriesPage = try await api.get("/sessions/\(id)/entries", query: query)
+            guard !hidden, first.uuid == entries.first?.uuid else { return }
             if let g = page.gen, g != gen { return }
             entries.insert(contentsOf: page.entries, at: 0)
             // An unknown uuid gives nothing: the server no longer has those.

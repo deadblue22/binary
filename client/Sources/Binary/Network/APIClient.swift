@@ -21,6 +21,9 @@ final class APIClient: Sendable {
         cfg.waitsForConnectivity = false
         session = URLSession(configuration: cfg)
         let scfg = URLSessionConfiguration.ephemeral
+        // HTTP/1.1 streams each occupy a connection. Leave room for both
+        // the session list and the visible transcript when the pool is full.
+        scfg.httpMaximumConnectionsPerHost = SessionStreams.limit + 2
         // The server pings every 15s; anything quieter than this is a dead link.
         scfg.timeoutIntervalForRequest = 45
         scfg.timeoutIntervalForResource = 60 * 60 * 24 * 7

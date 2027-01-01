@@ -67,10 +67,8 @@ struct RootView: View {
         })
     }
 
-    /// Keeps a live controller for the open session, and for the subagent
-    /// pushed over it. Going back stops a controller's stream but keeps it:
-    /// the screen sliding away still shows it (dropping it would turn that
-    /// screen into a spinner mid-animation), and opening it again resumes.
+    /// Keep the controller during the pop animation. Its server continues
+    /// following active turns even when the session list is on screen.
     private func select(_ ref: SessionRef?) {
         if ref != nil { nav.draft = nil }
         nav.showingInfo = false
@@ -79,20 +77,12 @@ struct RootView: View {
             nav.selection = live
             return
         }
+        let conn = ref.flatMap { store.connection($0.server) }
+        if let controller, controller.conn !== conn {
+            controller.conn.streams.close(controller)
+        }
         if let session = ref?.sessionOnly {
-            if controller?.ref == session {
-                controller?.start()
-            } else {
-                controller?.stop()
-                controller = nil
-                if let conn = store.connection(session.server) {
-                    let c = SessionController(conn: conn, id: session.session, firstMessage: nav.takeFirstMessage(for: session))
-                    c.start()
-                    controller = c
-                }
-            }
-        } else {
-            controller?.stop()
+            controller = conn?.streams.open(session.session, firstMessage: nav.takeFirstMessage(for: session))
         }
         if let ref, let id = ref.agent {
             if agent?.ref == ref {
@@ -117,10 +107,6 @@ struct RootView: View {
     private func reconnect(quietly: Bool = false) {
         for c in store.orderedConnections {
             if quietly { c.resume() } else { c.reconnect() }
-        }
-        if nav.selection != nil {
-            controller?.stop()
-            controller?.start()
         }
         if nav.selection?.agent != nil {
             agent?.stop()

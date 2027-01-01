@@ -103,6 +103,7 @@ final class ServerConnection: Identifiable {
     @ObservationIgnored var onLayout: ((ServerConnection, SharedLayout) -> Void)?
 
     @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private(set) lazy var streams = SessionStreams(conn: self)
     /// The app is in the background (iOS), where the system cuts the stream:
     /// that isn't shown as offline, `resume()` connects again quietly.
     @ObservationIgnored var suspended = false
@@ -156,6 +157,7 @@ final class ServerConnection: Identifiable {
                         }
                     }
                     for try await data in api.events("/events") {
+                        try Task.checkCancellation()
                         // Only an event says the stream works: with /info
                         // answering and /events failing, starting over here
                         // retried every second for good.
@@ -186,25 +188,32 @@ final class ServerConnection: Identifiable {
         if let a = r.agentUsage { agentUsage.merge(a) { _, new in new } }
     }
 
-    func stop() {
+    private func stopGlobalStream() {
         usageTask?.cancel()
         usageTask = nil
         task?.cancel()
         task = nil
     }
 
+    func stop() {
+        stopGlobalStream()
+        streams.stop()
+    }
+
     func reconnect() {
-        stop()
+        stopGlobalStream()
         status = .connecting
         start()
+        streams.restart()
     }
 
     /// Back from the background: connects again keeping the status shown, so
     /// the list doesn't blink offline and back. A failure still shows.
     func resume() {
         suspended = false
-        stop()
+        stopGlobalStream()
         start()
+        streams.restart()
     }
 
     func replaceInbox(_ notices: [AgentNotification]) {
@@ -213,7 +222,7 @@ final class ServerConnection: Identifiable {
         onInboxChange?()
     }
 
-    private func handle(_ data: Data) {
+    func handle(_ data: Data) {
         let dec = WireDate.decoder
         guard let env = try? dec.decode(EventEnvelope.self, from: data) else { return }
         switch env.type {
@@ -222,9 +231,11 @@ final class ServerConnection: Identifiable {
         case "sessions":
             guard let ev = try? dec.decode(SessionsEvent.self, from: data) else { return }
             replaceSessions(ev.sessions)
+            streams.replace(sessions)
         case "session":
             guard let ev = try? dec.decode(SessionEvent.self, from: data) else { return }
             upsert(ev.session)
+            streams.update(ev.session)
         case "usage":
             struct UsageEvent: Decodable { var usage: PlanUsage }
             if let ev = try? dec.decode(UsageEvent.self, from: data) { usage = ev.usage }
@@ -248,6 +259,7 @@ final class ServerConnection: Identifiable {
             guard let ev = try? dec.decode(RemovedEvent.self, from: data) else { return }
             sidebarRecency.remove(ev.id)
             sessions[ev.id] = nil
+            streams.remove(ev.id)
             saveSessions()
         default:
             break
